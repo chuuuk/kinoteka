@@ -8,19 +8,17 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -39,12 +37,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material3.DropdownMenu
@@ -70,38 +66,41 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import ua.kinoteka.app.ui.viewmodel.LibraryTab
+import kotlin.math.abs
 
 /**
- * Horizontal tabs row with strictly separated gesture modes:
- * - Normal mode (`isEditMode == false`):
- *   - Tap selects a tab; long-press solely opens an anchored Material 3 DropdownMenu (zero drag conflicts).
- *   - Built-in tabs show «Редагувати»; custom/shared tabs show «Редагувати», «Перейменувати», «Спільний доступ», «Видалити список».
- * - Edit mode (`isEditMode == true`):
- *   - Long-press menus are disabled; menu is force-dismissed immediately on entry.
- *   - Built-in tabs stay pinned at the start.
- *   - Custom/shared tabs smoothly reveal a leading `DragIndicator` handle and support immediate horizontal
- *     drag-and-drop (`detectHorizontalDragGestures`, no second long-press required) with `tween(220)` neighbor shifts.
+ * Horizontal tabs row with conflict-free Telegram-style long-press reordering & tab actions:
+ * - Tap selects the tab; normal horizontal swipes scroll the LazyRow smoothly.
+ * - Long-pressing ANY tab chip immediately locks LazyRow scrolling (`userScrollEnabled = draggedTabId == null`)
+ *   and initiates smooth horizontal drag-and-drop reordering across all tabs (built-in + custom/shared).
+ * - Releasing a long-press without horizontal movement opens the tab actions DropdownMenu
+ *   («Зробити головною», «Перейменувати», «Спільний доступ», «Видалити вкладку») — NEVER triggers
+ *   movie multi-select mode.
+ * - While dragging near left/right boundaries (accounting for the pinned '+' and AI buttons),
+ *   a smooth frame loop auto-scrolls the LazyRow and compensates `dragOffsetX` so the dragged chip
+ *   stays locked under the user's finger without jumping or snapping back.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ReorderableTabRow(
     tabs: List<LibraryTab>,
     selectedTabId: String,
-    isEditMode: Boolean,
     headerSurfaceColor: Color,
     onTabSelected: (String) -> Unit,
-    onEditTab: (LibraryTab) -> Unit,
     onMoveTab: (fromIndex: Int, toIndex: Int) -> Unit,
     onTabDragStart: () -> Unit,
     onTabDragEnd: (draggedTabId: String, finalIndex: Int, didReorder: Boolean) -> Unit,
+    onTabDragCancel: (didReorder: Boolean) -> Unit,
     onSetMainTab: (LibraryTab) -> Unit,
     onRenameCustomTab: (LibraryTab) -> Unit,
     onShareCustomTab: (LibraryTab) -> Unit,
@@ -117,23 +116,15 @@ fun ReorderableTabRow(
     val rowState = rememberLazyListState()
 
     var menuOpenTabId by remember { mutableStateOf<String?>(null) }
-    var draggingTabId by remember { mutableStateOf<String?>(null) }
+    var draggedTabId by remember { mutableStateOf<String?>(null) }
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
+    var didReorderCurrentDrag by remember { mutableStateOf(false) }
 
     val latestTabs by rememberUpdatedState(tabs)
     val latestOnMoveTab by rememberUpdatedState(onMoveTab)
     val latestOnDragStart by rememberUpdatedState(onTabDragStart)
     val latestOnDragEnd by rememberUpdatedState(onTabDragEnd)
-
-    // Ensure no context menu ever lingers once edit mode is active
-    LaunchedEffect(isEditMode) {
-        if (isEditMode) {
-            menuOpenTabId = null
-        } else {
-            draggingTabId = null
-            dragOffsetX = 0f
-        }
-    }
+    val latestOnDragCancel by rememberUpdatedState(onTabDragCancel)
 
     val tabShape = RoundedCornerShape(10.dp)
     val colorSpec = remember { tween<Color>(durationMillis = 180, easing = FastOutSlowInEasing) }
@@ -141,6 +132,80 @@ fun ReorderableTabRow(
     val itemSpacingPx = with(density) { 8.dp.toPx() }
     val trailingReserveDp = if (showGeminiButton) 120.dp else 74.dp
     val pinnedRightReservePx = with(density) { trailingReserveDp.toPx() }
+    val edgeAutoScrollZonePx = with(density) { 36.dp.toPx() }
+
+    fun trySwapDraggedTab(activeId: String) {
+        val currentList = latestTabs
+        val curIdx = currentList.indexOfFirst { it.id == activeId }
+        if (curIdx < 0) return
+
+        val layoutInfo = rowState.layoutInfo
+        val curInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == activeId } ?: return
+        val draggedCenter = curInfo.offset + curInfo.size / 2f + dragOffsetX
+
+        // Swap with right neighbor when crossing its midpoint
+        if (curIdx < currentList.lastIndex) {
+            val rightTab = currentList[curIdx + 1]
+            val rightInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == rightTab.id }
+            if (rightInfo != null && draggedCenter > rightInfo.offset + rightInfo.size / 2f) {
+                latestOnMoveTab(curIdx, curIdx + 1)
+                dragOffsetX -= (rightInfo.size + itemSpacingPx)
+                didReorderCurrentDrag = true
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                return
+            }
+        }
+
+        // Swap with left neighbor when crossing its midpoint
+        if (curIdx > 0) {
+            val leftTab = currentList[curIdx - 1]
+            val leftInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == leftTab.id }
+            if (leftInfo != null && draggedCenter < leftInfo.offset + leftInfo.size / 2f) {
+                latestOnMoveTab(curIdx, curIdx - 1)
+                dragOffsetX += (leftInfo.size + itemSpacingPx)
+                didReorderCurrentDrag = true
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+        }
+    }
+
+    // Smooth continuous edge auto-scroll while dragging near left or right boundary
+    // (accounting for the trailing '+' and AI buttons so the dragged tab never gets blocked or resets)
+    LaunchedEffect(draggedTabId, pinnedRightReservePx) {
+        val activeId = draggedTabId ?: return@LaunchedEffect
+        while (isActive && draggedTabId == activeId) {
+            val layoutInfo = rowState.layoutInfo
+            val curInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == activeId }
+            if (curInfo != null) {
+                val safeLeft = layoutInfo.viewportStartOffset + edgeAutoScrollZonePx
+                val safeRight = layoutInfo.viewportEndOffset - pinnedRightReservePx - edgeAutoScrollZonePx
+                val draggedLeft = curInfo.offset + dragOffsetX
+                val draggedRight = curInfo.offset + curInfo.size + dragOffsetX
+
+                val scrollDelta = when {
+                    draggedRight > safeRight && rowState.canScrollForward -> {
+                        val overshoot = (draggedRight - safeRight).coerceIn(0f, 120f)
+                        6f + (overshoot / 120f) * 14f
+                    }
+                    draggedLeft < safeLeft && rowState.canScrollBackward -> {
+                        val overshoot = (safeLeft - draggedLeft).coerceIn(0f, 120f)
+                        -(6f + (overshoot / 120f) * 14f)
+                    }
+                    else -> 0f
+                }
+
+                if (scrollDelta != 0f) {
+                    val consumed = rowState.scrollBy(scrollDelta)
+                    if (consumed != 0f) {
+                        // Keep the dragged chip locked under the user's finger as items scroll underneath
+                        dragOffsetX += consumed
+                        trySwapDraggedTab(activeId)
+                    }
+                }
+            }
+            delay(16L)
+        }
+    }
 
     suspend fun scrollTabComfortablyIntoView(targetIndex: Int, centerIt: Boolean = false) {
         if (targetIndex < 0) return
@@ -173,8 +238,8 @@ fun ReorderableTabRow(
     }
 
     // Smoothly keep active folder pill comfortably visible when swiping or switching folders
-    LaunchedEffect(selectedTabId, tabs, draggingTabId) {
-        if (draggingTabId != null) return@LaunchedEffect
+    LaunchedEffect(selectedTabId, tabs, draggedTabId) {
+        if (draggedTabId != null) return@LaunchedEffect
         val targetIndex = tabs.indexOfFirst { it.id == selectedTabId }
         if (targetIndex >= 0) {
             scrollTabComfortablyIntoView(targetIndex, centerIt = false)
@@ -184,7 +249,7 @@ fun ReorderableTabRow(
     Box(modifier = modifier.fillMaxWidth()) {
         LazyRow(
             state = rowState,
-            userScrollEnabled = draggingTabId == null,
+            userScrollEnabled = draggedTabId == null,
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(start = 16.dp, end = trailingReserveDp, top = 6.dp, bottom = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -192,8 +257,7 @@ fun ReorderableTabRow(
         ) {
             items(tabs, key = { it.id }) { tab ->
                 val selected = tab.id == selectedTabId
-                val isDragging = draggingTabId == tab.id
-                val canDragInEditMode = isEditMode
+                val isDragging = draggedTabId == tab.id
 
                 val interactionSource = remember(tab.id) { MutableInteractionSource() }
                 val isPressed by interactionSource.collectIsPressedAsState()
@@ -204,12 +268,12 @@ fun ReorderableTabRow(
                 }
                 val visualScale by animateFloatAsState(
                     targetValue = targetScale,
-                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                    animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
                     label = "tabScale_${tab.id}"
                 )
                 val dragElevation by animateDpAsState(
                     targetValue = if (isDragging) 6.dp else 0.dp,
-                    animationSpec = tween(160, easing = FastOutSlowInEasing),
+                    animationSpec = tween(150, easing = FastOutSlowInEasing),
                     label = "tabElev_${tab.id}"
                 )
 
@@ -225,7 +289,6 @@ fun ReorderableTabRow(
                 val borderColor by animateColorAsState(
                     targetValue = when {
                         selected || isDragging -> MaterialTheme.colorScheme.primary
-                        canDragInEditMode -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
                         else -> MaterialTheme.colorScheme.outlineVariant
                     },
                     animationSpec = colorSpec,
@@ -246,12 +309,6 @@ fun ReorderableTabRow(
                     animationSpec = colorSpec,
                     label = "tabSharedIcon"
                 )
-                val handleColor by animateColorAsState(
-                    targetValue = if (selected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
-                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                    animationSpec = colorSpec,
-                    label = "tabHandleColor"
-                )
                 val countColor by animateColorAsState(
                     targetValue = if (selected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
                     else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -259,122 +316,9 @@ fun ReorderableTabRow(
                     label = "tabCount"
                 )
 
-                val gestureModifier = if (canDragInEditMode) {
-                    // Edit mode on custom/shared tabs: immediate horizontal drag-and-drop (no long-press required)
-                    Modifier
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = LocalIndication.current,
-                            onClick = {
-                                if (draggingTabId == null) onTabSelected(tab.id)
-                            }
-                        )
-                        .pointerInput(tab.id, isEditMode) {
-                            var didSwap = false
-                            detectHorizontalDragGestures(
-                                onDragStart = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    menuOpenTabId = null
-                                    draggingTabId = tab.id
-                                    dragOffsetX = 0f
-                                    didSwap = false
-                                    latestOnDragStart()
-                                },
-                                onHorizontalDrag = { change, dragAmount ->
-                                    change.consume()
-                                    val currentList = latestTabs
-                                    val curIdx = currentList.indexOfFirst { it.id == tab.id }
-
-                                    dragOffsetX += dragAmount
-                                    if (curIdx == 0 && dragOffsetX < 0f) {
-                                        dragOffsetX = dragOffsetX.coerceAtLeast(-12f)
-                                    }
-
-                                    if (curIdx >= 0) {
-                                        val layoutInfo = rowState.layoutInfo
-                                        val curInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == tab.id }
-                                        if (curInfo != null) {
-                                            val draggedCenter = curInfo.offset + curInfo.size / 2f + dragOffsetX
-
-                                            // Swap with ANY right neighbor (built-in or custom/shared)
-                                            if (curIdx < currentList.lastIndex) {
-                                                val rightTab = currentList[curIdx + 1]
-                                                val rightInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == rightTab.id }
-                                                if (rightInfo != null &&
-                                                    draggedCenter > rightInfo.offset + rightInfo.size / 2f
-                                                ) {
-                                                    latestOnMoveTab(curIdx, curIdx + 1)
-                                                    dragOffsetX -= (rightInfo.size + itemSpacingPx)
-                                                    didSwap = true
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                }
-                                            }
-                                            // Swap with ANY left neighbor (built-in or custom/shared)
-                                            if (curIdx > 0) {
-                                                val leftTab = currentList[curIdx - 1]
-                                                val leftInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == leftTab.id }
-                                                if (leftInfo != null &&
-                                                    draggedCenter < leftInfo.offset + leftInfo.size / 2f
-                                                ) {
-                                                    latestOnMoveTab(curIdx, curIdx - 1)
-                                                    dragOffsetX += (leftInfo.size + itemSpacingPx)
-                                                    didSwap = true
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                }
-                                            }
-
-                                            // Edge auto-scroll during horizontal drag
-                                            val effectiveEnd = layoutInfo.viewportEndOffset - pinnedRightReservePx
-                                            val draggedRight = curInfo.offset + curInfo.size + dragOffsetX
-                                            val draggedLeft = curInfo.offset + dragOffsetX
-                                            if (draggedRight > effectiveEnd && dragAmount > 0f) {
-                                                scope.launch { rowState.scrollBy(18f) }
-                                            } else if (draggedLeft < layoutInfo.viewportStartOffset + 24f && dragAmount < 0f) {
-                                                scope.launch { rowState.scrollBy(-18f) }
-                                            }
-                                        }
-                                    }
-                                },
-                                onDragEnd = {
-                                    val finalIdx = latestTabs.indexOfFirst { it.id == tab.id }
-                                    draggingTabId = null
-                                    dragOffsetX = 0f
-                                    latestOnDragEnd(tab.id, finalIdx, didSwap)
-                                    if (didSwap && finalIdx >= 0) {
-                                        scope.launch {
-                                            scrollTabComfortablyIntoView(finalIdx, centerIt = true)
-                                        }
-                                    }
-                                },
-                                onDragCancel = {
-                                    val finalIdx = latestTabs.indexOfFirst { it.id == tab.id }
-                                    draggingTabId = null
-                                    dragOffsetX = 0f
-                                    latestOnDragEnd(tab.id, finalIdx, didSwap)
-                                }
-                            )
-                        }
-                } else {
-                    // Normal mode (all tabs) or pinned built-in tabs during edit mode:
-                    // Clean combinedClickable with zero drag conflict; long-press disabled during edit mode
-                    Modifier.combinedClickable(
-                        interactionSource = interactionSource,
-                        indication = LocalIndication.current,
-                        onClick = {
-                            if (draggingTabId == null) onTabSelected(tab.id)
-                        },
-                        onLongClick = if (!isEditMode) {
-                            {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                menuOpenTabId = tab.id
-                            }
-                        } else null
-                    )
-                }
-
                 Box(
                     modifier = Modifier
-                        .zIndex(if (isDragging) 10f else 0f)
+                        .zIndex(if (isDragging) 1f else 0f)
                         .then(
                             if (isDragging) Modifier else Modifier.animateItem(
                                 placementSpec = itemPlacementSpec
@@ -396,30 +340,88 @@ fun ReorderableTabRow(
                                 scaleY = visualScale
                             }
                             .clip(tabShape)
-                            .then(gestureModifier)
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = LocalIndication.current,
+                                onClick = {
+                                    if (draggedTabId == null) {
+                                        onTabSelected(tab.id)
+                                    }
+                                }
+                            )
+                            .pointerInput(tab.id) {
+                                val tapSlopPx = viewConfiguration.touchSlop
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    val longPress = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+
+                                    // Long-press confirmed: lock LazyRow scroll and begin tab drag-and-drop
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    menuOpenTabId = null
+                                    draggedTabId = tab.id
+                                    dragOffsetX = 0f
+                                    didReorderCurrentDrag = false
+                                    latestOnDragStart()
+
+                                    var totalMovedPx = 0f
+                                    var activePointerId = longPress.id
+                                    var completedNormally = false
+
+                                    try {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == activePointerId }
+                                                ?: event.changes.firstOrNull()
+                                            if (change == null) {
+                                                completedNormally = true
+                                                break
+                                            }
+                                            activePointerId = change.id
+                                            if (!change.pressed) {
+                                                change.consume()
+                                                completedNormally = true
+                                                break
+                                            }
+
+                                            val dx = change.positionChange().x
+                                            if (dx != 0f) {
+                                                change.consume()
+                                                totalMovedPx += abs(dx)
+                                                dragOffsetX += dx
+                                                trySwapDraggedTab(tab.id)
+                                            }
+                                        }
+                                    } finally {
+                                        val didReorder = didReorderCurrentDrag
+                                        val finalIdx = latestTabs.indexOfFirst { it.id == tab.id }
+                                        draggedTabId = null
+                                        dragOffsetX = 0f
+                                        didReorderCurrentDrag = false
+
+                                        if (completedNormally) {
+                                            if (!didReorder && totalMovedPx < tapSlopPx) {
+                                                // Stationary long-press without dragging -> open tab actions menu
+                                                latestOnDragCancel(false)
+                                                menuOpenTabId = tab.id
+                                            } else {
+                                                latestOnDragEnd(tab.id, finalIdx, didReorder)
+                                                if (didReorder && finalIdx >= 0) {
+                                                    scope.launch {
+                                                        scrollTabComfortablyIntoView(finalIdx, centerIt = true)
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            latestOnDragCancel(didReorder)
+                                        }
+                                    }
+                                }
+                            }
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            AnimatedVisibility(
-                                visible = canDragInEditMode,
-                                enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
-                                    expandHorizontally(tween(220, easing = FastOutSlowInEasing)),
-                                exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
-                                    shrinkHorizontally(tween(200, easing = FastOutSlowInEasing))
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DragIndicator,
-                                        contentDescription = "Перетягнути вкладку",
-                                        tint = handleColor,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(3.dp))
-                                }
-                            }
-
                             if (tab.isMain) {
                                 Icon(
                                     imageVector = Icons.Rounded.Home,
@@ -457,51 +459,72 @@ fun ReorderableTabRow(
                         }
                     }
 
-                    // Anchored rounded popup bubble (20dp corners) on long-pressing a tab in normal mode
-                    if (!isEditMode) {
-                        DropdownMenu(
-                            expanded = menuOpenTabId == tab.id,
-                            onDismissRequest = { menuOpenTabId = null },
-                            shape = RoundedCornerShape(20.dp),
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shadowElevation = 6.dp
-                        ) {
+                    // Anchored rounded popup bubble (20dp corners) on stationary long-press — ONLY tab actions
+                    DropdownMenu(
+                        expanded = menuOpenTabId == tab.id,
+                        onDismissRequest = { menuOpenTabId = null },
+                        shape = RoundedCornerShape(20.dp),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shadowElevation = 6.dp
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (tab.isMain) "Головна вкладка" else "Зробити головною",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (tab.isMain) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurface
+                                )
+                            },
+                            enabled = !tab.isMain,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Home,
+                                    contentDescription = null,
+                                    tint = if (tab.isMain) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                            onClick = {
+                                menuOpenTabId = null
+                                onSetMainTab(tab)
+                            }
+                        )
+                        if (!tab.isBuiltIn) {
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = "Редагувати",
+                                        text = "Перейменувати",
                                         style = MaterialTheme.typography.bodyMedium
                                     )
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Outlined.CheckBox,
+                                        imageVector = Icons.Outlined.Edit,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 },
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                                 onClick = {
                                     menuOpenTabId = null
-                                    onEditTab(tab)
+                                    onRenameCustomTab(tab)
                                 }
                             )
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = if (tab.isMain) "Головна вкладка" else "Зробити головною",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = if (tab.isMain) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurface
+                                        text = "Спільний доступ",
+                                        style = MaterialTheme.typography.bodyMedium
                                     )
                                 },
-                                enabled = !tab.isMain,
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Rounded.Home,
+                                        imageVector = Icons.Rounded.Group,
                                         contentDescription = null,
-                                        tint = if (tab.isMain) MaterialTheme.colorScheme.primary
+                                        tint = if (tab.isShared) MaterialTheme.colorScheme.primary
                                         else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(20.dp)
                                     )
@@ -509,77 +532,33 @@ fun ReorderableTabRow(
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                                 onClick = {
                                     menuOpenTabId = null
-                                    onSetMainTab(tab)
+                                    onShareCustomTab(tab)
                                 }
                             )
-                            if (!tab.isBuiltIn) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = "Перейменувати",
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Edit,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                                    onClick = {
-                                        menuOpenTabId = null
-                                        onRenameCustomTab(tab)
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = "Спільний доступ",
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Group,
-                                            contentDescription = null,
-                                            tint = if (tab.isShared) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                                    onClick = {
-                                        menuOpenTabId = null
-                                        onShareCustomTab(tab)
-                                    }
-                                )
-                            }
-                            if (tabs.size > 1) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = "Видалити вкладку",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.error
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Delete,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                                    onClick = {
-                                        menuOpenTabId = null
-                                        onDeleteTab(tab)
-                                    }
-                                )
-                            }
+                        }
+                        if (tabs.size > 1) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Видалити вкладку",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Delete,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                                onClick = {
+                                    menuOpenTabId = null
+                                    onDeleteTab(tab)
+                                }
+                            )
                         }
                     }
                 }

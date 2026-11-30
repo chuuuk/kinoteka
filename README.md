@@ -6,7 +6,7 @@
 
 **Сучасний Android-застосунок для особистого та спільного обліку фільмів і серіалів із хмарною синхронізацією, гнучким керуванням вкладками, нагадуваннями про релізи та вбудованими OTA-оновленнями.**
 
-[![Версія релізу](https://img.shields.io/badge/release-v1.1.5-1B64D8?style=flat-square&logo=github)](https://github.com/chuuuk/kinoteka-releases/releases/latest)
+[![Версія релізу](https://img.shields.io/badge/release-v1.1.6-1B64D8?style=flat-square&logo=github)](https://github.com/chuuuk/kinoteka-releases/releases/latest)
 [![Платформа](https://img.shields.io/badge/Android-8.0%2B%20(API%2026%2B)-3DDC84?style=flat-square&logo=android&logoColor=white)](#встановлення-apk)
 [![Стек](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](#технологічний-стек)
 

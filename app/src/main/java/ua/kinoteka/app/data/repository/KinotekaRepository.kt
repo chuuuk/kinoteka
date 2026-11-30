@@ -88,6 +88,8 @@ class KinotekaRepository(
     private var hasReceivedPersonalServerSnap = false
     private val collectionDetailsCache = ConcurrentHashMap<Int, TmdbCollectionDetails>()
     private var collectionBackfillStarted = false
+    @Volatile
+    private var lastLocalTabOrderSaveAtMs: Long = 0L
 
     val allFilms: Flow<List<FilmEntity>> = filmDao.observeAllFilms()
     val allFilmIds: Flow<List<String>> = filmDao.observeAllFilmIds()
@@ -334,6 +336,8 @@ class KinotekaRepository(
             },
             onRemoteTabOrder = { remoteOrder ->
                 repoScope.launch {
+                    // Never allow a stale Firestore snapshot right after a local drag to revert tab order
+                    if (System.currentTimeMillis() - lastLocalTabOrderSaveAtMs < 6000L) return@launch
                     val currentOrder = preferencesRepository.getPreferencesOnce().tabOrder
                     if (remoteOrder.isNotEmpty() && remoteOrder != currentOrder) {
                         preferencesRepository.setTabOrder(remoteOrder)
@@ -449,6 +453,7 @@ class KinotekaRepository(
     }
 
     suspend fun saveTabOrder(order: List<String>) {
+        lastLocalTabOrderSaveAtMs = System.currentTimeMillis()
         preferencesRepository.setTabOrder(order)
         if (firebaseManager.isSignedIn) {
             repoScope.launch {

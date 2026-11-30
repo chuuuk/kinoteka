@@ -15,9 +15,11 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import ua.kinoteka.app.BuildConfig
 import ua.kinoteka.app.data.local.CustomListEntity
 import ua.kinoteka.app.data.local.FilmEntity
@@ -992,14 +994,30 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         _optimisticTabOrder.value = current
         viewModelScope.launch {
             repository.saveTabOrder(current)
-            _optimisticTabOrder.value = null
+            withTimeoutOrNull(1000L) { savedPreferences.first { it.tabOrder == current } }
+            if (_optimisticTabOrder.value == current) {
+                _optimisticTabOrder.value = null
+            }
         }
     }
 
     fun commitTabOrder() {
         val order = _optimisticTabOrder.value ?: orderedTabs.value.map { it.id }
+        _optimisticTabOrder.value = order
         viewModelScope.launch {
             repository.saveTabOrder(order)
+            // Keep optimistic order active until DataStore emits the saved order -> zero snap-back
+            withTimeoutOrNull(1000L) { savedPreferences.first { it.tabOrder == order } }
+            if (_optimisticTabOrder.value == order) {
+                _optimisticTabOrder.value = null
+            }
+        }
+    }
+
+    fun cancelTabDrag(didReorder: Boolean) {
+        if (didReorder) {
+            commitTabOrder()
+        } else {
             _optimisticTabOrder.value = null
         }
     }

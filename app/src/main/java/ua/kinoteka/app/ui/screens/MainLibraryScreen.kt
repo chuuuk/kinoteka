@@ -266,6 +266,13 @@ fun MainLibraryScreen(
         selectedFilmIds = emptySet()
     }
 
+    fun enterMultiSelectWithFilm(filmId: String) {
+        focusManager.clearFocus()
+        keyboardController?.hide()
+        isEditMode = true
+        selectedFilmIds = selectedFilmIds + filmId
+    }
+
     fun toggleFilmSelection(filmId: String) {
         selectedFilmIds = if (selectedFilmIds.contains(filmId)) {
             selectedFilmIds - filmId
@@ -901,25 +908,12 @@ fun MainLibraryScreen(
                         }
                     }
 
-                    // Horizontal Tabs: normal mode long-press opens menu; edit mode enables direct horizontal drag on custom/shared tabs
+                    // Horizontal Tabs: long-press + horizontal drag reorders any tab; stationary long-press opens tab actions menu (never triggers movie multi-select)
                     ReorderableTabRow(
                         tabs = tabs,
                         selectedTabId = activeTabIdForHighlight,
-                        isEditMode = isEditMode,
                         headerSurfaceColor = headerSurfaceColor,
                         onTabSelected = ::scrollToTabById,
-                        onEditTab = { tab ->
-                            focusManager.clearFocus()
-                            keyboardController?.hide()
-                            closeNotificationsPopover()
-                            if (tab.id == selectedTabId) {
-                                isEditMode = true
-                                selectedFilmIds = emptySet()
-                            } else {
-                                pendingEditTabId = tab.id
-                                scrollToTabById(tab.id)
-                            }
-                        },
                         onMoveTab = viewModel::reorderAllTabs,
                         onTabDragStart = {
                             isDraggingTab = true
@@ -951,6 +945,10 @@ fun MainLibraryScreen(
                             } else {
                                 isDraggingTab = false
                             }
+                        },
+                        onTabDragCancel = { didReorder ->
+                            viewModel.cancelTabDrag(didReorder)
+                            isDraggingTab = false
                         },
                         onSetMainTab = { tab ->
                             viewModel.setMainTab(tab.id)
@@ -1199,7 +1197,10 @@ fun MainLibraryScreen(
                                                                 onOpenFilmDetail(pageFilmIds, displayItem.flatIndex, false)
                                                             }
                                                         },
-                                                        onLongClick = { quickPreviewFilmId = filmItem.id },
+                                                        onLongClick = {
+                                                            closeNotificationsPopover()
+                                                            enterMultiSelectWithFilm(filmItem.id)
+                                                        },
                                                         onToggleWatched = { handleToggleWatched(filmItem) },
                                                         onGenreClick = onOpenGenre,
                                                         modifier = Modifier.animateItem(
@@ -1223,7 +1224,10 @@ fun MainLibraryScreen(
                                                         onFilmClick = { flatIdx ->
                                                             onOpenFilmDetail(pageFilmIds, flatIdx, false)
                                                         },
-                                                        onFilmLongClick = { f -> quickPreviewFilmId = f.id },
+                                                        onFilmLongClick = { f ->
+                                                            closeNotificationsPopover()
+                                                            enterMultiSelectWithFilm(f.id)
+                                                        },
                                                         onToggleWatched = { f -> handleToggleWatched(f) },
                                                         onGenreClick = onOpenGenre,
                                                         isEditMode = pageInEdit,
@@ -1383,7 +1387,10 @@ fun MainLibraryScreen(
                                                                 onOpenFilmDetail(pageFilmIds, displayItem.flatIndex, false)
                                                             }
                                                         },
-                                                        onLongClick = { quickPreviewFilmId = filmItem.id },
+                                                        onLongClick = {
+                                                            closeNotificationsPopover()
+                                                            enterMultiSelectWithFilm(filmItem.id)
+                                                        },
                                                         onToggleWatched = { handleToggleWatched(filmItem) },
                                                         modifier = Modifier.animateItem(
                                                             fadeInSpec = itemFadeInSpec,
