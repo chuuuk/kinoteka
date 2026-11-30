@@ -1,0 +1,680 @@
+package ua.kinoteka.app.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import ua.kinoteka.app.BuildConfig
+import ua.kinoteka.app.data.remote.StreamingSearchResult
+import ua.kinoteka.app.util.AppLogger
+import ua.kinoteka.app.util.LogLevel
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EngineeringScreen(
+    onBack: () -> Unit,
+    onTestGemini: suspend () -> Result<String>,
+    onSearchStreaming: suspend (titleUk: String, originalTitle: String?, year: Int?) -> List<StreamingSearchResult>
+) {
+    val logs by AppLogger.logs.collectAsState()
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    // All spoilers collapsed by default
+    var changelogExpanded by remember { mutableStateOf(false) }
+    var diagnosticsExpanded by remember { mutableStateOf(false) }
+    var logsExpanded by remember { mutableStateOf(false) }
+
+    // Gemini diagnostic state
+    var isTestingGemini by remember { mutableStateOf(false) }
+    var geminiTestStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    // Streaming search diagnostics state
+    var testTitleUk by remember { mutableStateOf("Дюна") }
+    var testOriginalTitle by remember { mutableStateOf("Dune") }
+    var testYear by remember { mutableStateOf("2021") }
+    var isSearchingStreaming by remember { mutableStateOf(false) }
+    var streamingResults by remember { mutableStateOf<List<StreamingSearchResult>>(emptyList()) }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                title = { Text("Інженерне меню") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Назад"
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                )
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // 1. Версія та історія змін
+            EngineeringAccordionCard(
+                title = "Версія та історія змін",
+                expanded = changelogExpanded,
+                onToggle = { changelogExpanded = !changelogExpanded }
+            ) {
+                Text(
+                    text = "Поточна версія: v${BuildConfig.APP_VERSION_NAME}",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "v1.1.3\n" +
+                        "• Інженерне меню: об'єднано діагностику пошуку фільмів та тест Gemini у єдиний спойлер «Тестування та діагностика», усі спойлери згорнуті за замовчуванням.\n\n" +
+                        "v1.1.2\n" +
+                        "• Додано пошук українських онлайн-кінотеатрів («Де подивитись») на повній картці та у швидкому перегляді: паралельний пошук на UASerials, Eneyida, UAKino та Kinoukr із прямими посиланнями або коректним резервним переходом на пошук сайту.\n" +
+                        "• Додано інструмент діагностики «Перевірка пошуку фільмів» в Інженерному меню з HTTP-статусом, затримкою в мс, бейджем прямого/резервного посилання та швидким відкриттям у браузері.\n" +
+                        "• Додано вбудовані OTA-оновлення через Firebase Hosting: тиха перевірка при запуску, ручна кнопка «Перевірити оновлення» у Налаштуваннях, діалог із прогресом завантаження та запуском системного інсталятора.\n\n" +
+                        "v1.1.1\n" +
+                        "• Перетягування вкладок перенесено в режим «Редагувати»: у звичайному режимі довгий тап без конфліктів відкриває контекстне меню, а в режимі редагування власні й спільні вкладки отримують ручку перетягування та миттєво переміщуються горизонтально без повторного довгого тапу.\n" +
+                        "• У режимі «Редагувати» вимкнено вкладені кліки всередині карток (жанри, око, довгий тап) — будь-який дотик по картці перемикає виділення.\n" +
+                        "• Плавний зсув слота вибору (0→38 dp, tween 220 мс) без стрибків висоти карток, атомарне пакетне видалення/скасування (одна транзакція Room + один WriteBatch Firestore без мерехтіння лічильника), збереження позиції скролу та точна кількість видалених фільмів у нижньому банері.\n\n" +
+                        "v1.1.0\n" +
+                        "• Контекстне меню вкладок і режим групового видалення: довгий тап по будь-якій вкладці відкриває «Редагувати», плавно трансформує шапку в панель вибору («Вибрано: N», «Вибрати всі», анімована кнопка «Видалити»), додає кружечки вибору в «Списку» та на «Полиці» з банером «Скасувати».\n" +
+                        "• Кнопка «Видалити з бібліотеки» у нижній частині шторки швидкого перегляду з плавним закриттям і банером «Скасувати».\n" +
+                        "• Повноекранний переглядач постера (натискання на постер у повній картці та швидкому перегляді): завантаження original-якості без блимання, pinch-to-zoom 1x–4x, панорамування, подвійний тап 1x↔2.2x.\n" +
+                        "• Закріплено системні вкладки («Подивитись», «Переглянуті», «Переглянути ще раз») на початку та виправлено синхронізацію перетягування власних/спільних вкладок із HorizontalPager і автоцентруванням.\n\n" +
+                        "v1.0.9\n" +
+                        "• Збереження та автоматичне відновлення нікнейму з Firestore (users/{uid}) при виході та повторному вході.\n" +
+                        "• Окрема напівекранна шторка «Опис застосунку» за 3 натискання на «Кінотека» у футері Налаштувань; Інженерне меню містить лише технічні інструменти.\n" +
+                        "• Нагадування про світовий та цифровий релізи (TMDB release_dates + фонова перевірка переносів раз на 2 дні), єдиний центр «Сповіщення» під дзвіночком із бейджами релізів і перемикач у Налаштуваннях.\n" +
+                        "• Виправлено 1-кадрове мерехтіння активної вкладки під час свайпу HorizontalPager (прив'язка безпосередньо до pagerState.targetPage).\n" +
+                        "• Кнопка ✨ Помічника Gemini поруч із «+» у вкладках (наповнення списку за запитом та автосортування по вкладках із підтвердженням) і перемикач видимості в Налаштуваннях -> API-ключі.\n\n" +
+                        "v1.0.8\n" +
+                        "• Фірмові світлі нижні банери дій замість темних Snackbar: для перегляду («Скасувати» / «Переглянути ще раз») та додавання з IMDb («Скасувати» / «У список» із відкриттям шторки списків).\n" +
+                        "• Кнопки статусу перегляду орієнтовані на дію («Переглянутий» / «Подивитись») на повній картці та в короткому перегляді без обрізання тексту.\n" +
+                        "• Перетягування вкладок у стилі Telegram (довгий тап + горизонтальне переміщення для всіх вкладок зі збереженням у Firebase; короткий довгий тап без перетягування відкриває меню списку).\n" +
+                        "• Динамічні нікнейми за UID (addedByUid) та фонове пакетне оновлення підпису «Додав:» при зміні імені користувача.\n" +
+                        "• Підказка «Де взяти ключ?» поруч із порожніми полями TMDB, OMDb та Gemini у Налаштуваннях із прямим переходом на сайт.\n" +
+                        "• Виправлено: скидання активної вкладки після видалення, відображення списку користувачів у «Новий список», відступ клавіатури (imePadding) у «Списки та добірки», миттєве оновлення пошуку при додаванні й зміні вкладки, плавний стан «Не турбувати» та миттєве збереження власного акцентного кольору.\n\n" +
+                        "v1.0.7\n" +
+                        "• Виправлено вирівнювання поповера «Рекомендації» (прив'язка до правого краю під дзвіночком із прозорими відступами 16 dp без обрізання тіней і кутів).\n" +
+                        "• Виправлено відкриття фільмів зі спільних списків у повній картці та пейджері (відображаються всі фільми списку з точним індексом).\n" +
+                        "• Очищено шаблон «Поділитися» від посилання на веб-домен і прибрано зайвий intent-filter із маніфесту.\n\n" +
+                        "v1.0.6\n" +
+                        "• Стеки франшиз (колекції TMDB) у бібліотеці («Список» з розгортанням частин, «Полиця» з бейджем ×N і шторкою), у пошуку IMDb (/search/collection) та блок «Частини серії (переглянуто X з Y)» на повній картці.\n" +
+                        "• Фільтр «Не в бібліотеці» (TMDB Discover) для пошуку нових фільмів і серіалів за фільтрами навіть без тексту в пошуку.\n" +
+                        "• Оновлено поповер рекомендацій: акцентне серце ♥ із bounce-анімацією, плавне scaleIn/fadeIn відкриття, приховування клавіатури.\n" +
+                        "• Клікабельні посилання https://kinoteka-5e471.web.app/movie/{id} (та /tv/{id}) у «Поділитися» + кнопка швидкого поширення у короткому перегляді.\n" +
+                        "• Виправлено стан «Не турбувати» (час і «Тихі сповіщення» ховаються/вимикаються при вимкненому DND).\n" +
+                        "• Легкий JSON-бекап («Експорт бекапу (.json)», «Відновити з бекапу») і тихий локальний автобекап із фоновим дозавантаженням метаданих.\n\n" +
+                        "v1.0.5\n" +
+                        "• Видалено кнопку FAB «+» та об'єднано пошук у бібліотеці й IMDb: результати IMDb (з бейджем «IMDb», пунктирною рамкою та кнопкою швидкого додавання «+») відображаються прямо під результатами бібліотеки.\n" +
+                        "• Рядок пошуку та фільтрів плавно згортається при прокрутці вниз і повертається при прокрутці вгору чи зміні папки (вкладки папок завжди закріплені).\n" +
+                        "• Оновлено меню сповіщень: довгий тап відкриває дії «Перейти», «Подякувати» (із зворотним push-сповіщенням відправнику та бейджем ✓) і «Видалити», додано кнопку «Очистити всі».\n" +
+                        "• Плавна анімація розгортання списку користувачів у діалозі «Новий список».\n\n" +
+                        "v1.0.4\n" +
+                        "• Кнопка «Тест Gemini» у Інженерному меню оформлена в єдиному стилі карток-акордеонів і розміщена під «Логами».\n" +
+                        "• У «Пошуку в IMDb» тепер можна натиснути на будь-яку картку результату, щоб відкрити повну сторінку фільму/серіалу з повним описом, рейтингом, трейлером та кнопкою «Додати в бібліотеку».\n\n" +
+                        "v1.0.3\n" +
+                        "• Основна модель Gemini: gemini-flash-lite-latest (без thinking-навантаження, найшвидше розпізнавання) з автоматичним fallback на gemini-3.8-flash (thinkingBudget: 0) при 404/429/503 або таймауті.\n" +
+                        "• Детальне логування моделі, HTTP-коду, тривалості у мс і перших 200 символів відповіді та кнопка «Тест Gemini» у Інженерному меню.\n\n" +
+                        "v1.0.2\n" +
+                        "• Виправлено помилку «Не вдалося прочитати зображення» для тимчасових URI скриншотів (одноразове читання у ByteArray + запасні openAssetFileDescriptor та ImageDecoder для HEIF/10-bit).\n" +
+                        "• Додано імпорт фільмів і серіалів через «Поділитися» текстом або посиланням (text/plain): зчитування метаданих URL (<title>, og:title, og:description), витяг усіх назв через Gemini та групове додавання чеклістом.\n\n" +
+                        "v1.0.1\n" +
+                        "• Виправлено 45-секундний таймаут Gemini: окремий OkHttpClient із HTTP/1.1, пріоритетним IPv4 DNS, таймаутами 15/30/20/45 с, декодуванням inSampleSize до ≤800px (JPEG 70%), автоповтором без thinkingConfig при HTTP 400 та детальними діагностичними логами.\n" +
+                        "• Додано розділ «Сповіщення» в Налаштуваннях із розкладом «Не турбувати» (за замовчуванням 23:00–07:00), перемикачем «Тихі сповіщення» та 3 живими індикаторами системних дозволів.\n" +
+                        "• Два канали сповіщень (зі звуком та тихий) і надійна фонова доставка кожні 5 хв через AlarmManager (setExactAndAllowWhileIdle + BOOT_COMPLETED) разом із WorkManager.\n\n" +
+                        "v1.0.0\n" +
+                        "• Плавна навігація свайпами між папками через HorizontalPager із двосторонньою синхронізацією вкладок, автопрокруткою верхньої панелі та збереженням окремої позиції скролу для кожної папки.\n" +
+                        "• Узгоджені анімації переходів між усіма екранами (slide + fade 260 мс FastOutSlowInEasing).\n" +
+                        "• Плавне переміщення карток у списку й на полиці (animateItem з spring-розміщенням), кросфейд перемикання вигляду, анімовані кольори вкладок/фільтрів/ока та тактильний масштаб натискання (0.96f).\n" +
+                        "• Виправлено перехід зі Швидкого перегляду у Повну картку: плавне закриття ModalBottomSheet без накладання тексту й мерехтіння фону.\n\n" +
+                        "v0.0.6\n" +
+                        "• Сувора ізоляція даних по акаунтах: особисті фільми/списки у users/{uid}/films і users/{uid}/lists, спільні списки у shared_lists/{listId}, одноразова міграція legacy films_db та повне очищення кешу Room при виході.\n" +
+                        "• Стабільна синхронізація каталогу користувачів (users) при запуску, вході та імпорті конфігу Firebase.\n" +
+                        "• Нативні системні сповіщення Android про нові рекомендації (real-time + фонова перевірка WorkManager кожні 15 хв) із відкриттям картки фільму.\n" +
+                        "• Кнопка «Очистити мою бібліотеку» у Налаштуваннях -> Акаунт із збереженням спільних списків.\n" +
+                        "• Прискорене розпізнавання скриншотів Gemini: thinkingBudget=0, maxOutputTokens=150, JPEG 75% (≤1024px) та таймаут 45 с.\n\n" +
+                        "v0.0.5\n" +
+                        "• Видалено офлайн-режим: єдиний хмарний вхід із каталогом користувачів Firestore.\n" +
+                        "• Сповіщення (дзвіночок у шапці), рекомендації між користувачами, deep links kinoteka:// та вибірковий спільний доступ до списків.\n" +
+                        "• Інвертовано іконку ока (відкрите — не переглянуто, перекреслене — переглянуто).\n" +
+                        "• Виправлено кліпінг ripple-ефекту, додано спливаючу бульбашку меню вкладок.\n" +
+                        "• Живий попередній перегляд налаштувань (Зберегти / Скасувати), кнопка скидання та оновлений футер.\n" +
+                        "• Прямий перехід у YouTube для трейлерів, оновлений пошук IMDb та Gemini endpoint gemini-flash-latest із заголовком X-goog-api-key.\n\n" +
+                        "v0.0.4\n" +
+                        "• Контрастна шапка з динамічним градієнтним логотипом «K», закріплена кнопка «+», спільні списки, візуальна сітка тем.\n\n" +
+                        "v0.0.3\n" +
+                        "• Свайп вгору у швидкому перегляді, плавний швидкий скрол, миттєва синхронізація, щільність списку.\n\n" +
+                        "v0.0.2\n" +
+                        "• Універсальний імпорт конфігу, автосинхронізація API-ключів, компактна картка, локалізація країн.\n\n" +
+                        "v0.0.1\n" +
+                        "• Перший реліз Кінотеки.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // 2. Тестування та діагностика (collapsed by default: Перевірка пошуку фільмів + Тест Gemini)
+            EngineeringAccordionCard(
+                title = "Тестування та діагностика",
+                expanded = diagnosticsExpanded,
+                onToggle = { diagnosticsExpanded = !diagnosticsExpanded }
+            ) {
+                Text(
+                    text = "Перевірка пошуку фільмів",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Тестує паралельний пошук на UASerials, Eneyida, UAKino та Kinoukr у реальному часі.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedTextField(
+                    value = testTitleUk,
+                    onValueChange = { testTitleUk = it },
+                    label = { Text("Українська назва") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = testOriginalTitle,
+                        onValueChange = { testOriginalTitle = it },
+                        label = { Text("Оригінальна назва") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1.6f)
+                    )
+                    OutlinedTextField(
+                        value = testYear,
+                        onValueChange = { input ->
+                            testYear = input.filter { it.isDigit() }.take(4)
+                        },
+                        label = { Text("Рік") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(0.9f)
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        if (isSearchingStreaming) return@Button
+                        val cleanTitle = testTitleUk.trim()
+                        val cleanOrig = testOriginalTitle.trim().takeIf { it.isNotBlank() }
+                        val parsedYear = testYear.trim().toIntOrNull()
+                        if (cleanTitle.isBlank() && cleanOrig.isNullOrBlank()) {
+                            scope.launch {
+                                snackbarHostState.showSnackbar("Вкажіть назву фільму для перевірки")
+                            }
+                            return@Button
+                        }
+                        isSearchingStreaming = true
+                        scope.launch {
+                            streamingResults = onSearchStreaming(
+                                cleanTitle.ifBlank { cleanOrig.orEmpty() },
+                                cleanOrig,
+                                parsedYear
+                            )
+                            isSearchingStreaming = false
+                        }
+                    },
+                    enabled = !isSearchingStreaming,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isSearchingStreaming) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Перевірка...")
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.TravelExplore,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Перевірити пошук")
+                    }
+                }
+
+                if (streamingResults.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        streamingResults.forEach { item ->
+                            val rowShape = RoundedCornerShape(12.dp)
+                            Surface(
+                                shape = rowShape,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (item.isDirectLink) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(rowShape)
+                                    .clickable {
+                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(item.url))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        runCatching { context.startActivity(intent) }
+                                    }
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "${item.serviceName} • ${item.domain}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = if (item.isDirectLink) {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainerHighest
+                                            }
+                                        ) {
+                                            Text(
+                                                text = if (item.isDirectLink) "Пряме посилання" else "Резервний пошук",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = if (item.isDirectLink) {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Text(
+                                        text = item.statusDetail,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = FontFamily.Monospace
+                                        ),
+                                        color = if (item.httpCode in 200..299 && item.isDirectLink) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = item.url,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                textDecoration = TextDecoration.Underline
+                                            ),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                            contentDescription = "Відкрити у браузері",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+
+                Text(
+                    text = "Тест Gemini",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Перевіряє підключення до Gemini API, активну модель та час відповіді.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedButton(
+                    onClick = {
+                        if (isTestingGemini) return@OutlinedButton
+                        isTestingGemini = true
+                        scope.launch {
+                            val res = onTestGemini()
+                            isTestingGemini = false
+                            res.fold(
+                                onSuccess = { summary ->
+                                    val msg = "Gemini OK: $summary"
+                                    geminiTestStatus = true to msg
+                                    snackbarHostState.showSnackbar(msg)
+                                },
+                                onFailure = { err ->
+                                    val msg = err.message ?: "Помилка тесту Gemini"
+                                    geminiTestStatus = false to msg
+                                    snackbarHostState.showSnackbar(msg)
+                                }
+                            )
+                        }
+                    },
+                    enabled = !isTestingGemini,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isTestingGemini) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Тестування Gemini...")
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.Bolt,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Тест Gemini",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                geminiTestStatus?.let { (ok, statusText) ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (ok) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                        },
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (ok) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                            } else {
+                                MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                            }
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace
+                            ),
+                            color = if (ok) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+
+            // 3. Логи (collapsed by default)
+            EngineeringAccordionCard(
+                title = "Логи (${logs.size})",
+                expanded = logsExpanded,
+                onToggle = { logsExpanded = !logsExpanded }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(AppLogger.formatForClipboard()))
+                            scope.launch {
+                                snackbarHostState.showSnackbar("Логи скопійовано в буфер обміну")
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Копіювати логи")
+                    }
+                    TextButton(onClick = { AppLogger.clear() }) {
+                        Text("Очистити")
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 160.dp, max = 380.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    if (logs.isEmpty()) {
+                        Text(
+                            text = "Записів поки немає",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .verticalScroll(rememberScrollState())
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            logs.forEach { entry ->
+                                val color = when (entry.level) {
+                                    LogLevel.ERROR -> MaterialTheme.colorScheme.error
+                                    LogLevel.WARN -> MaterialTheme.colorScheme.tertiary
+                                    LogLevel.INFO -> MaterialTheme.colorScheme.onSurface
+                                }
+                                Text(
+                                    text = "[${entry.timestamp}] [${entry.source.label}] ${entry.message}",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = FontFamily.Monospace
+                                    ),
+                                    color = color
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EngineeringAccordionCard(
+    title: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val rotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "engineeringChevron"
+    )
+
+    val cardShape = RoundedCornerShape(16.dp)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = cardShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(cardShape)
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Icon(
+                    imageVector = Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .rotate(rotation)
+                )
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                    content()
+                }
+            }
+        }
+    }
+}

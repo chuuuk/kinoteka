@@ -1,0 +1,54 @@
+package ua.kinoteka.app.data.preferences
+
+import ua.kinoteka.app.data.model.BuiltInTabs
+import ua.kinoteka.app.data.model.ColorPalette
+import ua.kinoteka.app.data.model.FirebaseCustomConfig
+import ua.kinoteka.app.data.model.ListDensity
+import ua.kinoteka.app.data.model.ThemeMode
+import ua.kinoteka.app.data.model.ViewMode
+import java.util.Locale
+
+data class UserPreferences(
+    val displayName: String = "",
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val colorPalette: ColorPalette = ColorPalette.SKY_BLUE,
+    val customAccentColorArgb: Long = DEFAULT_ACCENT_COLOR_ARGB,
+    val viewMode: ViewMode = ViewMode.LIST,
+    val shelfColumns: Int = DEFAULT_SHELF_COLUMNS,
+    val listDensity: ListDensity = ListDensity.NORMAL,
+    val tmdbApiKeyOverride: String = "",
+    val omdbApiKeyOverride: String = "",
+    val geminiApiKeyOverride: String = "",
+    val customFirebaseConfig: FirebaseCustomConfig? = null,
+    val tabOrder: List<String> = BuiltInTabs.defaultOrder,
+    val dndEnabled: Boolean = false,
+    val dndStartHour: Int = DEFAULT_DND_START_HOUR,
+    val dndStartMinute: Int = DEFAULT_DND_START_MINUTE,
+    val dndEndHour: Int = DEFAULT_DND_END_HOUR,
+    val dndEndMinute: Int = DEFAULT_DND_END_MINUTE,
+    val dndSilentNotifications: Boolean = true,
+    val releaseNotificationsEnabled: Boolean = true,
+    val showGeminiTabButton: Boolean = true
+) {
+    val hasNonDefaultAppearanceSettings: Boolean
+        get() = themeMode != ThemeMode.SYSTEM ||
+            colorPalette != ColorPalette.SKY_BLUE ||
+            customAccentColorArgb != DEFAULT_ACCENT_COLOR_ARGB ||
+            shelfColumns != DEFAULT_SHELF_COLUMNS ||
+            listDensity != ListDensity.NORMAL
+
+    val dndStartFormatted: String
+        get() = String.format(Locale.US, "%02d:%02d", dndStartHour.coerceIn(0, 23), dndStartMinute.coerceIn(0, 59))
+
+    val dndEndFormatted: String
+        get() = String.format(Locale.US, "%02d:%02d", dndEndHour.coerceIn(0, 23), dndEndMinute.coerceIn(0, 59))
+
+    companion object {
+        const val DEFAULT_ACCENT_COLOR_ARGB = 0xFF1B64D8L
+        const val DEFAULT_SHELF_COLUMNS = 3
+        const val DEFAULT_DND_START_HOUR = 23
+        const val DEFAULT_DND_START_MINUTE = 0
+        const val DEFAULT_DND_END_HOUR = 7
+        const val DEFAULT_DND_END_MINUTE = 0
+    }
+}

@@ -1,0 +1,1657 @@
+package ua.kinoteka.app.data.repository
+
+import android.content.Context
+import android.net.Uri
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import ua.kinoteka.app.BuildConfig
+import ua.kinoteka.app.data.local.CustomListDao
+import ua.kinoteka.app.data.local.CustomListEntity
+import ua.kinoteka.app.data.local.FilmDao
+import ua.kinoteka.app.data.local.FilmEntity
+import ua.kinoteka.app.data.local.LocalNotificationDao
+import ua.kinoteka.app.data.model.AppUser
+import ua.kinoteka.app.data.model.BulkImportItem
+import ua.kinoteka.app.data.model.BulkImportProgress
+import ua.kinoteka.app.data.model.BulkImportSummary
+import ua.kinoteka.app.data.model.FilmNotification
+import ua.kinoteka.app.data.model.FirebaseCustomConfig
+import ua.kinoteka.app.data.model.GeminiExtractionResult
+import ua.kinoteka.app.data.model.GeminiFillSummary
+import ua.kinoteka.app.data.model.MediaCategory
+import ua.kinoteka.app.data.model.TmdbCollectionDetails
+import ua.kinoteka.app.data.model.TmdbCollectionSearchResult
+import ua.kinoteka.app.data.model.TmdbDetailedItem
+import ua.kinoteka.app.data.model.TmdbDiscoverQuery
+import ua.kinoteka.app.data.model.TmdbSearchResult
+import ua.kinoteka.app.data.preferences.PreferencesRepository
+import ua.kinoteka.app.data.preferences.UserPreferences
+import okhttp3.OkHttpClient
+import ua.kinoteka.app.data.remote.FirebaseAuthSnapshot
+import ua.kinoteka.app.data.remote.FirebaseManager
+import ua.kinoteka.app.data.remote.GeminiApiService
+import ua.kinoteka.app.data.remote.OmdbApiService
+import ua.kinoteka.app.data.remote.SharedApiKeys
+import ua.kinoteka.app.data.remote.StreamingSearchResult
+import ua.kinoteka.app.data.remote.TmdbApiService
+import ua.kinoteka.app.data.remote.WhereToWatchService
+import ua.kinoteka.app.util.AppLogger
+import ua.kinoteka.app.util.AutoBackupInfo
+import ua.kinoteka.app.util.BackupManager
+import ua.kinoteka.app.util.BackupRestoreSummary
+import ua.kinoteka.app.util.Formatters
+import ua.kinoteka.app.util.LogSource
+import ua.kinoteka.app.util.NotificationHelper
+import ua.kinoteka.app.util.OtaReleaseInfo
+import ua.kinoteka.app.util.OtaUpdateManager
+import ua.kinoteka.app.util.UniversalConfigImport
+import ua.kinoteka.app.worker.NotificationAlarmScheduler
+import ua.kinoteka.app.worker.NotificationPollWorker
+import ua.kinoteka.app.worker.ReleaseCheckWorker
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+
+@OptIn(FlowPreview::class)
+class KinotekaRepository(
+    private val appContext: Context,
+    private val filmDao: FilmDao,
+    private val customListDao: CustomListDao,
+    private val localNotificationDao: LocalNotificationDao,
+    val preferencesRepository: PreferencesRepository,
+    val firebaseManager: FirebaseManager,
+    private val tmdbApi: TmdbApiService,
+    private val omdbApi: OmdbApiService,
+    private val geminiApi: GeminiApiService,
+    private val whereToWatchService: WhereToWatchService,
+    private val httpClient: OkHttpClient
+) {
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val syncMergeMutex = Mutex()
+
+    // Authoritative in-memory merge state for personal vs shared Firestore sources
+    private var personalFilmsCache: Map<String, FilmEntity> = emptyMap()
+    private val sharedListFilmsCache = mutableMapOf<String, Map<String, FilmEntity>>()
+    private var personalListsCache: Map<String, CustomListEntity> = emptyMap()
+    private var sharedListsCache: Map<String, CustomListEntity> = emptyMap()
+    private var hasReceivedPersonalServerSnap = false
+    private val collectionDetailsCache = ConcurrentHashMap<Int, TmdbCollectionDetails>()
+    private var collectionBackfillStarted = false
+
+    val allFilms: Flow<List<FilmEntity>> = filmDao.observeAllFilms()
+    val allFilmIds: Flow<List<String>> = filmDao.observeAllFilmIds()
+    val customLists: Flow<List<CustomListEntity>> = customListDao.observeAllLists()
+    val preferences: Flow<UserPreferences> = preferencesRepository.preferencesFlow
+    val authState: StateFlow<FirebaseAuthSnapshot> = firebaseManager.authState
+    val isSyncing: StateFlow<Boolean> = firebaseManager.isSyncing
+    val registeredUsers: StateFlow<List<AppUser>> = firebaseManager.registeredUsers
+    val notifications: Flow<List<FilmNotification>> = combine(
+        firebaseManager.notifications,
+        localNotificationDao.observeAll()
+    ) { remoteList, localList ->
+        val uid = firebaseManager.currentUid.orEmpty()
+        (remoteList + localList.map { it.toFilmNotification(uid) })
+            .sortedByDescending { it.createdAt }
+    }
+
+    init {
+        repoScope.launch {
+            val prefs = preferencesRepository.getPreferencesOnce()
+            NotificationHelper.saveDndConfig(appContext, prefs)
+            firebaseManager.initialize(prefs.customFirebaseConfig)
+            if (firebaseManager.isSignedIn) {
+                val restoredName = restoreOrUpsertDisplayName(prefs.displayName)
+                firebaseManager.migrateLegacyFilmsIfEligible(restoredName)
+                startCloudSync()
+                pullSharedApiKeysIfAvailable()
+                NotificationPollWorker.schedule(appContext)
+                NotificationAlarmScheduler.scheduleNext(appContext)
+                ReleaseCheckWorker.schedulePeriodic(appContext)
+                launch {
+                    delay(2500L)
+                    evaluateReleasesNow()
+                }
+                launch {
+                    delay(4000L)
+                    runSilentCollectionBackfillOnce()
+                }
+            }
+        }
+
+        // Silent debounced local auto-backup (never deleted on logout)
+        repoScope.launch {
+            combine(allFilms, customLists) { films, lists -> films to lists }
+                .debounce(2500L)
+                .collect { (films, lists) ->
+                    if (films.any { it.isPersonal }) {
+                        BackupManager.writeAutoBackup(appContext, films, lists)
+                    }
+                }
+        }
+    }
+
+    suspend fun effectiveTmdbKey(): String {
+        val prefs = preferencesRepository.getPreferencesOnce()
+        return prefs.tmdbApiKeyOverride.ifBlank { BuildConfig.DEFAULT_TMDB_API_KEY }
+    }
+
+    suspend fun effectiveOmdbKey(): String {
+        val prefs = preferencesRepository.getPreferencesOnce()
+        return prefs.omdbApiKeyOverride.ifBlank { BuildConfig.DEFAULT_OMDB_API_KEY }
+    }
+
+    suspend fun effectiveGeminiKey(): String {
+        val prefs = preferencesRepository.getPreferencesOnce()
+        return prefs.geminiApiKeyOverride.ifBlank { BuildConfig.DEFAULT_GEMINI_API_KEY }
+    }
+
+    suspend fun effectiveAddedBy(): String {
+        val prefs = preferencesRepository.getPreferencesOnce()
+        if (prefs.displayName.isNotBlank()) return prefs.displayName.trim()
+        val fbUser = firebaseManager.authState.value
+        if (!fbUser.displayName.isNullOrBlank()) return fbUser.displayName
+        if (!fbUser.email.isNullOrBlank()) return fbUser.email.substringBefore("@")
+        return "Користувач"
+    }
+
+    private suspend fun applySharedKeysLocally(shared: SharedApiKeys) {
+        val current = preferencesRepository.getPreferencesOnce()
+        if (shared.tmdbKey.isNotBlank() && current.tmdbApiKeyOverride.isBlank()) {
+            preferencesRepository.setTmdbApiKey(shared.tmdbKey)
+        }
+        if (shared.omdbKey.isNotBlank() && current.omdbApiKeyOverride.isBlank()) {
+            preferencesRepository.setOmdbApiKey(shared.omdbKey)
+        }
+        if (shared.geminiKey.isNotBlank() && current.geminiApiKeyOverride.isBlank()) {
+            preferencesRepository.setGeminiApiKey(shared.geminiKey)
+        }
+    }
+
+    private suspend fun pullSharedApiKeysIfAvailable() {
+        val shared = firebaseManager.fetchSharedApiKeys() ?: return
+        if (shared.hasAny) {
+            applySharedKeysLocally(shared)
+        }
+    }
+
+    /**
+     * Merges isolated personal films (`users/{uid}/films`) + visible shared list films (`shared_lists/{list}/films`)
+     * into Room cleanly without leaking shared-only films into personal tabs.
+     */
+    private suspend fun rebuildMergedRoomState() {
+        syncMergeMutex.withLock {
+            // 1. Merge custom lists (personal + shared)
+            val mergedLists = linkedMapOf<String, CustomListEntity>()
+            personalListsCache.values.forEach { mergedLists[it.name] = it }
+            sharedListsCache.values.forEach { shared ->
+                val local = mergedLists[shared.name]
+                mergedLists[shared.name] = shared.copy(
+                    sortOrder = local?.sortOrder ?: shared.sortOrder,
+                    createdAt = local?.createdAt ?: shared.createdAt
+                )
+            }
+            // Auto-discover any personal list name referenced by personal films
+            personalFilmsCache.values.flatMap { it.customLists }.distinct().forEach { listName ->
+                if (listName.isNotBlank() && !mergedLists.containsKey(listName)) {
+                    mergedLists[listName] = CustomListEntity(
+                        name = listName,
+                        sortOrder = mergedLists.size,
+                        isShared = false,
+                        ownerUid = firebaseManager.currentUid.orEmpty()
+                    )
+                }
+            }
+
+            // Sync custom lists table in Room
+            val existingLists = customListDao.getAllListsOnce()
+            existingLists.filter { !mergedLists.containsKey(it.name) }.forEach { stale ->
+                customListDao.deleteByName(stale.name)
+            }
+            mergedLists.values.forEach { customListDao.upsert(it) }
+
+            // 2. Build shared-list memberships per filmId
+            val sharedMembershipsByFilm = mutableMapOf<String, MutableList<String>>()
+            val sharedFilmFallback = mutableMapOf<String, FilmEntity>()
+            sharedListFilmsCache.forEach { (listName, filmsMap) ->
+                filmsMap.forEach { (filmId, film) ->
+                    sharedMembershipsByFilm.getOrPut(filmId) { mutableListOf() }.add(listName)
+                    if (!sharedFilmFallback.containsKey(filmId)) {
+                        sharedFilmFallback[filmId] = film
+                    }
+                }
+            }
+
+            val allIds = (personalFilmsCache.keys + sharedFilmFallback.keys).distinct()
+            val mergedFilms = allIds.mapNotNull { filmId ->
+                val personal = personalFilmsCache[filmId]
+                val sharedListsForFilm = sharedMembershipsByFilm[filmId].orEmpty()
+                if (personal != null) {
+                    val combinedLists = (personal.customLists + sharedListsForFilm).distinct()
+                    personal.copy(
+                        customLists = combinedLists,
+                        isPersonal = true
+                    )
+                } else {
+                    sharedFilmFallback[filmId]?.copy(
+                        customLists = sharedListsForFilm.distinct(),
+                        isPersonal = false
+                    )
+                }
+            }
+
+            if (mergedFilms.isNotEmpty()) {
+                filmDao.upsertAll(mergedFilms)
+            }
+            if (hasReceivedPersonalServerSnap) {
+                if (allIds.isEmpty()) {
+                    filmDao.deleteAll()
+                } else {
+                    filmDao.deleteNotIn(allIds)
+                }
+            }
+        }
+    }
+
+    /**
+     * Restores the user's saved nickname from Firestore `users/{uid}` if available;
+     * otherwise falls back to local/Firebase displayName or email prefix and persists it to Firestore.
+     */
+    private suspend fun restoreOrUpsertDisplayName(localFallback: String): String {
+        val remoteName = firebaseManager.fetchCurrentUserDisplayName()
+        if (!remoteName.isNullOrBlank()) {
+            preferencesRepository.setDisplayName(remoteName)
+            return remoteName
+        }
+        val fbUser = firebaseManager.authState.value
+        val resolved = localFallback.trim()
+            .ifBlank { fbUser.displayName?.trim().orEmpty() }
+            .ifBlank { fbUser.email?.substringBefore("@").orEmpty() }
+            .ifBlank { "Користувач" }
+        preferencesRepository.setDisplayName(resolved)
+        firebaseManager.upsertCurrentUser(resolved)
+        return resolved
+    }
+
+    private suspend fun evaluateReleasesNow() {
+        runCatching {
+            ReleaseCheckWorker.evaluateAndScheduleDueReleases(
+                context = appContext,
+                allFilms = filmDao.getAllFilmsOnce(),
+                localNotifDao = localNotificationDao
+            )
+        }
+    }
+
+    fun startCloudSync() {
+        hasReceivedPersonalServerSnap = false
+        personalFilmsCache = emptyMap()
+        sharedListFilmsCache.clear()
+        personalListsCache = emptyMap()
+        sharedListsCache = emptyMap()
+
+        firebaseManager.startAccountSync(
+            onPersonalFilms = { films, isFromServer ->
+                repoScope.launch {
+                    personalFilmsCache = films.associateBy { it.id }
+                    if (isFromServer) hasReceivedPersonalServerSnap = true
+                    rebuildMergedRoomState()
+                    if (isFromServer) {
+                        evaluateReleasesNow()
+                    }
+                }
+            },
+            onPersonalLists = { lists, _ ->
+                repoScope.launch {
+                    personalListsCache = lists.associateBy { it.name }
+                    rebuildMergedRoomState()
+                }
+            },
+            onSharedLists = { lists, _ ->
+                repoScope.launch {
+                    sharedListsCache = lists.associateBy { it.name }
+                    rebuildMergedRoomState()
+                }
+            },
+            onSharedListFilms = { listName, films ->
+                repoScope.launch {
+                    sharedListFilmsCache[listName] = films.associateBy { it.id }
+                    rebuildMergedRoomState()
+                }
+            },
+            onSharedListRemoved = { listName ->
+                repoScope.launch {
+                    sharedListFilmsCache.remove(listName)
+                    rebuildMergedRoomState()
+                }
+            },
+            onSharedKeys = { sharedKeys ->
+                repoScope.launch {
+                    applySharedKeysLocally(sharedKeys)
+                }
+            },
+            onRemoteTabOrder = { remoteOrder ->
+                repoScope.launch {
+                    val currentOrder = preferencesRepository.getPreferencesOnce().tabOrder
+                    if (remoteOrder.isNotEmpty() && remoteOrder != currentOrder) {
+                        preferencesRepository.setTabOrder(remoteOrder)
+                    }
+                }
+            },
+            onRemoteDisplayName = { remoteName ->
+                repoScope.launch {
+                    val currentName = preferencesRepository.getPreferencesOnce().displayName.trim()
+                    if (currentName.isBlank() && remoteName.isNotBlank()) {
+                        preferencesRepository.setDisplayName(remoteName)
+                    }
+                }
+            }
+        )
+    }
+
+    suspend fun signIn(email: String, password: String): Result<Unit> {
+        val res = firebaseManager.signIn(email, password)
+        if (res.isSuccess) {
+            // Immediately restore the authenticated user's saved nickname from Firestore `users/{uid}`
+            val remoteName = firebaseManager.fetchCurrentUserDisplayName()
+            val resolvedName = if (!remoteName.isNullOrBlank()) {
+                preferencesRepository.setDisplayName(remoteName)
+                remoteName
+            } else {
+                val fallbackName = res.getOrNull()?.displayName
+                    ?.takeIf { it.isNotBlank() }
+                    ?: email.trim().substringBefore("@").ifBlank { "Користувач" }
+                preferencesRepository.setDisplayName(fallbackName)
+                fallbackName
+            }
+
+            // Ensure clean local Room before pulling new user's isolated data
+            filmDao.deleteAll()
+            customListDao.deleteAll()
+            localNotificationDao.deleteAll()
+
+            // Register/sync user profile in `users` & run one-time legacy migration if eligible
+            repoScope.launch {
+                if (remoteName.isNullOrBlank()) {
+                    firebaseManager.upsertCurrentUser(resolvedName)
+                }
+                firebaseManager.migrateLegacyFilmsIfEligible(resolvedName)
+                startCloudSync()
+                pullSharedApiKeysIfAvailable()
+                val refreshedPrefs = preferencesRepository.getPreferencesOnce()
+                if (refreshedPrefs.tmdbApiKeyOverride.isNotBlank() ||
+                    refreshedPrefs.omdbApiKeyOverride.isNotBlank() ||
+                    refreshedPrefs.geminiApiKeyOverride.isNotBlank()
+                ) {
+                    firebaseManager.pushSharedApiKeys(
+                        tmdbKey = refreshedPrefs.tmdbApiKeyOverride,
+                        omdbKey = refreshedPrefs.omdbApiKeyOverride,
+                        geminiKey = refreshedPrefs.geminiApiKeyOverride
+                    )
+                }
+                NotificationPollWorker.schedule(appContext)
+                NotificationAlarmScheduler.scheduleNext(appContext)
+                ReleaseCheckWorker.schedulePeriodic(appContext)
+            }
+        }
+        return res.map { }
+    }
+
+    /**
+     * Logs out and completely wipes local Room cache (films, custom_lists, local_notifications),
+     * local nickname, and notification history so switching accounts never leaks data from the previous user.
+     */
+    suspend fun signOut() {
+        NotificationAlarmScheduler.cancel(appContext)
+        NotificationPollWorker.cancelAll(appContext)
+        ReleaseCheckWorker.cancelAll(appContext)
+        firebaseManager.signOut()
+        preferencesRepository.setDisplayName("")
+        syncMergeMutex.withLock {
+            personalFilmsCache = emptyMap()
+            sharedListFilmsCache.clear()
+            personalListsCache = emptyMap()
+            sharedListsCache = emptyMap()
+            hasReceivedPersonalServerSnap = false
+            filmDao.deleteAll()
+            customListDao.deleteAll()
+            localNotificationDao.deleteAll()
+        }
+        NotificationHelper.clearNotifiedHistory(appContext)
+        AppLogger.info(LogSource.APP, "Локальний кеш і нікнейм очищено після виходу")
+    }
+
+    /**
+     * Clears ALL personal films and personal lists from both local Room and Firestore
+     * (`users/{uid}/films` & `users/{uid}/lists`), keeping all `shared_lists` completely untouched.
+     */
+    suspend fun clearPersonalLibrary(): Result<Unit> {
+        val cloudRes = firebaseManager.clearPersonalCloudData()
+        if (cloudRes.isFailure) return cloudRes
+
+        syncMergeMutex.withLock {
+            personalFilmsCache = emptyMap()
+            personalListsCache = emptyMap()
+            hasReceivedPersonalServerSnap = true
+        }
+        customListDao.deleteAllPersonal()
+        rebuildMergedRoomState()
+        return Result.success(Unit)
+    }
+
+    suspend fun configureCustomFirebase(config: FirebaseCustomConfig): Result<Unit> = runCatching {
+        preferencesRepository.setCustomFirebaseConfig(config)
+        firebaseManager.initialize(config)
+        if (firebaseManager.isSignedIn) {
+            val prefs = preferencesRepository.getPreferencesOnce()
+            val restoredName = restoreOrUpsertDisplayName(prefs.displayName)
+            firebaseManager.migrateLegacyFilmsIfEligible(restoredName)
+            startCloudSync()
+            pullSharedApiKeysIfAvailable()
+            NotificationPollWorker.schedule(appContext)
+            NotificationAlarmScheduler.scheduleNext(appContext)
+            ReleaseCheckWorker.schedulePeriodic(appContext)
+        }
+    }
+
+    suspend fun saveTabOrder(order: List<String>) {
+        preferencesRepository.setTabOrder(order)
+        if (firebaseManager.isSignedIn) {
+            repoScope.launch {
+                firebaseManager.pushUserTabOrder(order)
+            }
+        }
+    }
+
+    suspend fun saveCustomAccentColorImmediate(argb: Long) {
+        preferencesRepository.setCustomAccentColorImmediate(argb)
+    }
+
+    suspend fun commitEditableSettings(draft: UserPreferences) {
+        val previousName = preferencesRepository.getPreferencesOnce().displayName.trim()
+        val newName = draft.displayName.trim()
+        preferencesRepository.commitEditableSettings(draft)
+        if (firebaseManager.isSignedIn) {
+            firebaseManager.upsertCurrentUser(newName)
+            firebaseManager.pushSharedApiKeys(
+                tmdbKey = draft.tmdbApiKeyOverride,
+                omdbKey = draft.omdbApiKeyOverride,
+                geminiKey = draft.geminiApiKeyOverride
+            )
+            if (newName.isNotBlank() && newName != previousName) {
+                val uid = firebaseManager.currentUid.orEmpty()
+                // Update local Room entries authored by this user right away
+                val localFilms = filmDao.getAllFilmsOnce()
+                val updatedLocal = localFilms.filter {
+                    (it.addedByUid.isNotBlank() && it.addedByUid == uid) ||
+                        (it.isPersonal && it.addedByUid.isBlank())
+                }.map { it.copy(addedBy = newName, addedByUid = uid) }
+                if (updatedLocal.isNotEmpty()) {
+                    filmDao.upsertAll(updatedLocal)
+                }
+                // Run background Firestore batch update across personal & shared lists
+                repoScope.launch {
+                    firebaseManager.batchUpdateAuthorNickname(newName)
+                }
+            }
+        }
+    }
+
+    suspend fun resetAppearanceSettings() {
+        preferencesRepository.resetAppearanceToDefaults()
+    }
+
+    suspend fun applyUniversalConfig(config: UniversalConfigImport): Result<UniversalConfigImport> =
+        runCatching {
+            config.tmdbKey?.let { preferencesRepository.setTmdbApiKey(it) }
+            config.omdbKey?.let { preferencesRepository.setOmdbApiKey(it) }
+            config.geminiKey?.let { preferencesRepository.setGeminiApiKey(it) }
+            config.firebaseConfig?.let { fb ->
+                preferencesRepository.setCustomFirebaseConfig(fb)
+                firebaseManager.initialize(fb)
+                if (firebaseManager.isSignedIn) {
+                    val prefs = preferencesRepository.getPreferencesOnce()
+                    firebaseManager.upsertCurrentUser(prefs.displayName)
+                    firebaseManager.migrateLegacyFilmsIfEligible(prefs.displayName)
+                    startCloudSync()
+                    NotificationPollWorker.schedule(appContext)
+                    NotificationAlarmScheduler.scheduleNext(appContext)
+                }
+            }
+            if (firebaseManager.isSignedIn) {
+                val updated = preferencesRepository.getPreferencesOnce()
+                firebaseManager.pushSharedApiKeys(
+                    tmdbKey = updated.tmdbApiKeyOverride,
+                    omdbKey = updated.omdbApiKeyOverride,
+                    geminiKey = updated.geminiApiKeyOverride
+                )
+            }
+            AppLogger.info(
+                LogSource.APP,
+                "Імпортовано універсальний конфіг: ${config.summaryLabels().joinToString(", ")}"
+            )
+            config
+        }
+
+    suspend fun sendRecommendation(recipientUid: String, film: FilmEntity): Result<Unit> {
+        val senderName = effectiveAddedBy()
+        return firebaseManager.sendRecommendationNotification(recipientUid, senderName, film)
+    }
+
+    suspend fun markNotificationRead(notificationId: String) {
+        if (localNotificationDao.getById(notificationId) != null) {
+            localNotificationDao.markRead(notificationId)
+            NotificationHelper.markNotifiedLocally(appContext, notificationId)
+        } else {
+            firebaseManager.markNotificationRead(notificationId)
+        }
+    }
+
+    suspend fun thankForRecommendation(notification: FilmNotification): Result<Unit> {
+        val myName = effectiveAddedBy()
+        return firebaseManager.thankForRecommendation(notification, myName)
+    }
+
+    suspend fun deleteNotification(notificationId: String): Result<Unit> {
+        return if (localNotificationDao.getById(notificationId) != null) {
+            localNotificationDao.deleteById(notificationId)
+            NotificationHelper.cancelSystemNotification(appContext, notificationId)
+            Result.success(Unit)
+        } else {
+            firebaseManager.deleteNotification(notificationId)
+        }
+    }
+
+    suspend fun clearAllNotifications(): Result<Unit> {
+        localNotificationDao.deleteAll()
+        return firebaseManager.clearAllNotifications()
+    }
+
+    suspend fun setReleaseNotificationsEnabled(enabled: Boolean) {
+        preferencesRepository.setReleaseNotificationsEnabled(enabled)
+        if (enabled) {
+            ReleaseCheckWorker.schedulePeriodic(appContext)
+            evaluateReleasesNow()
+        } else {
+            ReleaseCheckWorker.cancelNextReleaseAlarm(appContext)
+        }
+    }
+
+    suspend fun searchTmdb(query: String): Result<List<TmdbSearchResult>> = runCatching {
+        tmdbApi.searchMulti(query, effectiveTmdbKey())
+    }
+
+    suspend fun searchTmdbCollections(query: String): Result<List<TmdbCollectionSearchResult>> = runCatching {
+        tmdbApi.searchCollections(query, effectiveTmdbKey())
+    }
+
+    suspend fun fetchCollectionDetails(collectionId: Int): Result<TmdbCollectionDetails> = runCatching {
+        collectionDetailsCache[collectionId]?.let { return@runCatching it }
+        val fetched = tmdbApi.fetchCollectionDetails(collectionId, effectiveTmdbKey())
+        collectionDetailsCache[collectionId] = fetched
+        fetched
+    }
+
+    suspend fun discoverTmdbMedia(query: TmdbDiscoverQuery): Result<List<TmdbSearchResult>> = runCatching {
+        tmdbApi.discoverMedia(query, effectiveTmdbKey())
+    }
+
+    /**
+     * One-time lightweight background backfill for existing movie library items missing collectionId.
+     * Persists a checked-ID set in SharedPreferences so standalone movies aren't queried repeatedly.
+     */
+    private suspend fun runSilentCollectionBackfillOnce() {
+        if (collectionBackfillStarted) return
+        collectionBackfillStarted = true
+        val tmdbKey = effectiveTmdbKey()
+        if (tmdbKey.isBlank()) return
+
+        val sp = appContext.getSharedPreferences("kinoteka_collection_backfill", Context.MODE_PRIVATE)
+        val checkedSet = (sp.getStringSet("checked_movie_ids", emptySet()) ?: emptySet()).toMutableSet()
+
+        val candidates = filmDao.getAllFilmsOnce().filter {
+            it.isPersonal &&
+                it.mediaType == "movie" &&
+                it.collectionId == null &&
+                !checkedSet.contains(it.tmdbId.toString())
+        }
+        if (candidates.isEmpty()) return
+
+        AppLogger.info(LogSource.TMDB, "Фонове оновлення колекцій для ${candidates.size} фільмів")
+        var updatedCount = 0
+        for (film in candidates) {
+            val meta = tmdbApi.fetchMovieCollectionMeta(film.tmdbId, tmdbKey)
+            checkedSet.add(film.tmdbId.toString())
+            if (meta != null) {
+                val (colId, colName) = meta
+                val current = filmDao.getById(film.id)
+                if (current != null && current.collectionId == null) {
+                    val updated = current.copy(
+                        collectionId = colId,
+                        collectionName = colName.ifBlank { null },
+                        updatedAt = System.currentTimeMillis()
+                    )
+                    filmDao.upsert(updated)
+                    syncFilmToCloudDestinations(updated)
+                    updatedCount++
+                }
+            }
+            delay(220L)
+        }
+        sp.edit().putStringSet("checked_movie_ids", checkedSet).apply()
+        if (updatedCount > 0) {
+            AppLogger.info(LogSource.TMDB, "Оновлено колекції для $updatedCount фільмів")
+        }
+    }
+
+    // --- Lightweight JSON Backup & Restore ---
+
+    suspend fun exportBackupJson(): String {
+        val films = filmDao.getAllFilmsOnce()
+        val lists = customListDao.getAllListsOnce()
+        return BackupManager.serialize(films, lists)
+    }
+
+    fun getAutoBackupInfo(): AutoBackupInfo? = BackupManager.getAutoBackupInfo(appContext)
+
+    suspend fun restoreFromAutoBackup(): Result<BackupRestoreSummary> {
+        val file = BackupManager.autoBackupFile(appContext)
+        if (!file.exists()) {
+            return Result.failure(IllegalStateException("Файл локального автобекапу не знайдено"))
+        }
+        val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrElse {
+            return Result.failure(it)
+        }
+        return restoreBackupFromJson(raw)
+    }
+
+    suspend fun restoreBackupFromJson(rawJson: String): Result<BackupRestoreSummary> = runCatching {
+        val payload = BackupManager.parse(rawJson).getOrThrow()
+
+        var restoredLists = 0
+        val existingListNames = customListDao.getAllListsOnce().map { it.name }.toMutableSet()
+        payload.lists.forEach { list ->
+            if (!existingListNames.contains(list.name)) {
+                ensureCustomListExists(list.name)
+                existingListNames.add(list.name)
+                restoredLists++
+            }
+        }
+
+        val existingFilms = filmDao.getAllFilmsOnce().filter { it.isPersonal }
+        val existingIds = existingFilms.map { it.id }.toMutableSet()
+        val existingImdbIds = existingFilms.mapNotNull { it.imdbId?.lowercase() }.toMutableSet()
+        val addedBy = effectiveAddedBy()
+
+        var restoredMovies = 0
+        var skippedMovies = 0
+        val toHydrate = mutableListOf<FilmEntity>()
+
+        payload.movies.forEach { entry ->
+            val compositeId = "${entry.mediaType}_${entry.tmdbId}"
+            val hasImdbDup = entry.imdbId != null && existingImdbIds.contains(entry.imdbId.lowercase())
+            if (existingIds.contains(compositeId) || hasImdbDup) {
+                skippedMovies++
+                // Merge any missing list memberships without duplicating the movie
+                if (entry.listIds.isNotEmpty()) {
+                    entry.listIds.forEach { ensureCustomListExists(it) }
+                    val existing = filmDao.getById(compositeId)
+                    if (existing != null) {
+                        val mergedLists = (existing.customLists + entry.listIds).distinct()
+                        if (mergedLists != existing.customLists) {
+                            updateFilmLists(existing, mergedLists)
+                        }
+                    }
+                }
+            } else {
+                entry.listIds.forEach { ensureCustomListExists(it) }
+                val stub = FilmEntity(
+                    id = compositeId,
+                    tmdbId = entry.tmdbId,
+                    mediaType = entry.mediaType,
+                    category = if (entry.mediaType == "tv") MediaCategory.TV.key else MediaCategory.MOVIE.key,
+                    titleUk = entry.title,
+                    originalTitle = entry.title,
+                    overview = "",
+                    overviewEn = null,
+                    posterUrl = null,
+                    year = null,
+                    imdbId = entry.imdbId,
+                    imdbRating = null,
+                    tmdbRating = null,
+                    genres = emptyList(),
+                    genreIds = emptyList(),
+                    countries = emptyList(),
+                    runtimeMinutes = null,
+                    seasonsCount = null,
+                    trailerKey = null,
+                    isWatched = entry.isWatched || entry.isRewatch,
+                    isRewatch = entry.isRewatch,
+                    customLists = entry.listIds,
+                    addedBy = addedBy,
+                    addedByUid = firebaseManager.currentUid.orEmpty(),
+                    addedAt = entry.addedAt,
+                    updatedAt = System.currentTimeMillis(),
+                    isPersonal = true,
+                    collectionId = entry.collectionId,
+                    collectionName = entry.collectionName
+                )
+                filmDao.upsert(stub)
+                syncFilmToCloudDestinations(stub)
+                existingIds.add(compositeId)
+                entry.imdbId?.let { existingImdbIds.add(it.lowercase()) }
+                toHydrate.add(stub)
+                restoredMovies++
+            }
+        }
+
+        // Hydrate missing posters/overviews/ratings/collections from TMDB in the background
+        if (toHydrate.isNotEmpty()) {
+            repoScope.launch {
+                val tmdbKey = effectiveTmdbKey()
+                val omdbKey = effectiveOmdbKey()
+                if (tmdbKey.isBlank()) return@launch
+                AppLogger.info(LogSource.TMDB, "Фонове дозавантаження метаданих для ${toHydrate.size} фільмів із бекапу")
+                toHydrate.forEach { stub ->
+                    runCatching {
+                        val details = tmdbApi.fetchDetails(stub.tmdbId, stub.mediaType, tmdbKey)
+                        val imdbRating = omdbApi.fetchImdbRating(details.imdbId ?: stub.imdbId, omdbKey)
+                        val (ukOverview, enOverview) = resolveUkrainianOverview(details)
+                        val latest = filmDao.getById(stub.id) ?: stub
+                        val hydrated = latest.copy(
+                            category = MediaCategory.resolve(details.mediaType, details.genreIds).key,
+                            titleUk = details.titleUk,
+                            originalTitle = details.originalTitle,
+                            overview = ukOverview,
+                            overviewEn = enOverview,
+                            posterUrl = details.posterUrl,
+                            year = details.year,
+                            imdbId = details.imdbId ?: latest.imdbId,
+                            imdbRating = imdbRating,
+                            tmdbRating = details.tmdbRating,
+                            genres = details.genres,
+                            genreIds = details.genreIds,
+                            countries = details.countries,
+                            runtimeMinutes = details.runtimeMinutes,
+                            seasonsCount = details.seasonsCount,
+                            trailerKey = details.trailerKey,
+                            collectionId = details.collectionId ?: latest.collectionId,
+                            collectionName = details.collectionName ?: latest.collectionName,
+                            theatricalReleaseDate = details.theatricalReleaseDate ?: latest.theatricalReleaseDate,
+                            digitalReleaseDate = details.digitalReleaseDate ?: latest.digitalReleaseDate,
+                            updatedAt = System.currentTimeMillis()
+                        )
+                        filmDao.upsert(hydrated)
+                        syncFilmToCloudDestinations(hydrated)
+                    }
+                    delay(180L)
+                }
+            }
+        }
+
+        AppLogger.info(
+            LogSource.APP,
+            "Відновлення бекапу: списків=$restoredLists, фільмів=$restoredMovies, пропущено=$skippedMovies"
+        )
+        BackupRestoreSummary(
+            restoredLists = restoredLists,
+            restoredMovies = restoredMovies,
+            skippedMovies = skippedMovies
+        )
+    }
+
+    private suspend fun resolveUkrainianOverview(details: TmdbDetailedItem): Pair<String, String?> {
+        if (Formatters.hasUkrainianOverview(details.overviewUk)) {
+            return details.overviewUk.trim() to details.overviewEn
+        }
+        val enText = details.overviewEn?.trim()?.takeIf { it.isNotBlank() }
+        if (enText != null) {
+            val geminiKey = effectiveGeminiKey()
+            if (geminiKey.isNotBlank()) {
+                val translated = geminiApi.translateOverviewToUkrainian(
+                    title = details.titleUk,
+                    englishOverview = enText,
+                    apiKey = geminiKey
+                ).getOrNull()
+                if (Formatters.hasUkrainianOverview(translated)) {
+                    return translated!!.trim() to enText
+                }
+            }
+        }
+        return "" to enText
+    }
+
+    suspend fun getOrFetchFilmForView(
+        tmdbId: Int,
+        mediaType: String,
+        preselectedLists: List<String> = emptyList()
+    ): Result<Pair<FilmEntity, Boolean>> =
+        runCatching {
+            val normalizedType = if (mediaType.equals("tv", ignoreCase = true)) "tv" else "movie"
+            val id = "${normalizedType}_$tmdbId"
+            val existing = filmDao.getById(id)
+            if (existing != null && existing.isPersonal) {
+                return@runCatching existing to true
+            }
+
+            val tmdbKey = effectiveTmdbKey()
+            val omdbKey = effectiveOmdbKey()
+            val details = tmdbApi.fetchDetails(tmdbId, normalizedType, tmdbKey)
+            val imdbRating = omdbApi.fetchImdbRating(details.imdbId, omdbKey)
+            val (ukOverview, enOverview) = resolveUkrainianOverview(details)
+            val now = System.currentTimeMillis()
+            val cleanedLists = preselectedLists.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            val transient = FilmEntity(
+                id = id,
+                tmdbId = details.tmdbId,
+                mediaType = details.mediaType,
+                category = MediaCategory.resolve(details.mediaType, details.genreIds).key,
+                titleUk = details.titleUk,
+                originalTitle = details.originalTitle,
+                overview = ukOverview,
+                overviewEn = enOverview,
+                posterUrl = details.posterUrl,
+                year = details.year,
+                imdbId = details.imdbId,
+                imdbRating = imdbRating,
+                tmdbRating = details.tmdbRating,
+                genres = details.genres,
+                genreIds = details.genreIds,
+                countries = details.countries,
+                runtimeMinutes = details.runtimeMinutes,
+                seasonsCount = details.seasonsCount,
+                trailerKey = details.trailerKey,
+                isWatched = false,
+                isRewatch = false,
+                customLists = cleanedLists,
+                addedBy = effectiveAddedBy(),
+                addedByUid = firebaseManager.currentUid.orEmpty(),
+                addedAt = now,
+                updatedAt = now,
+                isPersonal = true,
+                collectionId = details.collectionId,
+                collectionName = details.collectionName,
+                theatricalReleaseDate = details.theatricalReleaseDate,
+                digitalReleaseDate = details.digitalReleaseDate
+            )
+            transient to false
+        }
+
+    private suspend fun syncFilmToCloudDestinations(
+        film: FilmEntity,
+        previousLists: List<String> = emptyList()
+    ) {
+        val sharedNames = customListDao.getAllListsOnce().filter { it.isShared }.map { it.name }.toSet()
+
+        if (film.isPersonal) {
+            firebaseManager.pushPersonalFilm(film)
+        }
+
+        val newSharedLists = film.customLists.filter { sharedNames.contains(it) }
+        val removedSharedLists = previousLists.filter { sharedNames.contains(it) && !film.customLists.contains(it) }
+
+        newSharedLists.forEach { listName ->
+            firebaseManager.pushFilmToSharedList(listName, film)
+        }
+        removedSharedLists.forEach { listName ->
+            firebaseManager.deleteFilmFromSharedList(listName, film.id)
+        }
+    }
+
+    suspend fun saveTransientFilm(
+        film: FilmEntity,
+        customLists: List<String> = film.customLists
+    ): FilmEntity {
+        val cleanedLists = customLists.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        cleanedLists.forEach { ensureCustomListExists(it) }
+        val now = System.currentTimeMillis()
+        val toSave = film.copy(
+            customLists = cleanedLists,
+            addedBy = effectiveAddedBy(),
+            addedByUid = firebaseManager.currentUid.orEmpty(),
+            addedAt = now,
+            updatedAt = now,
+            isPersonal = true
+        )
+        syncMergeMutex.withLock {
+            personalFilmsCache = personalFilmsCache + (toSave.id to toSave)
+        }
+        filmDao.upsert(toSave)
+        syncFilmToCloudDestinations(toSave)
+        if (!toSave.isWatched) {
+            repoScope.launch { evaluateReleasesNow() }
+        }
+        return toSave
+    }
+
+    suspend fun translateFilmOverview(film: FilmEntity): Result<FilmEntity> = runCatching {
+        val geminiKey = effectiveGeminiKey()
+        require(geminiKey.isNotBlank()) {
+            "Gemini API-ключ не задано. Додайте його в Налаштуваннях -> API-ключі."
+        }
+
+        val englishSource = film.overviewEn?.takeIf { it.isNotBlank() }
+            ?: film.overview.takeIf { it.isNotBlank() && !Formatters.hasUkrainianOverview(it) }
+            ?: tmdbApi.fetchEnglishOverview(film.tmdbId, film.mediaType, effectiveTmdbKey())
+            ?: throw IllegalStateException("Оригінальний опис для перекладу відсутній")
+
+        val translated = geminiApi.translateOverviewToUkrainian(
+            title = film.titleUk,
+            englishOverview = englishSource,
+            apiKey = geminiKey
+        ).getOrThrow()
+
+        val updated = film.copy(
+            overview = translated,
+            overviewEn = englishSource,
+            updatedAt = System.currentTimeMillis()
+        )
+        if (filmDao.getById(film.id) != null) {
+            filmDao.upsert(updated)
+            syncFilmToCloudDestinations(updated)
+        }
+        updated
+    }
+
+    suspend fun addFilmFromTmdb(
+        tmdbId: Int,
+        mediaType: String,
+        isWatched: Boolean = false,
+        isRewatch: Boolean = false,
+        customLists: List<String> = emptyList()
+    ): Result<FilmEntity> = runCatching {
+        val tmdbKey = effectiveTmdbKey()
+        val omdbKey = effectiveOmdbKey()
+        val details = tmdbApi.fetchDetails(tmdbId, mediaType, tmdbKey)
+        val imdbRating = omdbApi.fetchImdbRating(details.imdbId, omdbKey)
+        val (ukOverview, enOverview) = resolveUkrainianOverview(details)
+
+        val cleanedLists = customLists.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        cleanedLists.forEach { ensureCustomListExists(it) }
+
+        val now = System.currentTimeMillis()
+        val category = MediaCategory.resolve(details.mediaType, details.genreIds).key
+        val entity = FilmEntity(
+            id = "${details.mediaType}_${details.tmdbId}",
+            tmdbId = details.tmdbId,
+            mediaType = details.mediaType,
+            category = category,
+            titleUk = details.titleUk,
+            originalTitle = details.originalTitle,
+            overview = ukOverview,
+            overviewEn = enOverview,
+            posterUrl = details.posterUrl,
+            year = details.year,
+            imdbId = details.imdbId,
+            imdbRating = imdbRating,
+            tmdbRating = details.tmdbRating,
+            genres = details.genres,
+            genreIds = details.genreIds,
+            countries = details.countries,
+            runtimeMinutes = details.runtimeMinutes,
+            seasonsCount = details.seasonsCount,
+            trailerKey = details.trailerKey,
+            isWatched = isWatched || isRewatch,
+            isRewatch = isRewatch,
+            customLists = cleanedLists,
+            addedBy = effectiveAddedBy(),
+            addedByUid = firebaseManager.currentUid.orEmpty(),
+            addedAt = now,
+            updatedAt = now,
+            isPersonal = true,
+            collectionId = details.collectionId,
+            collectionName = details.collectionName,
+            theatricalReleaseDate = details.theatricalReleaseDate,
+            digitalReleaseDate = details.digitalReleaseDate
+        )
+
+        syncMergeMutex.withLock {
+            personalFilmsCache = personalFilmsCache + (entity.id to entity)
+        }
+        filmDao.upsert(entity)
+        syncFilmToCloudDestinations(entity)
+        if (!entity.isWatched) {
+            repoScope.launch { evaluateReleasesNow() }
+        }
+        entity
+    }
+
+    suspend fun toggleWatched(film: FilmEntity): FilmEntity {
+        val newWatched = !film.isWatched
+        val updated = film.copy(
+            isWatched = newWatched,
+            isRewatch = if (newWatched) film.isRewatch else false,
+            updatedAt = System.currentTimeMillis()
+        )
+        filmDao.upsert(updated)
+        syncFilmToCloudDestinations(updated)
+        return updated
+    }
+
+    suspend fun restoreFilm(film: FilmEntity) {
+        if (film.isPersonal) {
+            syncMergeMutex.withLock {
+                personalFilmsCache = personalFilmsCache + (film.id to film)
+            }
+        }
+        filmDao.upsert(film)
+        syncFilmToCloudDestinations(film)
+    }
+
+    suspend fun restoreFilms(films: List<FilmEntity>) {
+        if (films.isEmpty()) return
+        val sharedNames = customListDao.getAllListsOnce().filter { it.isShared }.map { it.name }.toSet()
+        syncMergeMutex.withLock {
+            val personalRestores = films.filter { it.isPersonal }.associateBy { it.id }
+            if (personalRestores.isNotEmpty()) {
+                personalFilmsCache = personalFilmsCache + personalRestores
+            }
+        }
+        filmDao.upsertAll(films)
+        firebaseManager.pushFilmsBatch(films, sharedNames)
+    }
+
+    suspend fun toggleRewatch(film: FilmEntity): FilmEntity {
+        if (!film.isWatched) return film
+        val updated = film.copy(
+            isRewatch = !film.isRewatch,
+            updatedAt = System.currentTimeMillis()
+        )
+        filmDao.upsert(updated)
+        syncFilmToCloudDestinations(updated)
+        return updated
+    }
+
+    suspend fun updateFilmLists(film: FilmEntity, newLists: List<String>): FilmEntity {
+        val cleaned = newLists.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        cleaned.forEach { ensureCustomListExists(it) }
+        val updated = film.copy(
+            customLists = cleaned,
+            updatedAt = System.currentTimeMillis()
+        )
+        filmDao.upsert(updated)
+        syncFilmToCloudDestinations(updated, previousLists = film.customLists)
+        return updated
+    }
+
+    suspend fun deleteFilm(film: FilmEntity) {
+        deleteFilms(listOf(film))
+    }
+
+    suspend fun deleteFilms(films: List<FilmEntity>) {
+        if (films.isEmpty()) return
+        val sharedNames = customListDao.getAllListsOnce().filter { it.isShared }.map { it.name }.toSet()
+        val allIds = films.map { it.id }
+        syncMergeMutex.withLock {
+            val idsToRemove = films.filter { it.isPersonal }.map { it.id }.toSet()
+            if (idsToRemove.isNotEmpty()) {
+                personalFilmsCache = personalFilmsCache - idsToRemove
+            }
+        }
+        // Single atomic Room delete + single Firestore WriteBatch (zero counter flicker or incremental re-layouts)
+        allIds.chunked(500).forEach { chunk ->
+            filmDao.deleteByIds(chunk)
+        }
+        firebaseManager.deleteFilmsBatch(films, sharedNames)
+    }
+
+    suspend fun resolveTrailerKey(film: FilmEntity): String? {
+        if (!film.trailerKey.isNullOrBlank()) return film.trailerKey
+        val tmdbKey = effectiveTmdbKey()
+        if (tmdbKey.isBlank()) return null
+        val fetched = tmdbApi.fetchTrailerKey(film.tmdbId, film.mediaType, tmdbKey)
+        if (!fetched.isNullOrBlank() && filmDao.getById(film.id) != null) {
+            val updated = film.copy(trailerKey = fetched, updatedAt = System.currentTimeMillis())
+            filmDao.upsert(updated)
+            syncFilmToCloudDestinations(updated)
+        }
+        return fetched
+    }
+
+    suspend fun ensureCustomListExists(
+        name: String,
+        isShared: Boolean = false,
+        sharedWithUids: List<String> = emptyList()
+    ) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        val existing = customListDao.getAllListsOnce()
+        val match = existing.find { it.name.equals(trimmed, ignoreCase = false) }
+        val uid = firebaseManager.currentUid.orEmpty()
+        if (match == null) {
+            val newEntity = CustomListEntity(
+                name = trimmed,
+                sortOrder = existing.size,
+                createdAt = System.currentTimeMillis(),
+                isShared = isShared && firebaseManager.isSignedIn,
+                ownerUid = uid,
+                sharedWithUids = if (isShared) sharedWithUids.distinct() else emptyList()
+            )
+            customListDao.insertIgnore(newEntity)
+            if (newEntity.isShared) {
+                firebaseManager.pushSharedList(newEntity)
+            } else {
+                firebaseManager.pushPersonalList(newEntity)
+            }
+            val prefs = preferencesRepository.getPreferencesOnce()
+            if (!prefs.tabOrder.contains(trimmed)) {
+                preferencesRepository.setTabOrder(prefs.tabOrder + trimmed)
+            }
+        } else if (isShared && firebaseManager.isSignedIn) {
+            val updated = match.copy(
+                isShared = true,
+                ownerUid = match.ownerUid.ifBlank { uid },
+                sharedWithUids = sharedWithUids.distinct()
+            )
+            customListDao.upsert(updated)
+            firebaseManager.pushSharedList(updated)
+        }
+    }
+
+    suspend fun updateCustomListSharing(
+        name: String,
+        isShared: Boolean,
+        sharedWithUids: List<String>
+    ) {
+        val existing = customListDao.getAllListsOnce().find { it.name == name } ?: return
+        val effectiveShared = isShared && firebaseManager.isSignedIn
+        val updated = existing.copy(
+            isShared = effectiveShared,
+            ownerUid = existing.ownerUid.ifBlank { firebaseManager.currentUid.orEmpty() },
+            sharedWithUids = if (effectiveShared) sharedWithUids.distinct() else emptyList()
+        )
+        customListDao.upsert(updated)
+        if (effectiveShared) {
+            firebaseManager.deletePersonalList(name)
+            firebaseManager.pushSharedList(updated)
+            // Push all movies in this list into shared_lists/{name}/films
+            val allFilmsList = filmDao.getAllFilmsOnce()
+            allFilmsList.filter { it.customLists.contains(name) }.forEach { film ->
+                firebaseManager.pushFilmToSharedList(name, film)
+            }
+        } else {
+            firebaseManager.deleteSharedList(name)
+            firebaseManager.pushPersonalList(updated)
+        }
+    }
+
+    suspend fun resetWatchedInList(listName: String): Int {
+        val allFilmsList = filmDao.getAllFilmsOnce()
+        val targets = allFilmsList.filter { it.customLists.contains(listName) && it.isWatched }
+        val now = System.currentTimeMillis()
+        targets.forEach { film ->
+            val updated = film.copy(
+                isWatched = false,
+                isRewatch = false,
+                updatedAt = now
+            )
+            filmDao.upsert(updated)
+            syncFilmToCloudDestinations(updated)
+        }
+        return targets.size
+    }
+
+    suspend fun renameCustomList(oldName: String, newName: String): Result<Unit> = runCatching {
+        val trimmedNew = newName.trim()
+        require(trimmedNew.isNotEmpty()) { "Назва списку не може бути порожньою" }
+        if (oldName == trimmedNew) return@runCatching
+
+        val lists = customListDao.getAllListsOnce()
+        require(lists.none { it.name == trimmedNew }) { "Список з такою назвою вже існує" }
+
+        val oldEntity = lists.find { it.name == oldName }
+        val wasShared = oldEntity?.isShared ?: false
+        customListDao.deleteByName(oldName)
+        val renamedEntity = CustomListEntity(
+            name = trimmedNew,
+            sortOrder = oldEntity?.sortOrder ?: lists.size,
+            createdAt = oldEntity?.createdAt ?: System.currentTimeMillis(),
+            isShared = wasShared,
+            ownerUid = oldEntity?.ownerUid.orEmpty(),
+            sharedWithUids = oldEntity?.sharedWithUids.orEmpty()
+        )
+        customListDao.upsert(renamedEntity)
+
+        val allFilmsList = filmDao.getAllFilmsOnce()
+        val affected = allFilmsList.filter { it.customLists.contains(oldName) }
+
+        if (wasShared) {
+            firebaseManager.deleteSharedList(oldName)
+            firebaseManager.pushSharedList(renamedEntity)
+        } else {
+            firebaseManager.deletePersonalList(oldName)
+            firebaseManager.pushPersonalList(renamedEntity)
+        }
+
+        affected.forEach { film ->
+            val updatedLists = film.customLists.map { if (it == oldName) trimmedNew else it }.distinct()
+            val updated = film.copy(customLists = updatedLists, updatedAt = System.currentTimeMillis())
+            filmDao.upsert(updated)
+            syncFilmToCloudDestinations(updated)
+        }
+
+        val prefs = preferencesRepository.getPreferencesOnce()
+        val updatedOrder = prefs.tabOrder.map { if (it == oldName) trimmedNew else it }
+        preferencesRepository.setTabOrder(updatedOrder)
+    }
+
+    suspend fun deleteCustomList(name: String) {
+        val existing = customListDao.getAllListsOnce().find { it.name == name }
+        customListDao.deleteByName(name)
+        if (existing?.isShared == true) {
+            firebaseManager.deleteSharedList(name)
+        } else {
+            firebaseManager.deletePersonalList(name)
+        }
+        val allFilmsList = filmDao.getAllFilmsOnce()
+        allFilmsList.filter { it.customLists.contains(name) }.forEach { film ->
+            val updatedLists = film.customLists.filter { it != name }
+            val updated = film.copy(
+                customLists = updatedLists,
+                updatedAt = System.currentTimeMillis()
+            )
+            if (!updated.isPersonal && updatedLists.isEmpty()) {
+                filmDao.deleteById(updated.id)
+            } else {
+                filmDao.upsert(updated)
+                if (updated.isPersonal) {
+                    firebaseManager.pushPersonalFilm(updated)
+                }
+            }
+        }
+        val prefs = preferencesRepository.getPreferencesOnce()
+        preferencesRepository.setTabOrder(prefs.tabOrder.filter { it != name })
+    }
+
+    suspend fun testGeminiConnection(): Result<String> {
+        return geminiApi.testConnection(effectiveGeminiKey())
+    }
+
+    suspend fun searchStreamingLinks(
+        titleUk: String,
+        originalTitle: String?,
+        year: Int?
+    ): List<StreamingSearchResult> = whereToWatchService.searchAll(titleUk, originalTitle, year)
+
+    suspend fun checkForOtaUpdate(): Result<OtaReleaseInfo?> =
+        OtaUpdateManager.checkForUpdate(httpClient)
+
+    suspend fun downloadOtaApk(
+        release: OtaReleaseInfo,
+        onProgress: (Int) -> Unit
+    ): Result<File> = OtaUpdateManager.downloadApk(appContext, httpClient, release, onProgress)
+
+    /**
+     * Gemini List Assistant — Mode 1 (Наповнити список):
+     * Generates structured movie/series candidates from a natural-language request, searches TMDB/OMDb,
+     * saves full metadata to library, and assigns each item to [targetFolder] (if non-null).
+     */
+    suspend fun fillListWithGemini(
+        userPrompt: String,
+        targetFolder: String?,
+        onProgress: (current: Int, total: Int, statusText: String) -> Unit
+    ): Result<GeminiFillSummary> = runCatching {
+        val geminiKey = effectiveGeminiKey()
+        val tmdbKey = effectiveTmdbKey()
+        require(geminiKey.isNotBlank()) {
+            "Gemini API-ключ не задано. Додайте його в Налаштуваннях -> API-ключі."
+        }
+        require(tmdbKey.isNotBlank()) {
+            "TMDB API-ключ не задано. Додайте його в Налаштуваннях -> API-ключі."
+        }
+
+        val cleanedFolder = targetFolder?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanedFolder != null) {
+            ensureCustomListExists(cleanedFolder)
+        }
+
+        onProgress(0, 0, "Запит до Gemini...")
+        val suggestions = geminiApi.generateListSuggestions(userPrompt, cleanedFolder, geminiKey).getOrThrow()
+        if (suggestions.isEmpty()) {
+            throw IllegalStateException("Gemini не повернув жодного фільму чи серіалу за цим запитом")
+        }
+
+        val existingById = filmDao.getAllFilmsOnce().associateBy { it.id }.toMutableMap()
+        val addedTitles = mutableListOf<String>()
+        val updatedExistingTitles = mutableListOf<String>()
+        val notFoundTitles = mutableListOf<String>()
+
+        suggestions.forEachIndexed { index, suggestion ->
+            val label = if (suggestion.year != null) "${suggestion.title} (${suggestion.year})" else suggestion.title
+            onProgress(index + 1, suggestions.size, "Пошук і додавання: $label")
+
+            val matches = runCatching {
+                if (suggestion.type != null) {
+                    val typed = tmdbApi.searchTyped(suggestion.title, suggestion.type, suggestion.year, tmdbKey)
+                    typed.ifEmpty { tmdbApi.searchMulti(suggestion.title, tmdbKey) }
+                } else {
+                    tmdbApi.searchMulti(suggestion.title, tmdbKey)
+                }
+            }.getOrDefault(emptyList())
+
+            val best = if (suggestion.year != null) {
+                matches.firstOrNull { it.year == suggestion.year } ?: matches.firstOrNull()
+            } else {
+                matches.firstOrNull()
+            }
+
+            if (best == null) {
+                notFoundTitles.add(label)
+            } else {
+                val existing = existingById[best.compositeId]
+                if (existing != null && existing.isPersonal) {
+                    if (cleanedFolder != null && !existing.customLists.contains(cleanedFolder)) {
+                        val updated = updateFilmLists(existing, existing.customLists + cleanedFolder)
+                        existingById[updated.id] = updated
+                        updatedExistingTitles.add(updated.titleUk)
+                    } else {
+                        updatedExistingTitles.add(existing.titleUk)
+                    }
+                } else {
+                    val addRes = addFilmFromTmdb(
+                        tmdbId = best.tmdbId,
+                        mediaType = best.mediaType,
+                        isWatched = false,
+                        isRewatch = false,
+                        customLists = listOfNotNull(cleanedFolder)
+                    )
+                    addRes.fold(
+                        onSuccess = { added ->
+                            existingById[added.id] = added
+                            addedTitles.add(added.titleUk)
+                        },
+                        onFailure = {
+                            notFoundTitles.add(label)
+                        }
+                    )
+                }
+            }
+            if (index < suggestions.lastIndex) {
+                delay(140L)
+            }
+        }
+
+        GeminiFillSummary(
+            addedTitles = addedTitles,
+            updatedExistingTitles = updatedExistingTitles,
+            notFoundTitles = notFoundTitles
+        )
+    }
+
+    /**
+     * Gemini List Assistant — Mode 2 (Автосортування по вкладках):
+     * Requests a structured mapping `filmId -> List<tabName>` from Gemini.
+     */
+    suspend fun suggestAutoSortWithGemini(
+        tabNames: List<String>,
+        films: List<FilmEntity>
+    ): Result<Map<String, List<String>>> {
+        return geminiApi.suggestAutoSortMapping(tabNames, films, effectiveGeminiKey())
+    }
+
+    /**
+     * Applies user-confirmed auto-sort assignments (`filmId -> List<newTabNames>`).
+     */
+    suspend fun applyAutoSortAssignments(assignments: Map<String, List<String>>): Int {
+        var updatedCount = 0
+        assignments.forEach { (filmId, tabsToAdd) ->
+            if (tabsToAdd.isEmpty()) return@forEach
+            val film = filmDao.getById(filmId) ?: return@forEach
+            val merged = (film.customLists + tabsToAdd).distinct()
+            if (merged != film.customLists) {
+                updateFilmLists(film, merged)
+                updatedCount++
+            }
+        }
+        return updatedCount
+    }
+
+    suspend fun analyzeSharedScreenshot(
+        rawBytes: ByteArray?,
+        imageUri: Uri?,
+        readFailureReason: String? = null
+    ): Result<Pair<GeminiExtractionResult, List<TmdbSearchResult>>> =
+        runCatching {
+            val geminiKey = effectiveGeminiKey()
+            val tmdbKey = effectiveTmdbKey()
+            val extracted = geminiApi.extractMovieFromImage(
+                rawBytes = rawBytes,
+                imageUri = imageUri,
+                apiKey = geminiKey,
+                readFailureReason = readFailureReason
+            ).getOrThrow()
+
+            val results = if (extracted.type != null) {
+                val typed = tmdbApi.searchTyped(extracted.title, extracted.type, extracted.year, tmdbKey)
+                typed.ifEmpty { tmdbApi.searchMulti(extracted.title, tmdbKey) }
+            } else {
+                tmdbApi.searchMulti(extracted.title, tmdbKey)
+            }
+
+            extracted to results.take(3)
+        }
+
+    suspend fun analyzeSharedText(
+        sharedText: String
+    ): Result<Pair<List<GeminiExtractionResult>, List<TmdbSearchResult>>> =
+        runCatching {
+            val geminiKey = effectiveGeminiKey()
+            val tmdbKey = effectiveTmdbKey()
+            val trimmed = sharedText.trim()
+            require(trimmed.isNotBlank()) { "Порожній текст" }
+
+            val urlRegex = Regex("https?://[^\\s<>\"')\\]]+", RegexOption.IGNORE_CASE)
+            val urls = urlRegex.findAll(trimmed).map { it.value }.toList()
+            val nonUrlText = urlRegex.replace(trimmed, "").replace(Regex("\\s+"), " ").trim()
+            val isPrimarilyUrl = urls.isNotEmpty() && nonUrlText.length < 30
+
+            val textForGemini = if (isPrimarilyUrl) {
+                val meta = geminiApi.fetchUrlMetadata(urls.first())
+                if (meta.blockedByLoginWall || meta.combinedText.isBlank()) {
+                    if (nonUrlText.length >= 4) {
+                        nonUrlText
+                    } else {
+                        throw IllegalStateException(
+                            "Не вдалося прочитати пост за посиланням — поділись текстом або скриншотом"
+                        )
+                    }
+                } else {
+                    buildString {
+                        if (nonUrlText.isNotBlank()) append(nonUrlText).append("\n")
+                        append(meta.combinedText)
+                    }
+                }
+            } else {
+                trimmed
+            }
+
+            val extractedList = geminiApi.extractMoviesFromText(textForGemini, geminiKey).getOrThrow()
+            if (extractedList.isEmpty()) {
+                val msg = if (isPrimarilyUrl) {
+                    "Не вдалося прочитати пост за посиланням — поділись текстом або скриншотом"
+                } else {
+                    "У тексті не знайдено назв фільмів або серіалів"
+                }
+                throw IllegalStateException(msg)
+            }
+
+            val resolved = mutableListOf<TmdbSearchResult>()
+            val seenIds = mutableSetOf<String>()
+            val singleTitleMode = extractedList.size == 1
+
+            extractedList.take(25).forEachIndexed { idx, item ->
+                val matches = runCatching {
+                    if (item.type != null) {
+                        val typed = tmdbApi.searchTyped(item.title, item.type, item.year, tmdbKey)
+                        typed.ifEmpty { tmdbApi.searchMulti(item.title, tmdbKey) }
+                    } else {
+                        tmdbApi.searchMulti(item.title, tmdbKey)
+                    }
+                }.getOrDefault(emptyList())
+
+                if (singleTitleMode) {
+                    matches.take(3).forEach { m ->
+                        if (seenIds.add(m.compositeId)) resolved.add(m)
+                    }
+                } else {
+                    val best = if (item.year != null) {
+                        matches.firstOrNull { it.year == item.year } ?: matches.firstOrNull()
+                    } else {
+                        matches.firstOrNull()
+                    }
+                    if (best != null && seenIds.add(best.compositeId)) {
+                        resolved.add(best)
+                    }
+                    if (idx < extractedList.lastIndex) delay(80L)
+                }
+            }
+
+            if (resolved.isEmpty() && isPrimarilyUrl) {
+                throw IllegalStateException(
+                    "Не вдалося прочитати пост за посиланням — поділись текстом або скриншотом"
+                )
+            }
+
+            extractedList to resolved
+        }
+
+    suspend fun bulkImport(
+        items: List<BulkImportItem>,
+        extraTargetList: String? = null,
+        onProgress: (BulkImportProgress) -> Unit
+    ): BulkImportSummary {
+        val tmdbKey = effectiveTmdbKey()
+        val omdbKey = effectiveOmdbKey()
+        require(tmdbKey.isNotBlank()) {
+            "API-ключ пошуку не задано. Вкажіть його у Налаштуваннях -> API-ключі."
+        }
+
+        val existingIds = filmDao.getAllFilmsOnce().filter { it.isPersonal }.map { it.id }.toMutableSet()
+        var imported = 0
+        var skipped = 0
+        val notFound = mutableListOf<String>()
+
+        items.forEachIndexed { index, item ->
+            onProgress(
+                BulkImportProgress(
+                    current = index + 1,
+                    total = items.size,
+                    currentTitle = item.query,
+                    importedCount = imported,
+                    skippedCount = skipped,
+                    notFoundCount = notFound.size
+                )
+            )
+
+            try {
+                val matches = tmdbApi.searchTyped(
+                    query = item.query,
+                    mediaType = item.type,
+                    year = item.year,
+                    apiKey = tmdbKey
+                )
+                val best = if (item.year != null) {
+                    matches.firstOrNull { it.year == item.year } ?: matches.firstOrNull()
+                } else {
+                    matches.firstOrNull()
+                }
+
+                if (best == null) {
+                    notFound.add(
+                        if (item.year != null) "${item.query} (${item.year})" else item.query
+                    )
+                } else {
+                    val compositeId = "${best.mediaType}_${best.tmdbId}"
+                    val combinedLists = (item.lists + listOfNotNull(extraTargetList?.trim()?.takeIf { it.isNotEmpty() })).distinct()
+                    if (existingIds.contains(compositeId)) {
+                        skipped++
+                        if (combinedLists.isNotEmpty()) {
+                            combinedLists.forEach { ensureCustomListExists(it) }
+                            val existingFilm = filmDao.getById(compositeId)
+                            if (existingFilm != null) {
+                                val mergedLists = (existingFilm.customLists + combinedLists).distinct()
+                                if (mergedLists != existingFilm.customLists) {
+                                    updateFilmLists(existingFilm, mergedLists)
+                                }
+                            }
+                        }
+                    } else {
+                        delay(175L)
+                        val isWatched = item.status == "watched" || item.status == "rewatch"
+                        val isRewatch = item.status == "rewatch"
+                        val details = tmdbApi.fetchDetails(best.tmdbId, best.mediaType, tmdbKey)
+                        val imdbRating = omdbApi.fetchImdbRating(details.imdbId, omdbKey)
+                        val (ukOverview, enOverview) = resolveUkrainianOverview(details)
+
+                        combinedLists.forEach { ensureCustomListExists(it) }
+                        val now = System.currentTimeMillis()
+                        val entity = FilmEntity(
+                            id = compositeId,
+                            tmdbId = details.tmdbId,
+                            mediaType = details.mediaType,
+                            category = MediaCategory.resolve(details.mediaType, details.genreIds).key,
+                            titleUk = details.titleUk,
+                            originalTitle = details.originalTitle,
+                            overview = ukOverview,
+                            overviewEn = enOverview,
+                            posterUrl = details.posterUrl,
+                            year = details.year,
+                            imdbId = details.imdbId,
+                            imdbRating = imdbRating,
+                            tmdbRating = details.tmdbRating,
+                            genres = details.genres,
+                            genreIds = details.genreIds,
+                            countries = details.countries,
+                            runtimeMinutes = details.runtimeMinutes,
+                            seasonsCount = details.seasonsCount,
+                            trailerKey = details.trailerKey,
+                            isWatched = isWatched,
+                            isRewatch = isRewatch,
+                            customLists = combinedLists,
+                            addedBy = effectiveAddedBy(),
+                            addedByUid = firebaseManager.currentUid.orEmpty(),
+                            addedAt = now,
+                            updatedAt = now,
+                            isPersonal = true,
+                            collectionId = details.collectionId,
+                            collectionName = details.collectionName,
+                            theatricalReleaseDate = details.theatricalReleaseDate,
+                            digitalReleaseDate = details.digitalReleaseDate
+                        )
+                        filmDao.upsert(entity)
+                        syncFilmToCloudDestinations(entity)
+                        existingIds.add(compositeId)
+                        imported++
+                    }
+                }
+            } catch (e: Exception) {
+                AppLogger.error(LogSource.TMDB, "Помилка імпорту \"${item.query}\"", e)
+                notFound.add(
+                    if (item.year != null) "${item.query} (${item.year})" else item.query
+                )
+            }
+
+            if (index < items.lastIndex) {
+                delay(175L)
+            }
+        }
+
+        return BulkImportSummary(
+            total = items.size,
+            importedCount = imported,
+            skippedCount = skipped,
+            notFoundItems = notFound
+        )
+    }
+
+    suspend fun getAllFilmIdsSnapshot(): Set<String> = allFilmIds.first().toSet()
+}

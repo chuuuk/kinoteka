@@ -1,0 +1,447 @@
+package ua.kinoteka.app
+
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import kotlinx.coroutines.flow.MutableStateFlow
+import ua.kinoteka.app.ui.components.CustomFirebaseDialog
+import ua.kinoteka.app.ui.components.LoginDialog
+import ua.kinoteka.app.ui.components.OtaUpdateDialog
+import ua.kinoteka.app.ui.components.UniversalConfigDialog
+import ua.kinoteka.app.ui.screens.BulkImportScreen
+import ua.kinoteka.app.ui.screens.EngineeringScreen
+import ua.kinoteka.app.ui.screens.FilmDetailPagerScreen
+import ua.kinoteka.app.ui.screens.GenreScreen
+import ua.kinoteka.app.ui.screens.MainLibraryScreen
+import ua.kinoteka.app.ui.screens.SettingsScreen
+import ua.kinoteka.app.ui.screens.TmdbSearchScreen
+import ua.kinoteka.app.ui.theme.KinotekaTheme
+import ua.kinoteka.app.ui.viewmodel.MainViewModel
+import ua.kinoteka.app.util.NotificationHelper
+import java.net.URLDecoder
+import java.net.URLEncoder
+
+data class DeepLinkFilmTarget(
+    val mediaType: String,
+    val tmdbId: Int,
+    val notificationId: String? = null,
+    val token: Long = System.nanoTime()
+)
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: MainViewModel by viewModels {
+        MainViewModel.Factory((application as KinotekaApp).repository)
+    }
+
+    private val pendingDeepLink = MutableStateFlow<DeepLinkFilmTarget?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        parseDeepLinkIntent(intent)
+
+        setContent {
+            val prefs by viewModel.preferences.collectAsState()
+            val deepLinkTarget by pendingDeepLink.collectAsState()
+
+            KinotekaTheme(
+                themeMode = prefs.themeMode,
+                colorPalette = prefs.colorPalette,
+                customAccentColorArgb = prefs.customAccentColorArgb
+            ) {
+                KinotekaNavHost(
+                    viewModel = viewModel,
+                    pendingDeepLink = deepLinkTarget,
+                    onConsumeDeepLink = { pendingDeepLink.value = null }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        parseDeepLinkIntent(intent)
+    }
+
+    private fun parseDeepLinkIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val uri: Uri = intent.data ?: return
+        if (!uri.scheme.equals("kinoteka", ignoreCase = true)) return
+
+        val host = uri.host?.lowercase()
+        val mediaType = when (host) {
+            "movie" -> "movie"
+            "tv" -> "tv"
+            else -> return
+        }
+        val tmdbId = uri.pathSegments.firstOrNull()?.toIntOrNull() ?: return
+        val notifId = intent.getStringExtra(NotificationHelper.EXTRA_NOTIFICATION_ID)
+        pendingDeepLink.value = DeepLinkFilmTarget(
+            mediaType = mediaType,
+            tmdbId = tmdbId,
+            notificationId = notifId
+        )
+    }
+}
+
+private object Routes {
+    const val MAIN = "main"
+    const val DETAIL = "detail/{source}/{index}"
+    const val GENRE = "genre/{name}"
+    const val SEARCH = "search"
+    const val BULK_IMPORT = "bulk_import"
+    const val SETTINGS = "settings"
+    const val ENGINEERING = "engineering"
+
+    fun detail(source: String, index: Int): String = "detail/$source/$index"
+    fun genre(name: String): String = "genre/${URLEncoder.encode(name, "UTF-8")}"
+}
+
+@Composable
+private fun KinotekaNavHost(
+    viewModel: MainViewModel,
+    pendingDeepLink: DeepLinkFilmTarget?,
+    onConsumeDeepLink: () -> Unit
+) {
+    val navController = rememberNavController()
+    val context = LocalContext.current
+    val shouldShowLogin by viewModel.shouldShowLoginDialog.collectAsState()
+    val authState by viewModel.authState.collectAsState()
+    val isOpeningExternal by viewModel.isOpeningExternalFilm.collectAsState()
+    val otaState by viewModel.otaState.collectAsState()
+
+    // Silent OTA check once per app launch against Firebase Hosting version.json
+    LaunchedEffect(Unit) {
+        viewModel.checkForOtaUpdateSilentlyOnce()
+    }
+
+    var showCustomFirebaseDialog by remember { mutableStateOf(false) }
+    var showUniversalConfigDialog by remember { mutableStateOf(false) }
+    var activeDetailIds by remember { mutableStateOf<List<String>>(emptyList()) }
+    var notificationPermissionRequested by remember { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    // Request POST_NOTIFICATIONS permission gracefully on Android 13+ once signed in
+    LaunchedEffect(authState.isSignedIn) {
+        if (authState.isSignedIn &&
+            !notificationPermissionRequested &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !NotificationHelper.hasNotificationPermission(context)
+        ) {
+            notificationPermissionRequested = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    fun openExternalFilmById(
+        tmdbId: Int,
+        mediaType: String,
+        preselectedLists: List<String> = emptyList(),
+        sourceTag: String = "external"
+    ) {
+        viewModel.openExternalFilm(
+            tmdbId = tmdbId,
+            mediaType = mediaType,
+            preselectedLists = preselectedLists,
+            onReady = { filmId ->
+                activeDetailIds = listOf(filmId)
+                navController.navigate(Routes.detail(sourceTag, 0))
+            },
+            onError = { err ->
+                Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // Handle kinoteka://movie/{id} and kinoteka://tv/{id} deep links once user is signed in
+    LaunchedEffect(pendingDeepLink, authState.isSignedIn) {
+        val target = pendingDeepLink ?: return@LaunchedEffect
+        if (!authState.isSignedIn) return@LaunchedEffect
+        onConsumeDeepLink()
+        if (!target.notificationId.isNullOrBlank()) {
+            viewModel.markNotificationRead(target.notificationId)
+        }
+        openExternalFilmById(target.tmdbId, target.mediaType)
+    }
+
+    val navEnterSpec = tween<androidx.compose.ui.unit.IntOffset>(260, easing = FastOutSlowInEasing)
+    val navFadeInSpec = tween<Float>(240, easing = FastOutSlowInEasing)
+    val navFadeOutSpec = tween<Float>(200, easing = FastOutSlowInEasing)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        NavHost(
+            navController = navController,
+            startDestination = Routes.MAIN,
+            enterTransition = {
+                slideInHorizontally(initialOffsetX = { it / 4 }, animationSpec = navEnterSpec) +
+                    fadeIn(animationSpec = navFadeInSpec)
+            },
+            exitTransition = {
+                slideOutHorizontally(targetOffsetX = { -it / 10 }, animationSpec = navEnterSpec) +
+                    fadeOut(animationSpec = navFadeOutSpec)
+            },
+            popEnterTransition = {
+                slideInHorizontally(initialOffsetX = { -it / 10 }, animationSpec = navEnterSpec) +
+                    fadeIn(animationSpec = navFadeInSpec)
+            },
+            popExitTransition = {
+                slideOutHorizontally(targetOffsetX = { it / 4 }, animationSpec = navEnterSpec) +
+                    fadeOut(animationSpec = navFadeOutSpec)
+            }
+        ) {
+            composable(Routes.MAIN) {
+                MainLibraryScreen(
+                    viewModel = viewModel,
+                    onOpenFilmDetail = { filmIds, index, fromPreview ->
+                        activeDetailIds = filmIds
+                        val source = if (fromPreview) "preview" else "main"
+                        navController.navigate(Routes.detail(source, index))
+                    },
+                    onOpenNotificationFilm = { notif ->
+                        if (!notif.isRead) {
+                            viewModel.markNotificationRead(notif.id)
+                        }
+                        openExternalFilmById(notif.tmdbId, notif.mediaType)
+                    },
+                    onOpenGenre = { genre ->
+                        navController.navigate(Routes.genre(genre))
+                    },
+                    onOpenExternalFilm = { tmdbId, mediaType, preselectedLists ->
+                        openExternalFilmById(
+                            tmdbId = tmdbId,
+                            mediaType = mediaType,
+                            preselectedLists = preselectedLists,
+                            sourceTag = "search"
+                        )
+                    },
+                    onOpenSearchTmdb = {
+                        navController.navigate(Routes.SEARCH)
+                    },
+                    onOpenSettings = {
+                        navController.navigate(Routes.SETTINGS)
+                    }
+                )
+            }
+
+            composable(
+                route = Routes.DETAIL,
+                arguments = listOf(
+                    navArgument("source") { type = NavType.StringType },
+                    navArgument("index") { type = NavType.IntType }
+                ),
+                enterTransition = {
+                    val src = targetState.arguments?.getString("source")
+                    if (src == "preview") {
+                        slideInVertically(
+                            initialOffsetY = { it / 5 },
+                            animationSpec = tween(260, easing = FastOutSlowInEasing)
+                        ) + fadeIn(tween(220, easing = FastOutSlowInEasing))
+                    } else {
+                        slideInHorizontally(initialOffsetX = { it / 4 }, animationSpec = navEnterSpec) +
+                            fadeIn(animationSpec = navFadeInSpec)
+                    }
+                },
+                exitTransition = {
+                    slideOutHorizontally(targetOffsetX = { -it / 10 }, animationSpec = navEnterSpec) +
+                        fadeOut(animationSpec = navFadeOutSpec)
+                },
+                popEnterTransition = {
+                    slideInHorizontally(initialOffsetX = { -it / 10 }, animationSpec = navEnterSpec) +
+                        fadeIn(animationSpec = navFadeInSpec)
+                },
+                popExitTransition = {
+                    val src = initialState.arguments?.getString("source")
+                    if (src == "preview") {
+                        slideOutVertically(
+                            targetOffsetY = { it / 5 },
+                            animationSpec = tween(240, easing = FastOutSlowInEasing)
+                        ) + fadeOut(tween(190, easing = FastOutSlowInEasing))
+                    } else {
+                        slideOutHorizontally(targetOffsetX = { it / 4 }, animationSpec = navEnterSpec) +
+                            fadeOut(animationSpec = navFadeOutSpec)
+                    }
+                }
+            ) { entry ->
+                val index = entry.arguments?.getInt("index") ?: 0
+                FilmDetailPagerScreen(
+                    filmIdsSnapshot = activeDetailIds,
+                    initialIndex = index,
+                    viewModel = viewModel,
+                    onBack = { navController.popBackStack() },
+                    onOpenGenre = { genre ->
+                        navController.navigate(Routes.genre(genre))
+                    },
+                    onOpenOtherFilm = { tmdbId, mediaType ->
+                        openExternalFilmById(tmdbId = tmdbId, mediaType = mediaType)
+                    }
+                )
+            }
+
+            composable(
+                route = Routes.GENRE,
+                arguments = listOf(
+                    navArgument("name") { type = NavType.StringType }
+                )
+            ) { entry ->
+                val rawName = entry.arguments?.getString("name").orEmpty()
+                val genreName = runCatching { URLDecoder.decode(rawName, "UTF-8") }.getOrDefault(rawName)
+                GenreScreen(
+                    genreName = genreName,
+                    viewModel = viewModel,
+                    onBack = { navController.popBackStack() },
+                    onOpenGenre = { nextGenre ->
+                        navController.navigate(Routes.genre(nextGenre))
+                    },
+                    onOpenFilmDetail = { index, fromPreview ->
+                        activeDetailIds = viewModel.filmsForGenre(genreName).map { it.id }
+                        val source = if (fromPreview) "preview" else "genre"
+                        navController.navigate(Routes.detail(source, index))
+                    }
+                )
+            }
+
+            composable(Routes.SEARCH) {
+                TmdbSearchScreen(
+                    viewModel = viewModel,
+                    onBack = { navController.popBackStack() },
+                    onOpenFilmPreview = { tmdbId, mediaType, preselectedLists ->
+                        openExternalFilmById(
+                            tmdbId = tmdbId,
+                            mediaType = mediaType,
+                            preselectedLists = preselectedLists,
+                            sourceTag = "search"
+                        )
+                    }
+                )
+            }
+
+            composable(Routes.BULK_IMPORT) {
+                BulkImportScreen(
+                    viewModel = viewModel,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(Routes.SETTINGS) {
+                SettingsScreen(
+                    viewModel = viewModel,
+                    onBack = { navController.popBackStack() },
+                    onOpenBulkImport = { navController.navigate(Routes.BULK_IMPORT) },
+                    onOpenEngineering = { navController.navigate(Routes.ENGINEERING) }
+                )
+            }
+
+            composable(Routes.ENGINEERING) {
+                EngineeringScreen(
+                    onBack = { navController.popBackStack() },
+                    onTestGemini = { viewModel.testGeminiConnection() },
+                    onSearchStreaming = { titleUk, originalTitle, year ->
+                        viewModel.searchStreamingLinks(titleUk, originalTitle, year)
+                    }
+                )
+            }
+        }
+
+        if (isOpeningExternal) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.35f)),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+
+    // Non-dismissible Login Dialog until signed in via Firebase
+    if (shouldShowLogin && !showCustomFirebaseDialog && !showUniversalConfigDialog) {
+        LoginDialog(
+            dismissible = false,
+            firebaseProjectId = authState.projectId,
+            onDismiss = {},
+            onSignIn = { email, password -> viewModel.signIn(email, password) },
+            onOpenUniversalConfig = { showUniversalConfigDialog = true },
+            onOpenCustomFirebase = { showCustomFirebaseDialog = true }
+        )
+    }
+
+    if (showUniversalConfigDialog) {
+        UniversalConfigDialog(
+            onDismiss = { showUniversalConfigDialog = false },
+            onApplyConfig = { cfg ->
+                val res = viewModel.applyUniversalConfig(cfg)
+                if (res.isSuccess) {
+                    Toast.makeText(
+                        context,
+                        "Імпортовано: ${cfg.summaryLabels().joinToString(", ")}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                res
+            }
+        )
+    }
+
+    if (showCustomFirebaseDialog) {
+        CustomFirebaseDialog(
+            onDismiss = { showCustomFirebaseDialog = false },
+            onSaveConfig = { cfg -> viewModel.configureCustomFirebase(cfg) }
+        )
+    }
+
+    if (otaState.availableRelease != null) {
+        OtaUpdateDialog(
+            state = otaState,
+            onDismiss = { viewModel.dismissOtaDialog() },
+            onStartUpdate = { viewModel.downloadAndInstallOtaUpdate(context) }
+        )
+    }
+}

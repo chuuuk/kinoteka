@@ -1,0 +1,2418 @@
+package ua.kinoteka.app.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.FileUpload
+import androidx.compose.material.icons.outlined.FolderCopy
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.launch
+import ua.kinoteka.app.BuildConfig
+import ua.kinoteka.app.data.local.CustomListEntity
+import ua.kinoteka.app.data.model.AppUser
+import ua.kinoteka.app.data.model.ColorPalette
+import ua.kinoteka.app.data.model.ListDensity
+import ua.kinoteka.app.data.model.ThemeMode
+import ua.kinoteka.app.ui.components.CustomFirebaseDialog
+import ua.kinoteka.app.ui.components.KinotekaDynamicLogo
+import ua.kinoteka.app.ui.components.LoginDialog
+import ua.kinoteka.app.ui.components.UniversalConfigDialog
+import ua.kinoteka.app.ui.viewmodel.MainViewModel
+import ua.kinoteka.app.util.BackupManager
+import ua.kinoteka.app.util.Formatters
+import ua.kinoteka.app.util.NotificationHelper
+import ua.kinoteka.app.worker.NotificationAlarmScheduler
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private data class ApiKeyGuideInfo(
+    val title: String,
+    val instructions: String,
+    val url: String
+)
+
+private data class VisualThemeOption(
+    val id: String,
+    val title: String,
+    val headerBg: Color,
+    val bodyBg: Color,
+    val cardBg: Color,
+    val accent: Color,
+    val isSelected: (ThemeMode, ColorPalette) -> Boolean,
+    val onSelect: () -> Unit
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    viewModel: MainViewModel,
+    onBack: () -> Unit,
+    onOpenBulkImport: () -> Unit,
+    onOpenEngineering: () -> Unit
+) {
+    val savedPrefs by viewModel.savedPreferences.collectAsState()
+    val prefs by viewModel.preferences.collectAsState() // Live preview state
+    val auth by viewModel.authState.collectAsState()
+    val customLists by viewModel.orderedCustomLists.collectAsState()
+    val otherUsers by viewModel.otherRegisteredUsers.collectAsState()
+    val otaState by viewModel.otaState.collectAsState()
+
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val clipboard = LocalClipboardManager.current
+    val haptics = LocalHapticFeedback.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    // Live system notification / alarm / battery optimization permission states
+    var notificationsAllowed by remember {
+        mutableStateOf(NotificationHelper.areNotificationsEffectivelyEnabled(context))
+    }
+    var exactAlarmsAllowed by remember {
+        mutableStateOf(NotificationHelper.canScheduleExactAlarms(context))
+    }
+    var batteryUnrestricted by remember {
+        mutableStateOf(NotificationHelper.isIgnoringBatteryOptimizations(context))
+    }
+
+    DisposableEffect(lifecycleOwner, auth.isSignedIn) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notificationsAllowed = NotificationHelper.areNotificationsEffectivelyEnabled(context)
+                val exactNow = NotificationHelper.canScheduleExactAlarms(context)
+                exactAlarmsAllowed = exactNow
+                batteryUnrestricted = NotificationHelper.isIgnoringBatteryOptimizations(context)
+                if (exactNow && auth.isSignedIn) {
+                    NotificationAlarmScheduler.scheduleNext(context)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    // Revert unconfirmed live preview if leaving Settings without saving
+    DisposableEffect(Unit) {
+        onDispose {
+            viewModel.cancelSettingsPreview()
+        }
+    }
+
+    val hasUnsavedChanges = viewModel.hasEditableDiff(savedPrefs, prefs)
+    val showResetAppearanceButton = prefs.hasNonDefaultAppearanceSettings || savedPrefs.hasNonDefaultAppearanceSettings
+
+    // Collapsible accordions
+    var accountExpanded by remember { mutableStateOf(false) }
+    var appearanceExpanded by remember { mutableStateOf(true) }
+    var notificationsExpanded by remember { mutableStateOf(false) }
+    var libraryExpanded by remember { mutableStateOf(false) }
+    var apiKeysExpanded by remember { mutableStateOf(false) }
+
+    var editingDndTimeTarget by remember { mutableStateOf<String?>(null) } // "start" or "end"
+    var isBackupBusy by remember { mutableStateOf(false) }
+    var autoBackupInfo by remember { mutableStateOf(viewModel.getAutoBackupInfo()) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isBackupBusy = true
+            val res = runCatching {
+                val json = viewModel.exportBackupJson()
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                    } ?: error("Не вдалося відкрити файл для запису")
+                }
+                json.toByteArray(Charsets.UTF_8).size
+            }
+            isBackupBusy = false
+            res.fold(
+                onSuccess = { bytes ->
+                    val kb = String.format(java.util.Locale.US, "%.1f", bytes / 1024.0)
+                    snackbarHostState.showSnackbar("Бекап збережено ($kb КБ)")
+                },
+                onFailure = { err ->
+                    snackbarHostState.showSnackbar(err.message ?: "Помилка експорту бекапу")
+                }
+            )
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isBackupBusy = true
+            val rawRes = runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                        it.readText()
+                    } ?: error("Не вдалося прочитати файл бекапу")
+                }
+            }
+            rawRes.fold(
+                onSuccess = { raw ->
+                    viewModel.restoreBackupFromJson(raw) { restoreRes ->
+                        isBackupBusy = false
+                        autoBackupInfo = viewModel.getAutoBackupInfo()
+                        scope.launch {
+                            restoreRes.fold(
+                                onSuccess = { summary ->
+                                    snackbarHostState.showSnackbar(
+                                        "Відновлено: ${summary.restoredMovies} фільмів, ${summary.restoredLists} списків"
+                                    )
+                                },
+                                onFailure = { err ->
+                                    snackbarHostState.showSnackbar(err.message ?: "Помилка відновлення бекапу")
+                                }
+                            )
+                        }
+                    }
+                },
+                onFailure = { err ->
+                    isBackupBusy = false
+                    snackbarHostState.showSnackbar(err.message ?: "Не вдалося прочитати файл")
+                }
+            )
+        }
+    }
+
+    var showLoginDialog by remember { mutableStateOf(false) }
+    var showFirebaseDialog by remember { mutableStateOf(false) }
+    var showUniversalConfigDialog by remember { mutableStateOf(false) }
+    var showManageListsDialog by remember { mutableStateOf(false) }
+    var showCustomColorDialog by remember { mutableStateOf(false) }
+    var showClearLibraryDialog by remember { mutableStateOf(false) }
+    var isClearingLibrary by remember { mutableStateOf(false) }
+    var shareTargetList by remember { mutableStateOf<CustomListEntity?>(null) }
+    var renameTargetList by remember { mutableStateOf<String?>(null) }
+    var deleteTargetList by remember { mutableStateOf<String?>(null) }
+    var helpTooltipInfo by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var apiKeyGuideInfo by remember { mutableStateOf<ApiKeyGuideInfo?>(null) }
+    var showAppDescriptionSheet by remember { mutableStateOf(false) }
+
+    // 3 rapid taps on «Кінотека» -> App Description Bottom Sheet; 5 rapid taps on «Версія ...» -> Engineering Menu
+    var brandTapCount by remember { mutableIntStateOf(0) }
+    var lastBrandTapTime by remember { mutableLongStateOf(0L) }
+    var versionTapCount by remember { mutableIntStateOf(0) }
+    var lastTapTime by remember { mutableLongStateOf(0L) }
+
+    val visualThemes = remember(prefs.themeMode, prefs.colorPalette, prefs.customAccentColorArgb) {
+        val darkAccent = when (prefs.colorPalette) {
+            ColorPalette.CUSTOM -> Color(prefs.customAccentColorArgb)
+            ColorPalette.LAVENDER -> Color(0xFFD4BCFF)
+            ColorPalette.BURGUNDY -> Color(0xFFFFB1C2)
+            ColorPalette.BLUE -> Color(0xFF8AB4F8)
+            else -> Color(0xFF82C8FF)
+        }
+        listOf(
+            VisualThemeOption(
+                id = "sky_blue",
+                title = "Блакитна",
+                headerBg = Color(0xFFE7F2FE),
+                bodyBg = Color(0xFFF8FBFF),
+                cardBg = Color(0xFFFFFFFF),
+                accent = Color(0xFF1B64D8),
+                isSelected = { mode, pal -> mode == ThemeMode.LIGHT && pal == ColorPalette.SKY_BLUE },
+                onSelect = {
+                    viewModel.updateSettingsPreview {
+                        it.copy(themeMode = ThemeMode.LIGHT, colorPalette = ColorPalette.SKY_BLUE)
+                    }
+                }
+            ),
+            VisualThemeOption(
+                id = "system",
+                title = "Як у системи",
+                headerBg = Color(0xFFE5EAF3),
+                bodyBg = Color(0xFFF5F7FB),
+                cardBg = Color(0xFFFFFFFF),
+                accent = Color(0xFF4A6FA5),
+                isSelected = { mode, pal -> mode == ThemeMode.SYSTEM && pal == ColorPalette.SYSTEM },
+                onSelect = {
+                    viewModel.updateSettingsPreview {
+                        it.copy(themeMode = ThemeMode.SYSTEM, colorPalette = ColorPalette.SYSTEM)
+                    }
+                }
+            ),
+            VisualThemeOption(
+                id = "blue",
+                title = "Синя",
+                headerBg = Color(0xFFE5EBFA),
+                bodyBg = Color(0xFFFAFBFD),
+                cardBg = Color(0xFFFFFFFF),
+                accent = Color(0xFF164396),
+                isSelected = { mode, pal -> mode == ThemeMode.LIGHT && pal == ColorPalette.BLUE },
+                onSelect = {
+                    viewModel.updateSettingsPreview {
+                        it.copy(themeMode = ThemeMode.LIGHT, colorPalette = ColorPalette.BLUE)
+                    }
+                }
+            ),
+            VisualThemeOption(
+                id = "lavender",
+                title = "Лавандова",
+                headerBg = Color(0xFFEEE6FA),
+                bodyBg = Color(0xFFFDFBFF),
+                cardBg = Color(0xFFFFFFFF),
+                accent = Color(0xFF6B5698),
+                isSelected = { mode, pal -> mode == ThemeMode.LIGHT && pal == ColorPalette.LAVENDER },
+                onSelect = {
+                    viewModel.updateSettingsPreview {
+                        it.copy(themeMode = ThemeMode.LIGHT, colorPalette = ColorPalette.LAVENDER)
+                    }
+                }
+            ),
+            VisualThemeOption(
+                id = "burgundy",
+                title = "Бургунді",
+                headerBg = Color(0xFFF7E6EC),
+                bodyBg = Color(0xFFFFFBFC),
+                cardBg = Color(0xFFFFFFFF),
+                accent = Color(0xFF831D3B),
+                isSelected = { mode, pal -> mode == ThemeMode.LIGHT && pal == ColorPalette.BURGUNDY },
+                onSelect = {
+                    viewModel.updateSettingsPreview {
+                        it.copy(themeMode = ThemeMode.LIGHT, colorPalette = ColorPalette.BURGUNDY)
+                    }
+                }
+            ),
+            VisualThemeOption(
+                id = "dark",
+                title = "Темна",
+                headerBg = Color(0xFF1B2430),
+                bodyBg = Color(0xFF0F141B),
+                cardBg = Color(0xFF161E28),
+                accent = darkAccent,
+                isSelected = { mode, _ -> mode == ThemeMode.DARK },
+                onSelect = {
+                    viewModel.updateSettingsPreview { it.copy(themeMode = ThemeMode.DARK) }
+                }
+            ),
+            VisualThemeOption(
+                id = "amoled",
+                title = "AMOLED",
+                headerBg = Color(0xFF12141B),
+                bodyBg = Color(0xFF000000),
+                cardBg = Color(0xFF0B0D12),
+                accent = darkAccent,
+                isSelected = { mode, _ -> mode == ThemeMode.AMOLED },
+                onSelect = {
+                    viewModel.updateSettingsPreview { it.copy(themeMode = ThemeMode.AMOLED) }
+                }
+            )
+        )
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                title = { Text("Налаштування") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                )
+            )
+        },
+        bottomBar = {
+            // Live Preview explicit Save / Cancel bar with smooth slide + fade
+            AnimatedVisibility(
+                visible = hasUnsavedChanges,
+                enter = slideInVertically(
+                    initialOffsetY = { it },
+                    animationSpec = tween(240, easing = FastOutSlowInEasing)
+                ) + fadeIn(tween(200, easing = FastOutSlowInEasing)),
+                exit = slideOutVertically(
+                    targetOffsetY = { it },
+                    animationSpec = tween(200, easing = FastOutSlowInEasing)
+                ) + fadeOut(tween(170, easing = FastOutSlowInEasing))
+            ) {
+                val saveInteraction = remember { MutableInteractionSource() }
+                val savePressed by saveInteraction.collectIsPressedAsState()
+                val saveScale by animateFloatAsState(
+                    targetValue = if (savePressed) 0.96f else 1f,
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    label = "settingsSaveScale"
+                )
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { viewModel.cancelSettingsPreview() },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Скасувати")
+                        }
+
+                        Button(
+                            onClick = {
+                                viewModel.commitSettingsPreview {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Налаштування збережено")
+                                    }
+                                }
+                            },
+                            interactionSource = saveInteraction,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .graphicsLayer {
+                                    scaleX = saveScale
+                                    scaleY = saveScale
+                                }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Зберегти")
+                        }
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // 1. Акаунт
+            SettingsAccordionCard(
+                title = "Акаунт",
+                subtitle = auth.email ?: "Не авторизовано",
+                expanded = accountExpanded,
+                onToggle = { accountExpanded = !accountExpanded }
+            ) {
+                OutlinedTextField(
+                    value = prefs.displayName,
+                    onValueChange = { v -> viewModel.updateSettingsPreview { it.copy(displayName = v) } },
+                    label = { Text("Ім'я користувача (для підпису «Додав:»)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (auth.isSignedIn) {
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.signOut()
+                                scope.launch { snackbarHostState.showSnackbar("Ви вийшли з акаунту") }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Вийти", color = MaterialTheme.colorScheme.error)
+                        }
+                    } else {
+                        Button(
+                            onClick = { showLoginDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Увійти")
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = { showFirebaseDialog = true },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Свій Firebase")
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = { showUniversalConfigDialog = true },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.FileOpen,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Імпортувати конфіг (.txt / .json)")
+                }
+
+                val activeFbConfig = viewModel.getActiveFirebaseConfig()
+                if (activeFbConfig != null && activeFbConfig.isValid()) {
+                    OutlinedButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(activeFbConfig.toBase64()))
+                            scope.launch {
+                                snackbarHostState.showSnackbar("Base64-конфіг Firebase скопійовано")
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Поділитися конфігом")
+                    }
+                }
+
+                if (auth.isSignedIn) {
+                    OutlinedButton(
+                        onClick = { showClearLibraryDialog = true },
+                        enabled = !isClearingLibrary,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteSweep,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (isClearingLibrary) "Очищення..." else "Очистити мою бібліотеку",
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
+
+            // 2. Вигляд (Live preview changes before Save/Cancel)
+            SettingsAccordionCard(
+                title = "Вигляд",
+                subtitle = "${prefs.colorPalette.labelUk} · ${prefs.themeMode.labelUk}",
+                expanded = appearanceExpanded,
+                onToggle = { appearanceExpanded = !appearanceExpanded }
+            ) {
+                Text(
+                    text = "Тема та палітра",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    visualThemes.chunked(3).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowItems.forEach { option ->
+                                VisualThemePreviewCard(
+                                    option = option,
+                                    selected = option.isSelected(prefs.themeMode, prefs.colorPalette),
+                                    onClick = option.onSelect,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            repeat(3 - rowItems.size) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+
+                // Full-width «Власний колір» row with Palette icon on left & multicolor rainbow circle on right
+                val isCustomSelected = prefs.colorPalette == ColorPalette.CUSTOM
+                val customRowShape = RoundedCornerShape(12.dp)
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(customRowShape)
+                        .clickable { showCustomColorDialog = true },
+                    shape = customRowShape,
+                    color = if (isCustomSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    else MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(
+                        width = if (isCustomSelected) 1.5.dp else 1.dp,
+                        color = if (isCustomSelected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outlineVariant
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Palette,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Власний колір",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                drawCircle(
+                                    brush = Brush.sweepGradient(
+                                        colors = listOf(
+                                            Color(0xFFFF3B30),
+                                            Color(0xFFFF9500),
+                                            Color(0xFFFFCC00),
+                                            Color(0xFF34C759),
+                                            Color(0xFF00C7BE),
+                                            Color(0xFF007AFF),
+                                            Color(0xFFAF52DE),
+                                            Color(0xFFFF2D55),
+                                            Color(0xFFFF3B30)
+                                        )
+                                    )
+                                )
+                            }
+                            if (isCustomSelected) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(prefs.customAccentColorArgb))
+                                        .border(1.dp, Color.White, CircleShape)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Колонки у режимі «Полиця»",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(2, 3, 4).forEach { cols ->
+                        SelectableFlatPill(
+                            label = "$cols колонки",
+                            selected = prefs.shelfColumns == cols,
+                            onClick = {
+                                viewModel.updateSettingsPreview { it.copy(shelfColumns = cols) }
+                            }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Щільність у режимі «Список»",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ListDensity.entries.forEach { density ->
+                        SelectableFlatPill(
+                            label = density.labelUk,
+                            selected = prefs.listDensity == density,
+                            onClick = {
+                                viewModel.updateSettingsPreview { it.copy(listDensity = density) }
+                            }
+                        )
+                    }
+                }
+            }
+
+            // 3. Сповіщення та «Не турбувати»
+            val grantedPermCount = listOf(
+                notificationsAllowed,
+                exactAlarmsAllowed,
+                batteryUnrestricted
+            ).count { it }
+            val notifSubtitle = when {
+                !notificationsAllowed -> "Потрібен дозвіл сповіщень"
+                savedPrefs.dndEnabled -> "Не турбувати: ${savedPrefs.dndStartFormatted}–${savedPrefs.dndEndFormatted}"
+                grantedPermCount == 3 -> "Усі системні дозволи активні"
+                else -> "Дозволів: $grantedPermCount / 3"
+            }
+            SettingsAccordionCard(
+                title = "Сповіщення",
+                subtitle = notifSubtitle,
+                expanded = notificationsExpanded,
+                onToggle = { notificationsExpanded = !notificationsExpanded }
+            ) {
+                // 1. «Не турбувати» toggle
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Не турбувати",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Без звуку та вібрації у цей час",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = savedPrefs.dndEnabled,
+                        onCheckedChange = { viewModel.setDndEnabled(it) }
+                    )
+                }
+
+                // Collapse ONLY the time-range picker when DND is OFF; keep «Тихі сповіщення» stably visible
+                AnimatedVisibility(
+                    visible = savedPrefs.dndEnabled,
+                    enter = expandVertically(tween(240, easing = FastOutSlowInEasing)) +
+                        fadeIn(tween(200, easing = FastOutSlowInEasing)),
+                    exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) +
+                        fadeOut(tween(150, easing = FastOutSlowInEasing))
+                ) {
+                    // Side-by-side interactive time-picker pills (default 23:00 — 07:00)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DndTimePill(
+                            label = "З",
+                            timeText = savedPrefs.dndStartFormatted,
+                            enabled = savedPrefs.dndEnabled,
+                            onClick = { if (savedPrefs.dndEnabled) editingDndTimeTarget = "start" },
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "—",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        DndTimePill(
+                            label = "До",
+                            timeText = savedPrefs.dndEndFormatted,
+                            enabled = savedPrefs.dndEnabled,
+                            onClick = { if (savedPrefs.dndEnabled) editingDndTimeTarget = "end" },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                // 2. «Тихі сповіщення» toggle — stably visible, dimmed & disabled when DND is OFF
+                val silentRowAlpha by animateFloatAsState(
+                    targetValue = if (savedPrefs.dndEnabled) 1f else 0.45f,
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    label = "dndSilentAlpha"
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .alpha(silentRowAlpha),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Тихі сповіщення",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Показувати у шторці без звуку та вібрації під час «Не турбувати»",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = savedPrefs.dndSilentNotifications,
+                        enabled = savedPrefs.dndEnabled,
+                        onCheckedChange = { viewModel.setDndSilentNotifications(it) }
+                    )
+                }
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.padding(vertical = 2.dp)
+                )
+
+                // 2.5. «Нагадування про релізи» toggle (enabled by default)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Нагадування про релізи",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Світові та цифрові прем'єри для стрічок у «Подивитись»",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = savedPrefs.releaseNotificationsEnabled,
+                        onCheckedChange = { viewModel.setReleaseNotificationsEnabled(it) }
+                    )
+                }
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.padding(vertical = 2.dp)
+                )
+
+                // 3. Three Live System Permission Checkmarks
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SystemPermissionStatusRow(
+                        label = "Сповіщення дозволені",
+                        granted = notificationsAllowed,
+                        onClick = { NotificationHelper.openNotificationSettings(context) }
+                    )
+                    SystemPermissionStatusRow(
+                        label = "Точні будильники дозволені",
+                        granted = exactAlarmsAllowed,
+                        onClick = { NotificationHelper.openExactAlarmSettings(context) }
+                    )
+                    SystemPermissionStatusRow(
+                        label = "Обмеження батареї вимкнено",
+                        granted = batteryUnrestricted,
+                        onClick = { NotificationHelper.openBatteryOptimizationSettings(context) }
+                    )
+                }
+            }
+
+            // 4. Бібліотека та списки
+            SettingsAccordionCard(
+                title = "Бібліотека та списки",
+                subtitle = "Імпорт · Власні списки (${customLists.size})",
+                expanded = libraryExpanded,
+                onToggle = { libraryExpanded = !libraryExpanded }
+            ) {
+                OutlinedButton(
+                    onClick = onOpenBulkImport,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.FileUpload,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Масовий імпорт")
+                }
+
+                OutlinedButton(
+                    onClick = { showManageListsDialog = true },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.FolderCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Керування списками")
+                }
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.padding(vertical = 2.dp)
+                )
+
+                // Lightweight Local JSON Backup & Restore
+                OutlinedButton(
+                    onClick = { exportBackupLauncher.launch(BackupManager.defaultExportFilename()) },
+                    enabled = !isBackupBusy,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.FileDownload,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Експорт бекапу (.json)")
+                }
+
+                OutlinedButton(
+                    onClick = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                    enabled = !isBackupBusy,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.FileOpen,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (isBackupBusy) "Обробка..." else "Відновити з бекапу")
+                }
+
+                autoBackupInfo?.let { info ->
+                    val kb = String.format(java.util.Locale.US, "%.1f", info.sizeBytes / 1024.0)
+                    TextButton(
+                        onClick = {
+                            isBackupBusy = true
+                            viewModel.restoreFromAutoBackup { res ->
+                                isBackupBusy = false
+                                scope.launch {
+                                    res.fold(
+                                        onSuccess = { summary ->
+                                            snackbarHostState.showSnackbar(
+                                                "Автобекап відновлено: ${summary.restoredMovies} фільмів, ${summary.restoredLists} списків"
+                                            )
+                                        },
+                                        onFailure = { err ->
+                                            snackbarHostState.showSnackbar(
+                                                err.message ?: "Помилка відновлення автобекапу"
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        },
+                        enabled = !isBackupBusy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.History,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Відновити з автобекапу (${Formatters.formatDate(info.lastModified)} · $kb КБ)",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+            }
+
+            // 4. API-ключі (TMDB, OMDb, Gemini overrides kept here as technical config)
+            val configuredKeysCount = listOf(
+                prefs.tmdbApiKeyOverride,
+                prefs.omdbApiKeyOverride,
+                prefs.geminiApiKeyOverride
+            ).count { it.isNotBlank() }
+            SettingsAccordionCard(
+                title = "API-ключі",
+                subtitle = if (configuredKeysCount > 0) "Задано: $configuredKeysCount / 3" else "За замовчуванням",
+                expanded = apiKeysExpanded,
+                onToggle = { apiKeysExpanded = !apiKeysExpanded }
+            ) {
+                Text(
+                    text = "Ключі автоматично синхронізуються між підключеними акаунтами Firebase після збереження.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                ApiKeyOverrideField(
+                    label = "TMDB API Key / Token",
+                    value = prefs.tmdbApiKeyOverride,
+                    onValueChange = { v -> viewModel.updateSettingsPreview { it.copy(tmdbApiKeyOverride = v) } },
+                    onWhereToGetClick = {
+                        apiKeyGuideInfo = ApiKeyGuideInfo(
+                            title = "Де взяти TMDB API Key",
+                            instructions = "Увійдіть на themoviedb.org і відкрийте Налаштування → API.\nСкопіюйте API Key (v3 auth) або API Read Access Token і вставте у поле.",
+                            url = "https://www.themoviedb.org/settings/api"
+                        )
+                    },
+                    onHelpClick = {
+                        helpTooltipInfo = "TMDB API" to
+                            "Використовується для пошуку фільмів, серіалів, постерів, описів українською та трейлерів. Ключ можна отримати на themoviedb.org/settings/api."
+                    }
+                )
+
+                ApiKeyOverrideField(
+                    label = "OMDb API Key",
+                    value = prefs.omdbApiKeyOverride,
+                    onValueChange = { v -> viewModel.updateSettingsPreview { it.copy(omdbApiKeyOverride = v) } },
+                    onWhereToGetClick = {
+                        apiKeyGuideInfo = ApiKeyGuideInfo(
+                            title = "Де взяти OMDb API Key",
+                            instructions = "Відкрийте omdbapi.com, оберіть безкоштовний тариф FREE та вкажіть свій email.\nПідтвердіть лист на пошті й скопіюйте надісланий ключ у це поле.",
+                            url = "https://www.omdbapi.com/apikey.aspx"
+                        )
+                    },
+                    onHelpClick = {
+                        helpTooltipInfo = "OMDb API" to
+                            "Використовується для одноразового отримання офіційного рейтингу IMDb під час додавання фільму. Ключ можна отримати на omdbapi.com/apikey.aspx."
+                    }
+                )
+
+                ApiKeyOverrideField(
+                    label = "Gemini API Key",
+                    value = prefs.geminiApiKeyOverride,
+                    onValueChange = { v -> viewModel.updateSettingsPreview { it.copy(geminiApiKeyOverride = v) } },
+                    onWhereToGetClick = {
+                        apiKeyGuideInfo = ApiKeyGuideInfo(
+                            title = "Де взяти Gemini API Key",
+                            instructions = "Увійдіть у Google AI Studio зі своїм Google-акаунтом та натисніть «Create API key».\nСкопіюйте створений ключ для розпізнавання скриншотів і перекладу описів.",
+                            url = "https://aistudio.google.com/apikey"
+                        )
+                    },
+                    onHelpClick = {
+                        helpTooltipInfo = "Gemini API" to
+                            "Використовується для розпізнавання скриншотів, тексту/посилань та автоматичного перекладу описів (модель gemini-flash-lite-latest)."
+                    }
+                )
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(vertical = 2.dp)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Кнопка Gemini у вкладках",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Показувати кнопку ✨ поруч із «+» у верхній панелі вкладок",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = savedPrefs.showGeminiTabButton,
+                        onCheckedChange = { viewModel.setShowGeminiTabButton(it) }
+                    )
+                }
+            }
+
+            // Conditional «↺ Скинути налаштування» button (preserves API keys & Firebase config)
+            AnimatedVisibility(
+                visible = showResetAppearanceButton,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        viewModel.resetAppearanceToDefaults {
+                            scope.launch {
+                                snackbarHostState.showSnackbar("Налаштування вигляду скинуто до стандартних")
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RestartAlt,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Скинути налаштування")
+                }
+            }
+
+            // Manual OTA update check button right above the footer
+            OutlinedButton(
+                onClick = {
+                    viewModel.checkForOtaUpdateManual { msg ->
+                        scope.launch {
+                            snackbarHostState.showSnackbar(msg)
+                        }
+                    }
+                },
+                enabled = !otaState.isChecking && !otaState.isDownloading,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+            ) {
+                if (otaState.isChecking) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Перевірка оновлень...")
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.SystemUpdate,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Перевірити оновлення")
+                }
+            }
+
+            // Footer: «Кінотека • Версія 1.1.2»
+            // 3 rapid taps on «Кінотека» -> Half-screen App Description sheet
+            // 5 rapid taps on «Версія ...» -> Engineering Menu
+            val footerStyle = MaterialTheme.typography.bodySmall.copy(
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            )
+            val footerChipShape = RoundedCornerShape(6.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, bottom = 24.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Кінотека",
+                    style = footerStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clip(footerChipShape)
+                        .clickable {
+                            val now = System.currentTimeMillis()
+                            if (now - lastBrandTapTime <= 1200L) {
+                                brandTapCount++
+                            } else {
+                                brandTapCount = 1
+                            }
+                            lastBrandTapTime = now
+                            if (brandTapCount >= 3) {
+                                brandTapCount = 0
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                showAppDescriptionSheet = true
+                            }
+                        }
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                )
+                Spacer(Modifier.width(3.dp))
+                Text(
+                    text = "•",
+                    style = footerStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.width(3.dp))
+                Text(
+                    text = "Версія ${BuildConfig.APP_VERSION_NAME}",
+                    style = footerStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clip(footerChipShape)
+                        .clickable {
+                            val now = System.currentTimeMillis()
+                            if (now - lastTapTime <= 1200L) {
+                                versionTapCount++
+                            } else {
+                                versionTapCount = 1
+                            }
+                            lastTapTime = now
+                            if (versionTapCount >= 5) {
+                                versionTapCount = 0
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onOpenEngineering()
+                            }
+                        }
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
+
+    if (showCustomColorDialog) {
+        CustomColorPickerDialog(
+            initialColor = Color(prefs.customAccentColorArgb),
+            onDismiss = { showCustomColorDialog = false },
+            onSelectColor = { picked ->
+                val argb = picked.toArgb().toLong() and 0xFFFFFFFFL
+                viewModel.applyCustomAccentColorImmediately(argb)
+                showCustomColorDialog = false
+                scope.launch {
+                    snackbarHostState.showSnackbar("Власний колір застосовано")
+                }
+            }
+        )
+    }
+
+    editingDndTimeTarget?.let { target ->
+        val isStart = target == "start"
+        val pickerState = rememberTimePickerState(
+            initialHour = if (isStart) savedPrefs.dndStartHour else savedPrefs.dndEndHour,
+            initialMinute = if (isStart) savedPrefs.dndStartMinute else savedPrefs.dndEndMinute,
+            is24Hour = true
+        )
+        AlertDialog(
+            onDismissRequest = { editingDndTimeTarget = null },
+            shape = RoundedCornerShape(18.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = {
+                Text(if (isStart) "Початок «Не турбувати»" else "Завершення «Не турбувати»")
+            },
+            text = {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    TimePicker(state = pickerState)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (isStart) {
+                            viewModel.setDndStartTime(pickerState.hour, pickerState.minute)
+                        } else {
+                            viewModel.setDndEndTime(pickerState.hour, pickerState.minute)
+                        }
+                        if (!savedPrefs.dndEnabled) {
+                            viewModel.setDndEnabled(true)
+                        }
+                        editingDndTimeTarget = null
+                    },
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Готово")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingDndTimeTarget = null }) {
+                    Text("Скасувати")
+                }
+            }
+        )
+    }
+
+    if (showManageListsDialog) {
+        ManageListsSettingsDialog(
+            lists = customLists,
+            onDismiss = { showManageListsDialog = false },
+            onCreateList = { name, onDone ->
+                viewModel.createCustomList(name, isShared = false, onDone = onDone)
+            },
+            onOpenShareDialog = { item -> shareTargetList = item },
+            onMoveUp = { idx -> if (idx > 0) viewModel.reorderCustomLists(idx, idx - 1) },
+            onMoveDown = { idx -> if (idx < customLists.lastIndex) viewModel.reorderCustomLists(idx, idx + 1) },
+            onRename = { renameTargetList = it },
+            onDelete = { deleteTargetList = it }
+        )
+    }
+
+    shareTargetList?.let { target ->
+        SharedListAccessDialog(
+            listName = target.name,
+            initialShared = target.isShared,
+            initialSelectedUids = target.sharedWithUids,
+            otherUsers = otherUsers,
+            onDismiss = { shareTargetList = null },
+            onSave = { isShared, selectedUids ->
+                viewModel.updateCustomListSharing(target.name, isShared, selectedUids)
+                shareTargetList = null
+            }
+        )
+    }
+
+    renameTargetList?.let { oldName ->
+        RenameListDialog(
+            oldName = oldName,
+            onDismiss = { renameTargetList = null },
+            onConfirm = { newName, onError ->
+                viewModel.renameCustomList(oldName, newName) { res ->
+                    res.fold(
+                        onSuccess = { renameTargetList = null },
+                        onFailure = { onError(it.message ?: "Помилка") }
+                    )
+                }
+            }
+        )
+    }
+
+    deleteTargetList?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTargetList = null },
+            shape = RoundedCornerShape(16.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text("Видалити список «$target»?") },
+            text = {
+                Text("Буде видалено лише вкладку списку. Усі фільми та серіали залишаться у вашій бібліотеці.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deleteCustomList(target)
+                        deleteTargetList = null
+                    }
+                ) {
+                    Text("Видалити", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTargetList = null }) {
+                    Text("Скасувати")
+                }
+            }
+        )
+    }
+
+    if (showClearLibraryDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isClearingLibrary) showClearLibraryDialog = false },
+            shape = RoundedCornerShape(16.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text("Очистити мою бібліотеку?") },
+            text = {
+                Text("Видалити всі ваші особисті фільми та списки? Спільні списки залишаться без змін.")
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isClearingLibrary,
+                    onClick = {
+                        isClearingLibrary = true
+                        viewModel.clearPersonalLibrary { res ->
+                            isClearingLibrary = false
+                            showClearLibraryDialog = false
+                            scope.launch {
+                                res.fold(
+                                    onSuccess = {
+                                        snackbarHostState.showSnackbar("Особисту бібліотеку очищено")
+                                    },
+                                    onFailure = { err ->
+                                        snackbarHostState.showSnackbar(
+                                            err.message ?: "Помилка очищення бібліотеки"
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                ) {
+                    Text(
+                        text = if (isClearingLibrary) "Очищення..." else "Очистити",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isClearingLibrary,
+                    onClick = { showClearLibraryDialog = false }
+                ) {
+                    Text("Скасувати")
+                }
+            }
+        )
+    }
+
+    if (showLoginDialog) {
+        LoginDialog(
+            dismissible = true,
+            firebaseProjectId = auth.projectId,
+            onDismiss = { showLoginDialog = false },
+            onSignIn = { email, pass -> viewModel.signIn(email, pass) },
+            onOpenUniversalConfig = {
+                showLoginDialog = false
+                showUniversalConfigDialog = true
+            },
+            onOpenCustomFirebase = {
+                showLoginDialog = false
+                showFirebaseDialog = true
+            }
+        )
+    }
+
+    if (showUniversalConfigDialog) {
+        UniversalConfigDialog(
+            onDismiss = { showUniversalConfigDialog = false },
+            onApplyConfig = { cfg ->
+                val res = viewModel.applyUniversalConfig(cfg)
+                if (res.isSuccess) {
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            "Імпортовано: ${cfg.summaryLabels().joinToString(", ")}"
+                        )
+                    }
+                }
+                res
+            }
+        )
+    }
+
+    if (showFirebaseDialog) {
+        CustomFirebaseDialog(
+            onDismiss = { showFirebaseDialog = false },
+            onSaveConfig = { cfg ->
+                val res = viewModel.configureCustomFirebase(cfg)
+                if (res.isSuccess) {
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Firebase підключено: ${cfg.projectId}")
+                    }
+                }
+                res
+            }
+        )
+    }
+
+    helpTooltipInfo?.let { (title, body) ->
+        AlertDialog(
+            onDismissRequest = { helpTooltipInfo = null },
+            shape = RoundedCornerShape(16.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text(title) },
+            text = { Text(body) },
+            confirmButton = {
+                TextButton(onClick = { helpTooltipInfo = null }) {
+                    Text("Зрозуміло")
+                }
+            }
+        )
+    }
+
+    apiKeyGuideInfo?.let { guide ->
+        AlertDialog(
+            onDismissRequest = { apiKeyGuideInfo = null },
+            shape = RoundedCornerShape(18.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = {
+                Text(
+                    text = guide.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Text(
+                    text = guide.instructions,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val url = guide.url
+                        apiKeyGuideInfo = null
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        runCatching { context.startActivity(intent) }
+                    },
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Відкрити сайт")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { apiKeyGuideInfo = null }) {
+                    Text("Закрити")
+                }
+            }
+        )
+    }
+
+    if (showAppDescriptionSheet) {
+        AppDescriptionBottomSheet(
+            onDismiss = { showAppDescriptionSheet = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AppDescriptionBottomSheet(
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 0.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+                ) {
+                    Box(
+                        modifier = Modifier.padding(10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        KinotekaDynamicLogo(size = 34.dp)
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Опис застосунку",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Кінотека • Версія ${BuildConfig.APP_VERSION_NAME}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+            Text(
+                text = "Кінотека — персональна бібліотека фільмів, серіалів та мультфільмів із хмарною синхронізацією Firebase, спільними добірками з друзями, стеками франшиз та нагадуваннями про світові й цифрові прем'єри.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Text(
+                text = "Шукайте стрічки в IMDb прямо з головного екрана, діліться скриншотами чи посиланнями для швидкого розпізнавання, а також користуйтеся ШІ-помічником Gemini для наповнення та автосортування списків.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsAccordionCard(
+    title: String,
+    subtitle: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "settingsChevronRotation"
+    )
+    val cardShape = RoundedCornerShape(14.dp)
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = cardShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(cardShape)
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .rotate(chevronRotation)
+                )
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                    content()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VisualThemePreviewCard(
+    option: VisualThemeOption,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Surface(
+        modifier = modifier
+            .clip(shape)
+            .clickable(onClick = onClick),
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(option.bodyBg)
+                    .border(0.75.dp, option.accent.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(17.dp)
+                            .background(option.headerBg)
+                            .padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(22.dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(option.accent)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(option.accent)
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(option.cardBg)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.72f)
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(option.cardBg)
+                        )
+                    }
+                }
+
+                if (selected) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(4.dp)
+                            .size(17.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "Обрано",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(11.dp)
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = option.title,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun CustomColorPickerDialog(
+    initialColor: Color,
+    onDismiss: () -> Unit,
+    onSelectColor: (Color) -> Unit
+) {
+    val initialHsv = remember(initialColor) {
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(initialColor.toArgb(), hsv)
+        hsv
+    }
+    var hue by remember { mutableFloatStateOf(initialHsv[0]) }
+    var saturation by remember { mutableFloatStateOf(initialHsv[1].coerceIn(0.35f, 1f)) }
+    val previewColor = Color(
+        android.graphics.Color.HSVToColor(floatArrayOf(hue, saturation, 0.85f))
+    )
+
+    val presets = listOf(
+        Color(0xFF1B64D8), Color(0xFF00897B), Color(0xFF2E7D32), Color(0xFFF57C00),
+        Color(0xFFD81B60), Color(0xFF6A1B9A), Color(0xFF0288D1), Color(0xFFC62828)
+    )
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Власний колір",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(previewColor)
+                            .border(1.5.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    presets.forEach { swatch ->
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(swatch)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                                .clickable {
+                                    val hsv = FloatArray(3)
+                                    android.graphics.Color.colorToHSV(swatch.toArgb(), hsv)
+                                    hue = hsv[0]
+                                    saturation = hsv[1].coerceIn(0.35f, 1f)
+                                }
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Відтінок",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        Color.Red, Color.Yellow, Color.Green,
+                                        Color.Cyan, Color.Blue, Color.Magenta, Color.Red
+                                    )
+                                )
+                            )
+                    )
+                    Slider(
+                        value = hue,
+                        onValueChange = { hue = it },
+                        valueRange = 0f..360f
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Насиченість",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Slider(
+                        value = saturation,
+                        onValueChange = { saturation = it },
+                        valueRange = 0.25f..1f
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Скасувати")
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = { onSelectColor(previewColor) },
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Застосувати")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ManageListsSettingsDialog(
+    lists: List<CustomListEntity>,
+    onDismiss: () -> Unit,
+    onCreateList: (String, (Result<Unit>) -> Unit) -> Unit,
+    onOpenShareDialog: (CustomListEntity) -> Unit,
+    onMoveUp: (Int) -> Unit,
+    onMoveDown: (Int) -> Unit,
+    onRename: (String) -> Unit,
+    onDelete: (String) -> Unit
+) {
+    var newListName by remember { mutableStateOf("") }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Керування списками",
+                    style = MaterialTheme.typography.titleLarge
+                )
+                Text(
+                    text = "Змінюйте порядок власних списків, перейменовуйте або обирайте користувачів для спільного доступу. Порядок усіх вкладок також можна змінювати перетягуванням на головному екрані.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = newListName,
+                        onValueChange = {
+                            newListName = it
+                            errorText = null
+                        },
+                        label = { Text("Новий список") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            onCreateList(newListName) { res ->
+                                res.fold(
+                                    onSuccess = {
+                                        newListName = ""
+                                        errorText = null
+                                    },
+                                    onFailure = { err ->
+                                        errorText = err.message
+                                    }
+                                )
+                            }
+                        },
+                        enabled = newListName.isNotBlank(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = "Створити")
+                    }
+                }
+
+                AnimatedVisibility(visible = errorText != null) {
+                    Text(
+                        text = errorText.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                if (lists.isEmpty()) {
+                    Text(
+                        text = "Власних списків ще немає",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        lists.forEachIndexed { idx, item ->
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (item.isShared) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Group,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Spacer(Modifier.width(5.dp))
+                                            }
+                                            Text(
+                                                text = item.name,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+
+                                    IconButton(
+                                        onClick = { onMoveUp(idx) },
+                                        enabled = idx > 0,
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowUp,
+                                            contentDescription = "Вгору",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onMoveDown(idx) },
+                                        enabled = idx < lists.lastIndex,
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = "Вниз",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onOpenShareDialog(item) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Group,
+                                            contentDescription = "Спільний доступ",
+                                            tint = if (item.isShared) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onRename(item.name) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Edit,
+                                            contentDescription = "Перейменувати",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onDelete(item.name) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Delete,
+                                            contentDescription = "Видалити",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Готово")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectableFlatPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(8.dp)
+    Surface(
+        shape = shape,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(
+            1.dp,
+            if (selected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .clip(shape)
+            .clickable(onClick = onClick)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+            else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+        )
+    }
+}
+
+@Composable
+private fun ApiKeyOverrideField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    onWhereToGetClick: () -> Unit,
+    onHelpClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            AnimatedVisibility(
+                visible = value.isBlank(),
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(150))
+            ) {
+                val hintShape = RoundedCornerShape(6.dp)
+                Text(
+                    text = "Де взяти ключ?",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clip(hintShape)
+                        .clickable(onClick = onWhereToGetClick)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            placeholder = {
+                Text(
+                    text = "Вставте $label",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            trailingIcon = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AnimatedVisibility(
+                        visible = value.isNotEmpty(),
+                        enter = fadeIn(),
+                        exit = fadeOut()
+                    ) {
+                        IconButton(onClick = { onValueChange("") }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Очистити ключ",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    IconButton(onClick = onHelpClick) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
+                            contentDescription = "Довідка",
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+private fun DndTimePill(
+    label: String,
+    timeText: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(12.dp)
+    val contentAlpha = if (enabled) 1f else 0.58f
+    Surface(
+        shape = shape,
+        color = if (enabled) MaterialTheme.colorScheme.surfaceContainerHigh
+        else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (enabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+            else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = modifier
+            .clip(shape)
+            .clickable(enabled = enabled, onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Schedule,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary.copy(alpha = contentAlpha),
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(7.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = timeText,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SystemPermissionStatusRow(
+    label: String,
+    granted: Boolean,
+    onClick: () -> Unit
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val statusColor = if (granted) {
+        if (isDark) Color(0xFF66BB6A) else Color(0xFF2E7D32)
+    } else {
+        if (isDark) Color(0xFFFFB74D) else Color(0xFFD97706)
+    }
+    val rowShape = RoundedCornerShape(10.dp)
+    Surface(
+        shape = rowShape,
+        color = if (granted) MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f)
+        else statusColor.copy(alpha = 0.10f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (granted) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+            else statusColor.copy(alpha = 0.35f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(rowShape)
+            .clickable(enabled = !granted, onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = if (granted) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
+                    contentDescription = null,
+                    tint = statusColor,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            if (!granted) {
+                Text(
+                    text = "Дозволити",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+    }
+}

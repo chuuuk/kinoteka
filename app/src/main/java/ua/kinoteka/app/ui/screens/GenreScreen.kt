@@ -1,0 +1,307 @@
+package ua.kinoteka.app.ui.screens
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import ua.kinoteka.app.data.local.FilmEntity
+import ua.kinoteka.app.data.model.ViewMode
+import ua.kinoteka.app.ui.components.ActionBannerModel
+import ua.kinoteka.app.ui.components.FilmListCard
+import ua.kinoteka.app.ui.components.FilmQuickPreviewSheet
+import ua.kinoteka.app.ui.components.FilmShelfCard
+import ua.kinoteka.app.ui.components.GridFastScrollBar
+import ua.kinoteka.app.ui.components.KinotekaActionBannerHost
+import ua.kinoteka.app.ui.components.ListFastScrollBar
+import ua.kinoteka.app.ui.components.ScrollToTopButton
+import ua.kinoteka.app.ui.components.WhereToWatchBottomSheet
+import ua.kinoteka.app.ui.viewmodel.MainViewModel
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GenreScreen(
+    genreName: String,
+    viewModel: MainViewModel,
+    onBack: () -> Unit,
+    onOpenGenre: (String) -> Unit,
+    onOpenFilmDetail: (index: Int, fromPreview: Boolean) -> Unit
+) {
+    val allFilms by viewModel.allFilms.collectAsState()
+    val prefs by viewModel.preferences.collectAsState()
+    val customLists by viewModel.customLists.collectAsState()
+    val otherUsers by viewModel.otherRegisteredUsers.collectAsState()
+    val genreFilms = remember(allFilms, genreName) {
+        allFilms.filter { film ->
+            film.genres.any { it.equals(genreName, ignoreCase = true) }
+        }.sortedByDescending { it.addedAt }
+    }
+
+    var activeBanner by remember { mutableStateOf<ActionBannerModel?>(null) }
+    val scope = rememberCoroutineScope()
+    var quickPreviewFilmId by remember { mutableStateOf<String?>(null) }
+    var whereToWatchFilm by remember { mutableStateOf<FilmEntity?>(null) }
+
+    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
+    val showScrollToTop by remember(prefs.viewMode, listState, gridState) {
+        derivedStateOf {
+            if (prefs.viewMode == ViewMode.LIST) {
+                listState.firstVisibleItemIndex >= 5
+            } else {
+                gridState.firstVisibleItemIndex >= 5
+            }
+        }
+    }
+
+    fun handleToggleWatched(film: FilmEntity) {
+        viewModel.toggleWatched(film) { previous, updated ->
+            activeBanner = if (updated.isWatched) {
+                ActionBannerModel.Watched(previousFilm = previous, updatedFilm = updated)
+            } else {
+                ActionBannerModel.Unwatched(previousFilm = previous, updatedFilm = updated)
+            }
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        floatingActionButton = {
+            ScrollToTopButton(
+                visible = showScrollToTop,
+                onClick = {
+                    scope.launch {
+                        if (prefs.viewMode == ViewMode.LIST) {
+                            listState.animateScrollToItem(0)
+                        } else {
+                            gridState.animateScrollToItem(0)
+                        }
+                    }
+                }
+            )
+        },
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = "$genreName (${genreFilms.size})",
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { viewModel.toggleViewMode() }) {
+                        Icon(
+                            imageVector = if (prefs.viewMode == ViewMode.LIST) {
+                                Icons.Rounded.GridView
+                            } else {
+                                Icons.AutoMirrored.Rounded.FormatListBulleted
+                            },
+                            contentDescription = "Змінити вигляд"
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                )
+            )
+        }
+    ) { innerPadding ->
+        val itemFadeInSpec = remember { tween<Float>(220, easing = FastOutSlowInEasing) }
+        val itemFadeOutSpec = remember { tween<Float>(180, easing = FastOutSlowInEasing) }
+        val itemPlacementSpec = remember {
+            tween<IntOffset>(durationMillis = 220, easing = FastOutSlowInEasing)
+        }
+        AnimatedContent(
+            targetState = prefs.viewMode,
+            transitionSpec = {
+                fadeIn(tween(220, easing = FastOutSlowInEasing))
+                    .togetherWith(fadeOut(tween(190, easing = FastOutSlowInEasing)))
+            },
+            label = "genreViewModeTransition",
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) { mode ->
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (mode == ViewMode.LIST) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(prefs.listDensity.listSpacingDp.dp)
+                    ) {
+                        itemsIndexed(genreFilms, key = { _, f -> f.id }) { index, film ->
+                            FilmListCard(
+                                film = film,
+                                density = prefs.listDensity,
+                                onClick = { onOpenFilmDetail(index, false) },
+                                onLongClick = { quickPreviewFilmId = film.id },
+                                onToggleWatched = { handleToggleWatched(film) },
+                                onGenreClick = { tapped ->
+                                    if (!tapped.equals(genreName, ignoreCase = true)) {
+                                        onOpenGenre(tapped)
+                                    }
+                                },
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = itemFadeInSpec,
+                                    fadeOutSpec = itemFadeOutSpec,
+                                    placementSpec = itemPlacementSpec
+                                )
+                            )
+                        }
+                    }
+                    ListFastScrollBar(
+                        listState = listState,
+                        totalItems = genreFilms.size,
+                        modifier = Modifier.align(Alignment.CenterEnd)
+                    )
+                } else {
+                    LazyVerticalGrid(
+                        state = gridState,
+                        columns = GridCells.Fixed(prefs.shelfColumns),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        itemsIndexed(genreFilms, key = { _, f -> f.id }) { index, film ->
+                            FilmShelfCard(
+                                film = film,
+                                onClick = { onOpenFilmDetail(index, false) },
+                                onLongClick = { quickPreviewFilmId = film.id },
+                                onToggleWatched = { handleToggleWatched(film) },
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = itemFadeInSpec,
+                                    fadeOutSpec = itemFadeOutSpec,
+                                    placementSpec = itemPlacementSpec
+                                )
+                            )
+                        }
+                    }
+                    GridFastScrollBar(
+                        gridState = gridState,
+                        totalItems = genreFilms.size,
+                        columns = prefs.shelfColumns,
+                        modifier = Modifier.align(Alignment.CenterEnd)
+                    )
+                }
+            }
+        }
+    }
+
+    KinotekaActionBannerHost(
+        banner = activeBanner,
+        onDismiss = { activeBanner = null },
+        onUndoWatched = { previous -> viewModel.restoreFilm(previous) },
+        onAddToRewatch = { updated ->
+            if (!updated.isRewatch) {
+                viewModel.toggleRewatch(updated)
+            }
+        },
+        onUndoDeleted = { deletedFilms -> viewModel.restoreFilms(deletedFilms) },
+        modifier = Modifier.align(Alignment.BottomCenter)
+    )
+    }
+
+    quickPreviewFilmId?.let { previewId ->
+        val previewIndex = genreFilms.indexOfFirst { it.id == previewId }
+        val previewFilm = genreFilms.getOrNull(previewIndex)
+        if (previewFilm != null) {
+            FilmQuickPreviewSheet(
+                film = previewFilm,
+                customLists = customLists.map { it.name },
+                onDismiss = { quickPreviewFilmId = null },
+                onToggleWatched = { handleToggleWatched(previewFilm) },
+                onToggleCustomList = { listName ->
+                    val updatedLists = if (previewFilm.customLists.contains(listName)) {
+                        previewFilm.customLists - listName
+                    } else {
+                        previewFilm.customLists + listName
+                    }
+                    viewModel.updateFilmLists(previewFilm, updatedLists)
+                },
+                onGenreClick = { tapped ->
+                    if (!tapped.equals(genreName, ignoreCase = true)) {
+                        onOpenGenre(tapped)
+                    }
+                },
+                otherUsers = otherUsers,
+                onSendInAppRecommendation = { user ->
+                    scope.launch {
+                        val res = viewModel.sendRecommendation(user.uid, previewFilm)
+                        res.fold(
+                            onSuccess = {
+                                activeBanner = ActionBannerModel.Info("Надіслано користувачу ${user.label}")
+                            },
+                            onFailure = { err ->
+                                activeBanner = ActionBannerModel.Info(err.message ?: "Помилка надсилання")
+                            }
+                        )
+                    }
+                },
+                onOpenFullCard = { onOpenFilmDetail(previewIndex, true) },
+                onWhereToWatch = { whereToWatchFilm = previewFilm },
+                onDeleteFromLibrary = {
+                    viewModel.deleteFilm(previewFilm)
+                    activeBanner = ActionBannerModel.Deleted(listOf(previewFilm))
+                }
+            )
+        } else {
+            quickPreviewFilmId = null
+        }
+    }
+
+    whereToWatchFilm?.let { targetFilm ->
+        WhereToWatchBottomSheet(
+            film = targetFilm,
+            onSearch = { uk, orig, yr -> viewModel.searchStreamingLinks(uk, orig, yr) },
+            onDismiss = { whereToWatchFilm = null }
+        )
+    }
+}

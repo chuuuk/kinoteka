@@ -1,0 +1,1218 @@
+package ua.kinoteka.app.data.remote
+
+import android.content.Context
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.tasks.await
+import ua.kinoteka.app.data.local.CustomListEntity
+import ua.kinoteka.app.data.local.FilmEntity
+import ua.kinoteka.app.data.model.AppUser
+import ua.kinoteka.app.data.model.FilmNotification
+import ua.kinoteka.app.data.model.FirebaseCustomConfig
+import ua.kinoteka.app.data.model.MediaCategory
+import ua.kinoteka.app.util.AppLogger
+import ua.kinoteka.app.util.Formatters
+import ua.kinoteka.app.util.LogSource
+import ua.kinoteka.app.util.NotificationHelper
+
+data class FirebaseAuthSnapshot(
+    val isInitialized: Boolean = false,
+    val isConfigured: Boolean = false,
+    val isSignedIn: Boolean = false,
+    val email: String? = null,
+    val uid: String? = null,
+    val displayName: String? = null,
+    val projectId: String? = null
+)
+
+data class SharedApiKeys(
+    val tmdbKey: String = "",
+    val omdbKey: String = "",
+    val geminiKey: String = ""
+) {
+    val hasAny: Boolean
+        get() = tmdbKey.isNotBlank() || omdbKey.isNotBlank() || geminiKey.isNotBlank()
+}
+
+class FirebaseManager(private val context: Context) {
+
+    companion object {
+        const val LEGACY_COLLECTION_FILMS = "films_db"
+        const val COLLECTION_USERS = "users"
+        const val SUBCOLLECTION_FILMS = "films"
+        const val SUBCOLLECTION_LISTS = "lists"
+        const val COLLECTION_SHARED_LISTS = "shared_lists"
+        const val COLLECTION_NOTIFICATIONS = "notifications"
+        const val COLLECTION_APP_CONFIG = "app_config"
+        const val DOC_SHARED_KEYS = "shared_keys"
+        const val DOC_LEGACY_MIGRATION = "legacy_migration"
+        private const val CUSTOM_APP_PREFIX = "kinoteka_custom_"
+
+        fun stableCustomAppName(projectId: String): String =
+            "$CUSTOM_APP_PREFIX${projectId.replace(Regex("[^a-zA-Z0-9_]"), "_")}"
+    }
+
+    private var activeApp: FirebaseApp? = null
+    private var activeAuth: FirebaseAuth? = null
+    private var activeFirestore: FirebaseFirestore? = null
+    private var authListener: FirebaseAuth.AuthStateListener? = null
+
+    private var personalFilmsListener: ListenerRegistration? = null
+    private var personalListsListener: ListenerRegistration? = null
+    private var sharedListsListener: ListenerRegistration? = null
+    private val sharedListFilmListeners = mutableMapOf<String, ListenerRegistration>()
+    private var sharedKeysListener: ListenerRegistration? = null
+    private var usersListener: ListenerRegistration? = null
+    private var notificationsListener: ListenerRegistration? = null
+    private var activeConfig: FirebaseCustomConfig? = null
+
+    private val _authState = MutableStateFlow(FirebaseAuthSnapshot())
+    val authState: StateFlow<FirebaseAuthSnapshot> = _authState.asStateFlow()
+
+    private val _isSyncing = MutableStateFlow(false)
+    val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
+
+    private val _registeredUsers = MutableStateFlow<List<AppUser>>(emptyList())
+    val registeredUsers: StateFlow<List<AppUser>> = _registeredUsers.asStateFlow()
+
+    private val _notifications = MutableStateFlow<List<FilmNotification>>(emptyList())
+    val notifications: StateFlow<List<FilmNotification>> = _notifications.asStateFlow()
+
+    val isSignedIn: Boolean get() = activeAuth?.currentUser != null
+    val currentUid: String? get() = activeAuth?.currentUser?.uid
+
+    fun currentConfig(): FirebaseCustomConfig? = activeConfig
+
+    @Synchronized
+    fun initialize(customConfig: FirebaseCustomConfig?) {
+        detachAuthListener()
+        stopAccountSync()
+
+        if (customConfig != null && customConfig.isValid()) {
+            try {
+                val stableName = stableCustomAppName(customConfig.projectId)
+                val existingSame = FirebaseApp.getApps(context).firstOrNull { it.name == stableName }
+
+                val app = if (existingSame != null &&
+                    existingSame.options.apiKey == customConfig.apiKey &&
+                    existingSame.options.applicationId == customConfig.appId
+                ) {
+                    existingSame
+                } else {
+                    FirebaseApp.getApps(context)
+                        .filter { it.name.startsWith(CUSTOM_APP_PREFIX) }
+                        .forEach { oldApp -> runCatching { oldApp.delete() } }
+
+                    val builder = FirebaseOptions.Builder()
+                        .setProjectId(customConfig.projectId)
+                        .setApiKey(customConfig.apiKey)
+                        .setApplicationId(customConfig.appId)
+                    if (customConfig.storageBucket.isNotBlank()) {
+                        builder.setStorageBucket(customConfig.storageBucket)
+                    }
+                    FirebaseApp.initializeApp(context, builder.build(), stableName)
+                }
+
+                activeApp = app
+                activeConfig = customConfig
+                activeAuth = FirebaseAuth.getInstance(app)
+                activeFirestore = FirebaseFirestore.getInstance(app)
+                attachAuthListener()
+                updateAuthState()
+                AppLogger.info(LogSource.FIREBASE, "Ініціалізовано Firebase: ${customConfig.projectId}")
+            } catch (e: Exception) {
+                AppLogger.error(LogSource.FIREBASE, "Помилка ініціалізації Firebase", e)
+                activeApp = null
+                activeAuth = null
+                activeFirestore = null
+                updateAuthState()
+            }
+        } else {
+            val defaultApp = runCatching {
+                FirebaseApp.getApps(context).firstOrNull { it.name == FirebaseApp.DEFAULT_APP_NAME }
+                    ?: FirebaseApp.initializeApp(context)
+            }.getOrNull()
+
+            if (defaultApp != null) {
+                activeApp = defaultApp
+                activeConfig = FirebaseCustomConfig(
+                    projectId = defaultApp.options.projectId.orEmpty(),
+                    apiKey = defaultApp.options.apiKey,
+                    appId = defaultApp.options.applicationId,
+                    storageBucket = defaultApp.options.storageBucket.orEmpty()
+                )
+                activeAuth = FirebaseAuth.getInstance(defaultApp)
+                activeFirestore = FirebaseFirestore.getInstance(defaultApp)
+                attachAuthListener()
+                updateAuthState()
+                AppLogger.info(LogSource.FIREBASE, "Використовується стандартний Firebase: ${defaultApp.options.projectId}")
+            } else {
+                activeApp = null
+                activeConfig = null
+                activeAuth = null
+                activeFirestore = null
+                updateAuthState()
+                AppLogger.info(LogSource.FIREBASE, "Firebase не налаштовано — імпортуйте конфіг для входу")
+            }
+        }
+    }
+
+    private fun attachAuthListener() {
+        val auth = activeAuth ?: return
+        val listener = FirebaseAuth.AuthStateListener {
+            updateAuthState()
+        }
+        authListener = listener
+        auth.addAuthStateListener(listener)
+    }
+
+    private fun detachAuthListener() {
+        val auth = activeAuth
+        val listener = authListener
+        if (auth != null && listener != null) {
+            runCatching { auth.removeAuthStateListener(listener) }
+        }
+        authListener = null
+    }
+
+    private fun updateAuthState() {
+        val user: FirebaseUser? = activeAuth?.currentUser
+        _authState.value = FirebaseAuthSnapshot(
+            isInitialized = true,
+            isConfigured = activeApp != null,
+            isSignedIn = user != null,
+            email = user?.email,
+            uid = user?.uid,
+            displayName = user?.displayName,
+            projectId = activeConfig?.projectId
+        )
+    }
+
+    suspend fun signIn(email: String, password: String): Result<FirebaseUser> {
+        val auth = activeAuth ?: return Result.failure(
+            IllegalStateException("Firebase не підключено. Імпортуйте конфіг (.txt / .json) або підключіть свій Firebase.")
+        )
+        return try {
+            AppLogger.info(LogSource.FIREBASE, "Спроба входу для $email")
+            val result = auth.signInWithEmailAndPassword(email.trim(), password).await()
+            val user = result.user ?: error("Не вдалося отримати дані користувача")
+            updateAuthState()
+            AppLogger.info(LogSource.FIREBASE, "Успішний вхід: ${user.email}")
+            Result.success(user)
+        } catch (e: Exception) {
+            AppLogger.error(LogSource.FIREBASE, "Помилка входу", e)
+            val msg = when {
+                e.message?.contains("INVALID_LOGIN_CREDENTIALS", ignoreCase = true) == true ||
+                e.message?.contains("password is invalid", ignoreCase = true) == true ||
+                e.message?.contains("no user record", ignoreCase = true) == true ->
+                    "Невірний email або пароль"
+                e.message?.contains("badly formatted", ignoreCase = true) == true ->
+                    "Некоректний формат email"
+                e.message?.contains("network", ignoreCase = true) == true ->
+                    "Немає підключення до мережі"
+                else -> e.localizedMessage ?: "Помилка входу в Firebase"
+            }
+            Result.failure(IllegalStateException(msg, e))
+        }
+    }
+
+    fun signOut() {
+        stopAccountSync()
+        runCatching { activeAuth?.signOut() }
+        _registeredUsers.value = emptyList()
+        _notifications.value = emptyList()
+        updateAuthState()
+        AppLogger.info(LogSource.FIREBASE, "Вихід з акаунту виконано")
+    }
+
+    suspend fun upsertCurrentUser(displayName: String) {
+        val db = activeFirestore ?: return
+        val user = activeAuth?.currentUser ?: return
+        val resolvedName = displayName.trim()
+            .ifBlank { user.displayName?.trim().orEmpty() }
+            .ifBlank { user.email?.substringBefore("@").orEmpty() }
+            .ifBlank { "Користувач" }
+
+        try {
+            val payload = hashMapOf<String, Any>(
+                "uid" to user.uid,
+                "displayName" to resolvedName,
+                "email" to user.email.orEmpty(),
+                "updatedAt" to System.currentTimeMillis()
+            )
+            db.collection(COLLECTION_USERS)
+                .document(user.uid)
+                .set(payload, SetOptions.merge())
+                .await()
+            AppLogger.info(LogSource.FIREBASE, "Профіль збережено у $COLLECTION_USERS/${user.uid}: $resolvedName")
+        } catch (e: Exception) {
+            AppLogger.warn(LogSource.FIREBASE, "Не вдалося зберегти профіль у $COLLECTION_USERS: ${e.message}")
+        }
+    }
+
+    /**
+     * Fetches the authenticated user's saved nickname from `users/{uid}` (server-first, cache fallback).
+     */
+    suspend fun fetchCurrentUserDisplayName(): String? {
+        val db = activeFirestore ?: return null
+        val uid = currentUid ?: return null
+        return try {
+            val doc = runCatching {
+                db.collection(COLLECTION_USERS).document(uid).get(Source.SERVER).await()
+            }.getOrElse {
+                db.collection(COLLECTION_USERS).document(uid).get().await()
+            }
+            doc.getString("displayName")?.trim()?.takeIf { it.isNotBlank() }
+        } catch (e: Exception) {
+            AppLogger.warn(LogSource.FIREBASE, "Не вдалося прочитати нікнейм із $COLLECTION_USERS/$uid: ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * One-time legacy migration from global `films_db` -> `users/{uid}/films` for the primary account only.
+     * Ensures the primary account preserves existing movies while a newly logged-in 2nd account starts clean.
+     */
+    suspend fun migrateLegacyFilmsIfEligible(displayName: String) {
+        val db = activeFirestore ?: return
+        val user = activeAuth?.currentUser ?: return
+        val uid = user.uid
+
+        try {
+            val userDocRef = db.collection(COLLECTION_USERS).document(uid)
+            val userDoc = userDocRef.get(Source.SERVER).await()
+            if (userDoc.getBoolean("legacyMigrated") == true) return
+
+            // If user already has personal films, mark migrated and skip
+            val existingPersonal = userDocRef.collection(SUBCOLLECTION_FILMS).limit(1).get(Source.SERVER).await()
+            if (!existingPersonal.isEmpty) {
+                userDocRef.set(mapOf("legacyMigrated" to true), SetOptions.merge()).await()
+                return
+            }
+
+            // Check if another user already claimed legacy migration
+            val markerRef = db.collection(COLLECTION_APP_CONFIG).document(DOC_LEGACY_MIGRATION)
+            val markerDoc = runCatching { markerRef.get(Source.SERVER).await() }.getOrNull()
+            val claimedBy = markerDoc?.getString("migratedByUid").orEmpty()
+            if (claimedBy.isNotBlank() && claimedBy != uid) {
+                userDocRef.set(mapOf("legacyMigrated" to true), SetOptions.merge()).await()
+                AppLogger.info(LogSource.FIREBASE, "Legacy films_db вже перенесено іншим акаунтом — новий акаунт починає чисто")
+                return
+            }
+
+            val legacySnap = db.collection(LEGACY_COLLECTION_FILMS).get(Source.SERVER).await()
+            if (legacySnap.isEmpty) {
+                userDocRef.set(mapOf("legacyMigrated" to true), SetOptions.merge()).await()
+                return
+            }
+
+            val emailPrefix = user.email?.substringBefore("@")?.trim().orEmpty()
+            val cleanDisplay = displayName.trim()
+            val fbDisplay = user.displayName?.trim().orEmpty()
+            val ownerAliases = listOf(cleanDisplay, fbDisplay, emailPrefix)
+                .filter { it.isNotBlank() }
+                .map { it.lowercase() }
+                .toSet()
+
+            val allLegacyFilms = legacySnap.documents.mapNotNull { parseFilmDocument(it, isPersonal = true) }
+            val matchedFilms = allLegacyFilms.filter { film ->
+                val added = film.addedBy.trim().lowercase()
+                added.isEmpty() ||
+                    added == "користувач" ||
+                    added == "локальний користувач" ||
+                    ownerAliases.contains(added)
+            }
+
+            if (matchedFilms.isNotEmpty()) {
+                AppLogger.info(LogSource.FIREBASE, "Одноразова міграція ${matchedFilms.size} фільмів із films_db у users/$uid/films")
+                val discoveredLists = mutableSetOf<String>()
+                matchedFilms.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { film ->
+                        val docRef = userDocRef.collection(SUBCOLLECTION_FILMS).document(film.id)
+                        batch.set(docRef, filmToFirestoreMap(film), SetOptions.merge())
+                        film.customLists.forEach { if (it.isNotBlank()) discoveredLists.add(it) }
+                    }
+                    batch.commit().await()
+                }
+                if (discoveredLists.isNotEmpty()) {
+                    val listBatch = db.batch()
+                    discoveredLists.forEachIndexed { idx, name ->
+                        val ref = userDocRef.collection(SUBCOLLECTION_LISTS).document(name)
+                        listBatch.set(
+                            ref,
+                            hashMapOf(
+                                "name" to name,
+                                "sortOrder" to idx,
+                                "createdAt" to System.currentTimeMillis()
+                            ),
+                            SetOptions.merge()
+                        )
+                    }
+                    listBatch.commit().await()
+                }
+                runCatching {
+                    markerRef.set(
+                        mapOf("migratedByUid" to uid, "migratedAt" to System.currentTimeMillis()),
+                        SetOptions.merge()
+                    ).await()
+                }
+            }
+
+            userDocRef.set(mapOf("legacyMigrated" to true), SetOptions.merge()).await()
+        } catch (e: Exception) {
+            AppLogger.warn(LogSource.FIREBASE, "Міграція legacy films_db пропущена: ${e.message}")
+        }
+    }
+
+    private fun parseFilmDocument(doc: DocumentSnapshot, isPersonal: Boolean): FilmEntity? = runCatching {
+        val tmdbId = (doc.getLong("tmdbId") ?: return@runCatching null).toInt()
+        val mediaType = doc.getString("mediaType") ?: "movie"
+        val genreIds = (doc.get("genreIds") as? List<*>)
+            ?.mapNotNull { (it as? Number)?.toInt() }
+            ?: emptyList()
+        val genres = (doc.get("genres") as? List<*>)
+            ?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } }
+            ?: emptyList()
+        val countries = (doc.get("countries") as? List<*>)
+            ?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } }
+            ?.map { Formatters.localizeCountry(it) }
+            ?.distinct()
+            ?: emptyList()
+        val customLists = (doc.get("customLists") as? List<*>)
+            ?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } }
+            ?: emptyList()
+
+        val rawOverview = doc.getString("overview").orEmpty()
+        val sanitizedOverview = if (Formatters.hasUkrainianOverview(rawOverview)) rawOverview else ""
+
+        FilmEntity(
+            id = doc.id,
+            tmdbId = tmdbId,
+            mediaType = mediaType,
+            category = doc.getString("category")
+                ?: MediaCategory.resolve(mediaType, genreIds).key,
+            titleUk = doc.getString("titleUk").orEmpty(),
+            originalTitle = doc.getString("originalTitle").orEmpty(),
+            overview = sanitizedOverview,
+            overviewEn = doc.getString("overviewEn"),
+            posterUrl = doc.getString("posterUrl"),
+            year = doc.getLong("year")?.toInt(),
+            imdbId = doc.getString("imdbId"),
+            imdbRating = doc.getDouble("imdbRating"),
+            tmdbRating = doc.getDouble("tmdbRating"),
+            genres = genres,
+            genreIds = genreIds,
+            countries = countries,
+            runtimeMinutes = doc.getLong("runtimeMinutes")?.toInt(),
+            seasonsCount = doc.getLong("seasonsCount")?.toInt(),
+            trailerKey = doc.getString("trailerKey"),
+            isWatched = doc.getBoolean("isWatched") ?: false,
+            isRewatch = doc.getBoolean("isRewatch") ?: false,
+            customLists = customLists,
+            addedBy = doc.getString("addedByName")?.takeIf { it.isNotBlank() }
+                ?: doc.getString("addedBy")
+                ?: "Користувач",
+            addedByUid = doc.getString("addedByUid").orEmpty(),
+            addedAt = doc.getLong("addedAt") ?: System.currentTimeMillis(),
+            updatedAt = doc.getLong("updatedAt") ?: System.currentTimeMillis(),
+            isPersonal = isPersonal,
+            collectionId = doc.getLong("collectionId")?.toInt()?.takeIf { it > 0 },
+            collectionName = doc.getString("collectionName")?.takeIf { it.isNotBlank() },
+            theatricalReleaseDate = doc.getString("theatricalReleaseDate")?.takeIf { it.isNotBlank() },
+            digitalReleaseDate = doc.getString("digitalReleaseDate")?.takeIf { it.isNotBlank() }
+        )
+    }.getOrNull()
+
+    private fun filmToFirestoreMap(film: FilmEntity): HashMap<String, Any?> = hashMapOf(
+        "tmdbId" to film.tmdbId,
+        "mediaType" to film.mediaType,
+        "category" to film.category,
+        "titleUk" to film.titleUk,
+        "originalTitle" to film.originalTitle,
+        "overview" to film.overview,
+        "overviewEn" to film.overviewEn,
+        "posterUrl" to film.posterUrl,
+        "year" to film.year,
+        "imdbId" to film.imdbId,
+        "imdbRating" to film.imdbRating,
+        "tmdbRating" to film.tmdbRating,
+        "genres" to film.genres,
+        "genreIds" to film.genreIds,
+        "countries" to film.countries,
+        "runtimeMinutes" to film.runtimeMinutes,
+        "seasonsCount" to film.seasonsCount,
+        "trailerKey" to film.trailerKey,
+        "isWatched" to film.isWatched,
+        "isRewatch" to film.isRewatch,
+        "customLists" to film.customLists,
+        "addedBy" to film.addedBy,
+        "addedByName" to film.addedBy,
+        "addedByUid" to film.addedByUid,
+        "addedAt" to film.addedAt,
+        "updatedAt" to film.updatedAt,
+        "collectionId" to film.collectionId,
+        "collectionName" to film.collectionName,
+        "theatricalReleaseDate" to film.theatricalReleaseDate,
+        "digitalReleaseDate" to film.digitalReleaseDate
+    )
+
+    fun startAccountSync(
+        onPersonalFilms: (films: List<FilmEntity>, isFromServer: Boolean) -> Unit,
+        onPersonalLists: (lists: List<CustomListEntity>, isFromServer: Boolean) -> Unit,
+        onSharedLists: (lists: List<CustomListEntity>, isFromServer: Boolean) -> Unit,
+        onSharedListFilms: (listName: String, films: List<FilmEntity>) -> Unit,
+        onSharedListRemoved: (listName: String) -> Unit,
+        onSharedKeys: (SharedApiKeys) -> Unit,
+        onRemoteTabOrder: (List<String>) -> Unit = {},
+        onRemoteDisplayName: (String) -> Unit = {}
+    ) {
+        stopAccountSync()
+        val db = activeFirestore ?: return
+        val uid = currentUid ?: return
+
+        _isSyncing.value = true
+        AppLogger.info(LogSource.FIREBASE, "Запуск ізольованої синхронізації для users/$uid")
+
+        val personalFilmsCol = db.collection(COLLECTION_USERS).document(uid).collection(SUBCOLLECTION_FILMS)
+        val personalListsCol = db.collection(COLLECTION_USERS).document(uid).collection(SUBCOLLECTION_LISTS)
+
+        // 1. Immediate server pull for personal films
+        personalFilmsCol
+            .get(Source.SERVER)
+            .addOnSuccessListener { snapshot ->
+                val films = snapshot.documents.mapNotNull { parseFilmDocument(it, isPersonal = true) }
+                AppLogger.info(LogSource.FIREBASE, "Особиста бібліотека users/$uid/films: ${films.size} записів")
+                onPersonalFilms(films, true)
+                _isSyncing.value = false
+            }
+            .addOnFailureListener { error ->
+                AppLogger.warn(LogSource.FIREBASE, "Серверний запит users/$uid/films не вдався: ${error.message}")
+                _isSyncing.value = false
+            }
+
+        // 2. Real-time personal films listener
+        personalFilmsListener = personalFilmsCol
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    AppLogger.error(LogSource.FIREBASE, "Помилка слухача users/$uid/films", error)
+                    _isSyncing.value = false
+                    return@addSnapshotListener
+                }
+                if (snapshot == null) return@addSnapshotListener
+                val fromServer = !snapshot.metadata.isFromCache
+                val films = snapshot.documents.mapNotNull { parseFilmDocument(it, isPersonal = true) }
+                if (fromServer || films.isNotEmpty()) {
+                    onPersonalFilms(films, fromServer)
+                }
+                if (fromServer) {
+                    _isSyncing.value = false
+                }
+            }
+
+        // 3. Real-time personal custom lists listener
+        personalListsListener = personalListsCol
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    AppLogger.warn(LogSource.FIREBASE, "Помилка слухача users/$uid/lists: ${error.message}")
+                    return@addSnapshotListener
+                }
+                if (snapshot == null) return@addSnapshotListener
+                val fromServer = !snapshot.metadata.isFromCache
+                val lists = snapshot.documents.mapNotNull { doc ->
+                    val name = doc.getString("name")?.trim()?.takeIf { it.isNotEmpty() } ?: doc.id
+                    if (name.isBlank()) return@mapNotNull null
+                    CustomListEntity(
+                        name = name,
+                        sortOrder = (doc.getLong("sortOrder") ?: 0L).toInt(),
+                        createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis(),
+                        isShared = false,
+                        ownerUid = uid,
+                        sharedWithUids = emptyList()
+                    )
+                }
+                if (fromServer || lists.isNotEmpty()) {
+                    onPersonalLists(lists, fromServer)
+                }
+            }
+
+        // 4. Real-time shared lists listener + dynamic per-shared-list films subcollection listeners
+        sharedListsListener = db.collection(COLLECTION_SHARED_LISTS)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    AppLogger.warn(LogSource.FIREBASE, "Помилка слухача $COLLECTION_SHARED_LISTS: ${error.message}")
+                    return@addSnapshotListener
+                }
+                if (snapshot == null) return@addSnapshotListener
+                val fromServer = !snapshot.metadata.isFromCache
+                val visibleLists = snapshot.documents.mapNotNull { doc ->
+                    val name = doc.getString("name")?.trim()?.takeIf { it.isNotEmpty() } ?: doc.id
+                    if (name.isBlank()) return@mapNotNull null
+                    val ownerUid = doc.getString("ownerUid").orEmpty()
+                    val sharedWith = (doc.get("sharedWithUids") as? List<*>)
+                        ?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } }
+                        ?: emptyList()
+
+                    // Strict isolation: only visible if current user is owner or in sharedWithUids
+                    if (ownerUid != uid && !sharedWith.contains(uid)) return@mapNotNull null
+
+                    CustomListEntity(
+                        name = name,
+                        sortOrder = (doc.getLong("sortOrder") ?: 0L).toInt(),
+                        createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis(),
+                        isShared = true,
+                        ownerUid = ownerUid,
+                        sharedWithUids = sharedWith
+                    )
+                }
+
+                val visibleNames = visibleLists.map { it.name }.toSet()
+
+                // Detach film listeners for removed/unshared lists
+                val staleNames = sharedListFilmListeners.keys.filter { !visibleNames.contains(it) }
+                staleNames.forEach { stale ->
+                    sharedListFilmListeners.remove(stale)?.remove()
+                    onSharedListRemoved(stale)
+                }
+
+                // Attach film listeners for newly visible shared lists
+                visibleNames.forEach { listName ->
+                    if (!sharedListFilmListeners.containsKey(listName)) {
+                        val reg = db.collection(COLLECTION_SHARED_LISTS)
+                            .document(listName)
+                            .collection(SUBCOLLECTION_FILMS)
+                            .addSnapshotListener { filmSnap, filmErr ->
+                                if (filmErr != null || filmSnap == null) return@addSnapshotListener
+                                val sharedFilms = filmSnap.documents.mapNotNull {
+                                    parseFilmDocument(it, isPersonal = false)
+                                }
+                                onSharedListFilms(listName, sharedFilms)
+                            }
+                        sharedListFilmListeners[listName] = reg
+                    }
+                }
+
+                if (fromServer || visibleLists.isNotEmpty()) {
+                    onSharedLists(visibleLists, fromServer)
+                }
+            }
+
+        // 5. Shared API keys listener
+        sharedKeysListener = db.collection(COLLECTION_APP_CONFIG)
+            .document(DOC_SHARED_KEYS)
+            .addSnapshotListener { doc, error ->
+                if (error != null || doc == null || !doc.exists()) return@addSnapshotListener
+                val keys = SharedApiKeys(
+                    tmdbKey = doc.getString("tmdbKey").orEmpty().trim(),
+                    omdbKey = doc.getString("omdbKey").orEmpty().trim(),
+                    geminiKey = doc.getString("geminiKey").orEmpty().trim()
+                )
+                if (keys.hasAny) {
+                    onSharedKeys(keys)
+                }
+            }
+
+        // 6. Real-time Users discovery listener (filters out only doc.id == currentUid downstream)
+        usersListener = db.collection(COLLECTION_USERS)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    AppLogger.warn(LogSource.FIREBASE, "Не вдалося завантажити $COLLECTION_USERS: ${error.message}")
+                    return@addSnapshotListener
+                }
+                if (snapshot == null) return@addSnapshotListener
+                val users = snapshot.documents.mapNotNull { doc ->
+                    val docUid = doc.id.ifBlank { doc.getString("uid").orEmpty() }
+                    if (docUid.isBlank()) return@mapNotNull null
+                    AppUser(
+                        uid = docUid,
+                        displayName = doc.getString("displayName").orEmpty(),
+                        email = doc.getString("email").orEmpty()
+                    )
+                }.sortedBy { it.label.lowercase() }
+                AppLogger.info(LogSource.FIREBASE, "Каталог користувачів $COLLECTION_USERS: ${users.size}")
+                _registeredUsers.value = users
+
+                // Sync persisted tabOrder & displayName from current user's profile doc if present
+                val meDoc = snapshot.documents.firstOrNull { it.id == uid }
+                val remoteDisplayName = meDoc?.getString("displayName")?.trim()
+                if (!remoteDisplayName.isNullOrBlank()) {
+                    onRemoteDisplayName(remoteDisplayName)
+                }
+                val remoteTabOrder = (meDoc?.get("tabOrder") as? List<*>)
+                    ?.mapNotNull { it as? String }
+                    ?.filter { it.isNotBlank() }
+                if (!remoteTabOrder.isNullOrEmpty()) {
+                    onRemoteTabOrder(remoteTabOrder)
+                }
+            }
+
+        // 7. Real-time Incoming Notifications listener + native Android notification trigger
+        notificationsListener = db.collection(COLLECTION_NOTIFICATIONS)
+            .whereEqualTo("recipientUid", uid)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    AppLogger.warn(LogSource.FIREBASE, "Помилка слухача $COLLECTION_NOTIFICATIONS: ${error.message}")
+                    return@addSnapshotListener
+                }
+                if (snapshot == null) return@addSnapshotListener
+                val items = snapshot.documents.mapNotNull { doc ->
+                    val tmdbId = (doc.getLong("tmdbId") ?: return@mapNotNull null).toInt()
+                    FilmNotification(
+                        id = doc.id,
+                        recipientUid = doc.getString("recipientUid").orEmpty(),
+                        senderUid = doc.getString("senderUid").orEmpty(),
+                        senderName = doc.getString("senderName") ?: "Користувач",
+                        tmdbId = tmdbId,
+                        mediaType = doc.getString("mediaType") ?: "movie",
+                        titleUk = doc.getString("titleUk").orEmpty(),
+                        posterUrl = doc.getString("posterUrl"),
+                        year = doc.getLong("year")?.toInt(),
+                        isRead = doc.getBoolean("isRead") ?: false,
+                        createdAt = doc.getLong("createdAt") ?: 0L,
+                        isThanked = doc.getBoolean("isThanked") ?: false,
+                        type = doc.getString("type") ?: FilmNotification.TYPE_RECOMMENDATION,
+                        messageBody = doc.getString("messageBody")
+                    )
+                }.sortedByDescending { it.createdAt }
+                _notifications.value = items
+
+                // Fire native system notification for any new unread recommendation
+                items.filter { !it.isRead }.forEach { unread ->
+                    NotificationHelper.showRecommendationIfNew(context, unread)
+                }
+            }
+    }
+
+    fun stopAccountSync() {
+        personalFilmsListener?.remove()
+        personalFilmsListener = null
+        personalListsListener?.remove()
+        personalListsListener = null
+        sharedListsListener?.remove()
+        sharedListsListener = null
+        sharedListFilmListeners.values.forEach { it.remove() }
+        sharedListFilmListeners.clear()
+        sharedKeysListener?.remove()
+        sharedKeysListener = null
+        usersListener?.remove()
+        usersListener = null
+        notificationsListener?.remove()
+        notificationsListener = null
+        _isSyncing.value = false
+    }
+
+    // --- Personal Film & List Writes ---
+
+    suspend fun pushPersonalFilm(film: FilmEntity) {
+        val db = activeFirestore ?: return
+        val uid = currentUid ?: return
+        try {
+            db.collection(COLLECTION_USERS)
+                .document(uid)
+                .collection(SUBCOLLECTION_FILMS)
+                .document(film.id)
+                .set(filmToFirestoreMap(film), SetOptions.merge())
+                .await()
+            AppLogger.info(LogSource.FIREBASE, "Збережено в users/$uid/films: ${film.titleUk}")
+        } catch (e: Exception) {
+            AppLogger.error(LogSource.FIREBASE, "Помилка збереження ${film.id}", e)
+        }
+    }
+
+    suspend fun deletePersonalFilm(filmId: String) {
+        val db = activeFirestore ?: return
+        val uid = currentUid ?: return
+        try {
+            db.collection(COLLECTION_USERS)
+                .document(uid)
+                .collection(SUBCOLLECTION_FILMS)
+                .document(filmId)
+                .delete()
+                .await()
+        } catch (e: Exception) {
+            AppLogger.error(LogSource.FIREBASE, "Помилка видалення $filmId", e)
+        }
+    }
+
+    /**
+     * Atomically deletes multiple personal & shared-list film documents in a single Firestore WriteBatch
+     * (chunked at 450 ops) to avoid N incremental snapshot callbacks and counter flicker.
+     */
+    suspend fun deleteFilmsBatch(films: List<FilmEntity>, sharedListNames: Set<String>) {
+        val db = activeFirestore ?: return
+        val uid = currentUid ?: return
+        if (films.isEmpty()) return
+        try {
+            val refs = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+            films.forEach { film ->
+                if (film.isPersonal) {
+                    refs.add(
+                        db.collection(COLLECTION_USERS)
+                            .document(uid)
+                            .collection(SUBCOLLECTION_FILMS)
+                            .document(film.id)
+                    )
+                }
+                film.customLists.filter { sharedListNames.contains(it) }.forEach { listName ->
+                    refs.add(
+                        db.collection(COLLECTION_SHARED_LISTS)
+                            .document(listName)
+                            .collection(SUBCOLLECTION_FILMS)
+                            .document(film.id)
+                    )
+                }
+            }
+            refs.chunked(450).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { ref -> batch.delete(ref) }
+                batch.commit().await()
+            }
+            AppLogger.info(LogSource.FIREBASE, "Пакетно видалено ${films.size} фільмів (${refs.size} документів)")
+        } catch (e: Exception) {
+            AppLogger.error(LogSource.FIREBASE, "Помилка пакетного видалення фільмів", e)
+        }
+    }
+
+    /**
+     * Atomically writes/restores multiple personal & shared-list film documents in a single Firestore WriteBatch.
+     */
+    suspend fun pushFilmsBatch(films: List<FilmEntity>, sharedListNames: Set<String>) {
+        val db = activeFirestore ?: return
+        val uid = currentUid ?: return
+        if (films.isEmpty()) return
+        try {
+            val writes = mutableListOf<Pair<com.google.firebase.firestore.DocumentReference, HashMap<String, Any?>>>()
+            films.forEach { film ->
+                if (film.isPersonal) {
+                    val ref = db.collection(COLLECTION_USERS)
+                        .document(uid)
+                        .collection(SUBCOLLECTION_FILMS)
+                        .document(film.id)
+                    writes.add(ref to filmToFirestoreMap(film))
+                }
+                film.customLists.filter { sharedListNames.contains(it) }.forEach { listName ->
+                    val ref = db.collection(COLLECTION_SHARED_LISTS)
+                        .document(listName)
+                        .collection(SUBCOLLECTION_FILMS)
+                        .document(film.id)
+                    writes.add(ref to filmToFirestoreMap(film.copy(customLists = listOf(listName))))
+                }
+            }
+            writes.chunked(450).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { (ref, payload) -> batch.set(ref, payload, SetOptions.merge()) }
+                batch.commit().await()
+            }
+            AppLogger.info(LogSource.FIREBASE, "Пакетно відновлено ${films.size} фільмів (${writes.size} документів)")
+        } catch (e: Exception) {
+            AppLogger.error(LogSource.FIREBASE, "Помилка пакетного відновлення фільмів", e)
+        }
+    }
+
+    suspend fun pushPersonalList(list: CustomListEntity) {
+        val db = activeFirestore ?: return
+        val uid = currentUid ?: return
+        try {
+            val data = hashMapOf<String, Any>(
+                "name" to list.name,
+                "sortOrder" to list.sortOrder,
+                "createdAt" to list.createdAt,
+                "updatedAt" to System.currentTimeMillis()
+            )
+            db.collection(COLLECTION_USERS)
+                .document(uid)
+                .collection(SUBCOLLECTION_LISTS)
+                .document(list.name)
+                .set(data, SetOptions.merge())
+                .await()
+        } catch (e: Exception) {
+            AppLogger.error(LogSource.FIREBASE, "Помилка збереження списку ${list.name}", e)
+        }
+    }
+
+    suspend fun deletePersonalList(name: String) {
+        val db = activeFirestore ?: return
+        val uid = currentUid ?: return
+        try {
+            db.collection(COLLECTION_USERS)
+                .document(uid)
+                .collection(SUBCOLLECTION_LISTS)
+                .document(name)
+                .delete()
+                .await()
+        } catch (e: Exception) {
+            AppLogger.error(LogSource.FIREBASE, "Помилка видалення списку $name", e)
+        }
+    }
+
+    /**
+     * Clears ALL personal films and personal lists in Firestore (users/{uid}/films & users/{uid}/lists),
+     * leaving shared_lists completely untouched.
+     */
+    suspend fun clearPersonalCloudData(): Result<Unit> = runCatching {
+        val db = activeFirestore ?: error("Firebase не підключено")
+        val uid = currentUid ?: error("Необхідно увійти в акаунт")
+        val userDoc = db.collection(COLLECTION_USERS).document(uid)
+
+        val filmsSnap = userDoc.collection(SUBCOLLECTION_FILMS).get().await()
+        filmsSnap.documents.chunked(400).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { batch.delete(it.reference) }
+            batch.commit().await()
+        }
+
+        val listsSnap = userDoc.collection(SUBCOLLECTION_LISTS).get().await()
+        listsSnap.documents.chunked(400).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { batch.delete(it.reference) }
+            batch.commit().await()
+        }
+
+        AppLogger.info(LogSource.FIREBASE, "Очищено особисту бібліотеку users/$uid (${filmsSnap.size()} фільмів, ${listsSnap.size()} списків)")
+    }.onFailure { err ->
+        AppLogger.error(LogSource.FIREBASE, "Помилка очищення особистої бібліотеки", err)
+    }
+
+    // --- Shared List & Shared List Film Writes ---
+
+    suspend fun pushSharedList(list: CustomListEntity) {
+        val db = activeFirestore ?: return
+        val uid = currentUid ?: return
+        try {
+            val effectiveOwner = list.ownerUid.ifBlank { uid }
+            val data = hashMapOf<String, Any>(
+                "name" to list.name,
+                "ownerUid" to effectiveOwner,
+                "sharedWithUids" to list.sharedWithUids.distinct(),
+                "sortOrder" to list.sortOrder,
+                "createdAt" to list.createdAt,
+                "updatedAt" to System.currentTimeMillis()
+            )
+            db.collection(COLLECTION_SHARED_LISTS)
+                .document(list.name)
+                .set(data, SetOptions.merge())
+                .await()
+            AppLogger.info(LogSource.FIREBASE, "Синхронізовано спільний список: ${list.name}")
+        } catch (e: Exception) {
+            AppLogger.error(LogSource.FIREBASE, "Помилка збереження спільного списку ${list.name}", e)
+        }
+    }
+
+    suspend fun deleteSharedList(name: String) {
+        val db = activeFirestore ?: return
+        if (!isSignedIn) return
+        try {
+            val listDoc = db.collection(COLLECTION_SHARED_LISTS).document(name)
+            val subFilms = runCatching { listDoc.collection(SUBCOLLECTION_FILMS).get().await() }.getOrNull()
+            subFilms?.documents?.chunked(400)?.forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+            listDoc.delete().await()
+            AppLogger.info(LogSource.FIREBASE, "Видалено спільний список: $name")
+        } catch (e: Exception) {
+            AppLogger.error(LogSource.FIREBASE, "Помилка видалення спільного списку $name", e)
+        }
+    }
+
+    suspend fun pushFilmToSharedList(listName: String, film: FilmEntity) {
+        val db = activeFirestore ?: return
+        if (!isSignedIn) return
+        try {
+            db.collection(COLLECTION_SHARED_LISTS)
+                .document(listName)
+                .collection(SUBCOLLECTION_FILMS)
+                .document(film.id)
+                .set(filmToFirestoreMap(film.copy(customLists = listOf(listName))), SetOptions.merge())
+                .await()
+        } catch (e: Exception) {
+            AppLogger.error(LogSource.FIREBASE, "Помилка збереження ${film.id} у shared_lists/$listName", e)
+        }
+    }
+
+    suspend fun deleteFilmFromSharedList(listName: String, filmId: String) {
+        val db = activeFirestore ?: return
+        if (!isSignedIn) return
+        try {
+            db.collection(COLLECTION_SHARED_LISTS)
+                .document(listName)
+                .collection(SUBCOLLECTION_FILMS)
+                .document(filmId)
+                .delete()
+                .await()
+        } catch (e: Exception) {
+            AppLogger.error(LogSource.FIREBASE, "Помилка видалення $filmId із shared_lists/$listName", e)
+        }
+    }
+
+    // --- Notifications & Shared API Keys ---
+
+    suspend fun sendRecommendationNotification(
+        recipientUid: String,
+        senderName: String,
+        film: FilmEntity
+    ): Result<Unit> = runCatching {
+        val db = activeFirestore ?: error("Firebase не підключено")
+        val senderUid = currentUid ?: error("Необхідно увійти в акаунт")
+        val payload = hashMapOf<String, Any?>(
+            "recipientUid" to recipientUid,
+            "senderUid" to senderUid,
+            "senderName" to senderName.ifBlank { authState.value.email?.substringBefore("@") ?: "Користувач" },
+            "tmdbId" to film.tmdbId,
+            "mediaType" to film.mediaType,
+            "titleUk" to film.titleUk,
+            "posterUrl" to film.posterUrl,
+            "year" to film.year,
+            "isRead" to false,
+            "isThanked" to false,
+            "type" to FilmNotification.TYPE_RECOMMENDATION,
+            "createdAt" to System.currentTimeMillis()
+        )
+        db.collection(COLLECTION_NOTIFICATIONS).add(payload).await()
+        AppLogger.info(LogSource.FIREBASE, "Надіслано рекомендацію «${film.titleUk}» користувачу $recipientUid")
+    }.onFailure { err ->
+        AppLogger.error(LogSource.FIREBASE, "Помилка надсилання рекомендації", err)
+    }
+
+    suspend fun markNotificationRead(notificationId: String) {
+        _notifications.value = _notifications.value.map {
+            if (it.id == notificationId) it.copy(isRead = true) else it
+        }
+        val db = activeFirestore ?: return
+        if (!isSignedIn) return
+        try {
+            db.collection(COLLECTION_NOTIFICATIONS)
+                .document(notificationId)
+                .update("isRead", true)
+                .await()
+            NotificationHelper.markNotifiedLocally(context, notificationId)
+        } catch (e: Exception) {
+            AppLogger.warn(LogSource.FIREBASE, "Не вдалося позначити сповіщення прочитаним: ${e.message}")
+        }
+    }
+
+    suspend fun thankForRecommendation(
+        notification: FilmNotification,
+        currentUserName: String
+    ): Result<Unit> = runCatching {
+        val db = activeFirestore ?: error("Firebase не підключено")
+        val myUid = currentUid ?: error("Необхідно увійти в акаунт")
+        if (notification.isThanked || notification.isThankYou) return@runCatching
+
+        val resolvedName = currentUserName.ifBlank {
+            authState.value.displayName?.takeIf { it.isNotBlank() }
+                ?: authState.value.email?.substringBefore("@")
+                ?: "Користувач"
+        }
+
+        // Optimistically update local list immediately
+        _notifications.value = _notifications.value.map {
+            if (it.id == notification.id) it.copy(isThanked = true, isRead = true) else it
+        }
+
+        // 1. Mark original notification as thanked & read
+        db.collection(COLLECTION_NOTIFICATIONS)
+            .document(notification.id)
+            .update(mapOf("isThanked" to true, "isRead" to true))
+            .await()
+        NotificationHelper.markNotifiedLocally(context, notification.id)
+
+        // 2. Write reverse thank-you notification for the original sender
+        if (notification.senderUid.isNotBlank() && notification.senderUid != myUid) {
+            val thankBody = "$resolvedName отримав(ла) вашу рекомендацію і дякує за «${notification.titleUk}»!"
+            val reversePayload = hashMapOf<String, Any?>(
+                "recipientUid" to notification.senderUid,
+                "senderUid" to myUid,
+                "senderName" to resolvedName,
+                "tmdbId" to notification.tmdbId,
+                "mediaType" to notification.mediaType,
+                "titleUk" to notification.titleUk,
+                "posterUrl" to notification.posterUrl,
+                "year" to notification.year,
+                "isRead" to false,
+                "isThanked" to false,
+                "type" to FilmNotification.TYPE_THANK_YOU,
+                "messageBody" to thankBody,
+                "createdAt" to System.currentTimeMillis()
+            )
+            db.collection(COLLECTION_NOTIFICATIONS).add(reversePayload).await()
+            AppLogger.info(
+                LogSource.FIREBASE,
+                "Надіслано подяку за «${notification.titleUk}» користувачу ${notification.senderName}"
+            )
+        }
+    }.onFailure { err ->
+        AppLogger.error(LogSource.FIREBASE, "Помилка надсилання подяки", err)
+    }
+
+    suspend fun deleteNotification(notificationId: String): Result<Unit> = runCatching {
+        _notifications.value = _notifications.value.filterNot { it.id == notificationId }
+        NotificationHelper.cancelSystemNotification(context, notificationId)
+        val db = activeFirestore ?: return@runCatching
+        if (!isSignedIn) return@runCatching
+        db.collection(COLLECTION_NOTIFICATIONS)
+            .document(notificationId)
+            .delete()
+            .await()
+    }.onFailure { err ->
+        AppLogger.warn(LogSource.FIREBASE, "Не вдалося видалити сповіщення $notificationId: ${err.message}")
+    }
+
+    suspend fun clearAllNotifications(): Result<Unit> = runCatching {
+        val db = activeFirestore ?: error("Firebase не підключено")
+        val myUid = currentUid ?: error("Необхідно увійти в акаунт")
+        _notifications.value = emptyList()
+        NotificationHelper.clearNotifiedHistory(context)
+
+        val docs = db.collection(COLLECTION_NOTIFICATIONS)
+            .whereEqualTo("recipientUid", myUid)
+            .get()
+            .await()
+            .documents
+
+        docs.chunked(450).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { batch.delete(it.reference) }
+            batch.commit().await()
+        }
+        AppLogger.info(LogSource.FIREBASE, "Очищено всі сповіщення (${docs.size})")
+    }.onFailure { err ->
+        AppLogger.error(LogSource.FIREBASE, "Помилка очищення сповіщень", err)
+    }
+
+    suspend fun fetchSharedApiKeys(): SharedApiKeys? {
+        val db = activeFirestore ?: return null
+        if (!isSignedIn) return null
+        return try {
+            val doc = db.collection(COLLECTION_APP_CONFIG)
+                .document(DOC_SHARED_KEYS)
+                .get()
+                .await()
+            if (!doc.exists()) return null
+            SharedApiKeys(
+                tmdbKey = doc.getString("tmdbKey").orEmpty().trim(),
+                omdbKey = doc.getString("omdbKey").orEmpty().trim(),
+                geminiKey = doc.getString("geminiKey").orEmpty().trim()
+            )
+        } catch (e: Exception) {
+            AppLogger.warn(LogSource.FIREBASE, "Помилка читання $COLLECTION_APP_CONFIG/$DOC_SHARED_KEYS: ${e.message}")
+            null
+        }
+    }
+
+    suspend fun pushSharedApiKeys(tmdbKey: String, omdbKey: String, geminiKey: String) {
+        val db = activeFirestore ?: return
+        if (!isSignedIn) return
+        val payload = hashMapOf<String, Any>(
+            "updatedAt" to System.currentTimeMillis()
+        )
+        if (tmdbKey.isNotBlank()) payload["tmdbKey"] = tmdbKey.trim()
+        if (omdbKey.isNotBlank()) payload["omdbKey"] = omdbKey.trim()
+        if (geminiKey.isNotBlank()) payload["geminiKey"] = geminiKey.trim()
+        if (payload.size <= 1) return
+
+        try {
+            db.collection(COLLECTION_APP_CONFIG)
+                .document(DOC_SHARED_KEYS)
+                .set(payload, SetOptions.merge())
+                .await()
+            AppLogger.info(LogSource.FIREBASE, "Спільні API-ключі збережено в $COLLECTION_APP_CONFIG/$DOC_SHARED_KEYS")
+        } catch (e: Exception) {
+            AppLogger.error(LogSource.FIREBASE, "Помилка збереження $COLLECTION_APP_CONFIG/$DOC_SHARED_KEYS", e)
+        }
+    }
+
+    suspend fun pushUserTabOrder(order: List<String>) {
+        val db = activeFirestore ?: return
+        val uid = currentUid ?: return
+        try {
+            db.collection(COLLECTION_USERS)
+                .document(uid)
+                .set(
+                    mapOf(
+                        "tabOrder" to order,
+                        "updatedAt" to System.currentTimeMillis()
+                    ),
+                    SetOptions.merge()
+                )
+                .await()
+        } catch (e: Exception) {
+            AppLogger.warn(LogSource.FIREBASE, "Не вдалося синхронізувати порядок вкладок: ${e.message}")
+        }
+    }
+
+    /**
+     * Background batch update of old addedBy / addedByName fields across the user's personal movies
+     * and any shared list movies authored by this UID when the user renames their nickname.
+     */
+    suspend fun batchUpdateAuthorNickname(newDisplayName: String) {
+        val db = activeFirestore ?: return
+        val uid = currentUid ?: return
+        val trimmed = newDisplayName.trim()
+        if (trimmed.isBlank()) return
+
+        try {
+            val refsToUpdate = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+
+            // 1. Personal films
+            val personalDocs = db.collection(COLLECTION_USERS)
+                .document(uid)
+                .collection(SUBCOLLECTION_FILMS)
+                .get()
+                .await()
+                .documents
+            personalDocs.forEach { doc ->
+                val authorUid = doc.getString("addedByUid").orEmpty()
+                if (authorUid.isBlank() || authorUid == uid) {
+                    refsToUpdate.add(doc.reference)
+                }
+            }
+
+            // 2. Shared lists visible to this user
+            val sharedLists = db.collection(COLLECTION_SHARED_LISTS).get().await().documents
+            sharedLists.forEach { listDoc ->
+                val ownerUid = listDoc.getString("ownerUid").orEmpty()
+                val sharedWith = (listDoc.get("sharedWithUids") as? List<*>)
+                    ?.mapNotNull { it as? String }
+                    .orEmpty()
+                if (ownerUid == uid || sharedWith.contains(uid)) {
+                    val sharedFilmDocs = listDoc.reference
+                        .collection(SUBCOLLECTION_FILMS)
+                        .get()
+                        .await()
+                        .documents
+                    sharedFilmDocs.forEach { fDoc ->
+                        if (fDoc.getString("addedByUid") == uid) {
+                            refsToUpdate.add(fDoc.reference)
+                        }
+                    }
+                }
+            }
+
+            val updatePayload = mapOf(
+                "addedBy" to trimmed,
+                "addedByName" to trimmed,
+                "addedByUid" to uid
+            )
+            refsToUpdate.chunked(450).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { ref -> batch.set(ref, updatePayload, SetOptions.merge()) }
+                batch.commit().await()
+            }
+            AppLogger.info(LogSource.FIREBASE, "Оновлено нікнейм «$trimmed» у ${refsToUpdate.size} фільмах")
+        } catch (e: Exception) {
+            AppLogger.warn(LogSource.FIREBASE, "Помилка пакетного оновлення нікнейму: ${e.message}")
+        }
+    }
+}

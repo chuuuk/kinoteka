@@ -1,0 +1,648 @@
+package ua.kinoteka.app
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import ua.kinoteka.app.data.model.GeminiExtractionResult
+import ua.kinoteka.app.data.model.TmdbSearchResult
+import ua.kinoteka.app.data.repository.KinotekaRepository
+import ua.kinoteka.app.ui.components.ImdbRatingInline
+import ua.kinoteka.app.ui.components.PosterImage
+import ua.kinoteka.app.ui.theme.KinotekaTheme
+import ua.kinoteka.app.util.AppLogger
+import ua.kinoteka.app.util.Formatters
+import ua.kinoteka.app.util.LogSource
+
+private sealed class IncomingSharePayload {
+    data class Image(
+        val uri: Uri,
+        val rawBytes: ByteArray?,
+        val readFailureReason: String?
+    ) : IncomingSharePayload()
+
+    data class Text(
+        val text: String
+    ) : IncomingSharePayload()
+}
+
+class ShareReceiverActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val payload = extractSharePayload(intent)
+        if (payload == null) {
+            AppLogger.warn(
+                LogSource.APP,
+                "ShareReceiverActivity: не знайдено даних у intent (action=${intent?.action}, type=${intent?.type})"
+            )
+            Toast.makeText(this, "Не вдалося отримати дані для імпорту", Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
+
+        val repository = (application as KinotekaApp).repository
+
+        setContent {
+            val prefs by repository.preferences.collectAsState(
+                initial = ua.kinoteka.app.data.preferences.UserPreferences()
+            )
+            KinotekaTheme(
+                themeMode = prefs.themeMode,
+                colorPalette = prefs.colorPalette,
+                customAccentColorArgb = prefs.customAccentColorArgb,
+                applySystemBars = false
+            ) {
+                ShareReceiverBottomSheet(
+                    payload = payload,
+                    repository = repository,
+                    onFinished = { finish() }
+                )
+            }
+        }
+    }
+
+    private fun extractSharePayload(intent: Intent?): IncomingSharePayload? {
+        if (intent?.action != Intent.ACTION_SEND) return null
+        val mime = intent.type.orEmpty().lowercase()
+
+        // 1. Check for shared image URI (EXTRA_STREAM -> clipData fallback) and read bytes ONCE immediately
+        val imageUri = extractSharedImageUri(intent)
+        if (mime.startsWith("image/") || (imageUri != null && !mime.startsWith("text/"))) {
+            val uri = imageUri ?: return null
+            val (rawBytes, readErr) = readUriBytesOnce(uri)
+            if (rawBytes != null) {
+                AppLogger.info(
+                    LogSource.GEMINI,
+                    "Прочитано shared URI (scheme=${uri.scheme}, ${rawBytes.size / 1024} КБ)"
+                )
+            } else {
+                AppLogger.warn(
+                    LogSource.GEMINI,
+                    "Перше читання shared URI не повернуло байтів: $readErr"
+                )
+            }
+            return IncomingSharePayload.Image(
+                uri = uri,
+                rawBytes = rawBytes,
+                readFailureReason = readErr
+            )
+        }
+
+        // 2. Check for shared plain text / URL (EXTRA_TEXT -> clipData text fallback)
+        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+            ?.takeIf { it.isNotBlank() }
+            ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+                ?.takeIf { it.isNotBlank() }
+
+        if (!sharedText.isNullOrBlank()) {
+            return IncomingSharePayload.Text(sharedText.trim())
+        }
+
+        return null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractSharedImageUri(intent: Intent?): Uri? {
+        if (intent == null) return null
+        val fromExtra = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+        if (fromExtra != null) return fromExtra
+        return intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+    }
+
+    /**
+     * Reads a transient share URI strictly ONCE into a ByteArray, with openAssetFileDescriptor fallback.
+     * Prevents ColorOS / Android single-use content:// pipe failures on second read.
+     */
+    private fun readUriBytesOnce(uri: Uri): Pair<ByteArray?, String?> {
+        var streamError: String? = null
+        val fromStream = try {
+            contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        } catch (e: Exception) {
+            streamError = "openInputStream: ${e::class.java.simpleName}: ${e.message}"
+            null
+        }
+        if (fromStream != null && fromStream.isNotEmpty()) {
+            return fromStream to null
+        }
+
+        var afdError: String? = null
+        val fromAfd = try {
+            contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                afd.createInputStream().use { it.readBytes() }
+            }
+        } catch (e: Exception) {
+            afdError = "openAssetFileDescriptor: ${e::class.java.simpleName}: ${e.message}"
+            null
+        }
+        if (fromAfd != null && fromAfd.isNotEmpty()) {
+            return fromAfd to null
+        }
+
+        val reason = listOfNotNull(
+            "scheme=${uri.scheme}",
+            streamError,
+            afdError,
+            if (streamError == null && afdError == null) "порожній потік (0 байт)" else null
+        ).joinToString("; ")
+        return null to reason
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ShareReceiverBottomSheet(
+    payload: IncomingSharePayload,
+    repository: KinotekaRepository,
+    onFinished: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    val customLists by repository.customLists.collectAsState(initial = emptyList())
+    val allFilms by repository.allFilms.collectAsState(initial = emptyList())
+    val existingIds = remember(allFilms) {
+        allFilms.filter { it.isPersonal }.map { it.id }.toSet()
+    }
+
+    var isLoading by remember { mutableStateOf(true) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var extractedTitles by remember { mutableStateOf<List<GeminiExtractionResult>>(emptyList()) }
+    var matches by remember { mutableStateOf<List<TmdbSearchResult>>(emptyList()) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedCustomList by remember { mutableStateOf<String?>(null) }
+
+    var isSaving by remember { mutableStateOf(false) }
+    var savingProgressCurrent by remember { mutableIntStateOf(0) }
+    var savingProgressTotal by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(payload) {
+        isLoading = true
+        errorMessage = null
+
+        when (payload) {
+            is IncomingSharePayload.Image -> {
+                val res = repository.analyzeSharedScreenshot(
+                    rawBytes = payload.rawBytes,
+                    imageUri = payload.uri,
+                    readFailureReason = payload.readFailureReason
+                )
+                isLoading = false
+                res.fold(
+                    onSuccess = { (ext, list) ->
+                        extractedTitles = listOf(ext)
+                        matches = list
+                        if (list.isEmpty()) {
+                            errorMessage = "Не знайдено збігів у IMDb для «${ext.title}»"
+                        } else {
+                            // Pre-select the top non-existing match for 1-tap add
+                            val bestNew = list.firstOrNull { !existingIds.contains(it.compositeId) }
+                            selectedIds = if (bestNew != null) setOf(bestNew.compositeId) else emptySet()
+                        }
+                    },
+                    onFailure = { err ->
+                        errorMessage = err.message ?: "Помилка розпізнавання скриншоту"
+                    }
+                )
+            }
+
+            is IncomingSharePayload.Text -> {
+                val res = repository.analyzeSharedText(payload.text)
+                isLoading = false
+                res.fold(
+                    onSuccess = { (extList, list) ->
+                        extractedTitles = extList
+                        matches = list
+                        if (list.isEmpty()) {
+                            errorMessage = if (extList.size == 1) {
+                                "Не знайдено збігів у IMDb для «${extList.first().title}»"
+                            } else {
+                                "Не знайдено збігів у IMDb для розпізнаних назв"
+                            }
+                        } else if (extList.size == 1) {
+                            val bestNew = list.firstOrNull { !existingIds.contains(it.compositeId) }
+                            selectedIds = if (bestNew != null) setOf(bestNew.compositeId) else emptySet()
+                        } else {
+                            // Multi-movie list/post: pre-select all newly discovered movies
+                            selectedIds = list
+                                .filter { !existingIds.contains(it.compositeId) }
+                                .map { it.compositeId }
+                                .toSet()
+                        }
+                    },
+                    onFailure = { err ->
+                        errorMessage = err.message ?: "Помилка аналізу тексту"
+                    }
+                )
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = { if (!isSaving) onFinished() },
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 0.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Додати в Кінотеку",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            if (isLoading) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = if (payload is IncomingSharePayload.Image) {
+                            "Розпізнаємо скриншот та шукаємо в IMDb..."
+                        } else {
+                            "Аналізуємо текст та шукаємо в IMDb..."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else if (errorMessage != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
+                ) {
+                    Text(
+                        text = errorMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onFinished) {
+                        Text("Закрити")
+                    }
+                }
+            } else {
+                // Summary of Gemini extraction
+                if (extractedTitles.size == 1) {
+                    val ext = extractedTitles.first()
+                    Text(
+                        text = "Знайдено: «${ext.title}»${ext.year?.let { " ($it)" }.orEmpty()}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else if (extractedTitles.size > 1) {
+                    Text(
+                        text = "Розпізнано назв: ${extractedTitles.size} · Збігів у IMDb: ${matches.size}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                // Target folder selector: Подивитись or a custom/shared list
+                if (customLists.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        TargetListChip(
+                            label = "Подивитись",
+                            selected = selectedCustomList == null,
+                            onClick = { if (!isSaving) selectedCustomList = null }
+                        )
+                        customLists.forEach { list ->
+                            TargetListChip(
+                                label = list.name,
+                                selected = selectedCustomList == list.name,
+                                onClick = { if (!isSaving) selectedCustomList = list.name }
+                            )
+                        }
+                    }
+                }
+
+                // Scrollable selectable checklist of resolved movies/series
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 390.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    matches.forEach { item ->
+                        val alreadySaved = existingIds.contains(item.compositeId)
+                        val isChecked = selectedIds.contains(item.compositeId)
+                        val cardShape = RoundedCornerShape(12.dp)
+
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(cardShape)
+                                .clickable(enabled = !alreadySaved && !isSaving) {
+                                    selectedIds = if (isChecked) {
+                                        selectedIds - item.compositeId
+                                    } else {
+                                        selectedIds + item.compositeId
+                                    }
+                                },
+                            shape = cardShape,
+                            color = if (isChecked && !alreadySaved) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (isChecked && !alreadySaved) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (alreadySaved) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Вже в бібліотеці",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .padding(horizontal = 10.dp)
+                                            .size(20.dp)
+                                    )
+                                } else {
+                                    Checkbox(
+                                        checked = isChecked,
+                                        enabled = !isSaving,
+                                        onCheckedChange = { checked ->
+                                            selectedIds = if (checked) {
+                                                selectedIds + item.compositeId
+                                            } else {
+                                                selectedIds - item.compositeId
+                                            }
+                                        }
+                                    )
+                                }
+
+                                PosterImage(
+                                    posterUrl = item.posterUrl,
+                                    title = item.title,
+                                    cornerRadius = 10.dp,
+                                    modifier = Modifier.width(50.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = item.category.labelUk,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        item.year?.let {
+                                            Text(
+                                                text = "· $it",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Formatters.formatImdbRating(item.voteAverage)?.let { r ->
+                                            ImdbRatingInline(ratingText = r, labelSuffix = "")
+                                        }
+                                    }
+                                    if (alreadySaved) {
+                                        Text(
+                                            text = "Вже у бібліотеці",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                // Bottom pinned multi-add action row
+                val itemsToSave = remember(matches, selectedIds, existingIds) {
+                    matches.filter { selectedIds.contains(it.compositeId) && !existingIds.contains(it.compositeId) }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (isSaving) {
+                            "Додавання $savingProgressCurrent / $savingProgressTotal..."
+                        } else {
+                            "Обрано: ${itemsToSave.size}"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(
+                            enabled = !isSaving,
+                            onClick = onFinished
+                        ) {
+                            Text("Скасувати")
+                        }
+
+                        Button(
+                            enabled = itemsToSave.isNotEmpty() && !isSaving,
+                            onClick = {
+                                scope.launch {
+                                    isSaving = true
+                                    savingProgressTotal = itemsToSave.size
+                                    savingProgressCurrent = 0
+                                    val targetLists = listOfNotNull(selectedCustomList)
+                                    var addedCount = 0
+                                    var lastTitle = ""
+                                    var lastErr: String? = null
+
+                                    itemsToSave.forEachIndexed { idx, item ->
+                                        savingProgressCurrent = idx + 1
+                                        val saveRes = repository.addFilmFromTmdb(
+                                            tmdbId = item.tmdbId,
+                                            mediaType = item.mediaType,
+                                            isWatched = false,
+                                            isRewatch = false,
+                                            customLists = targetLists
+                                        )
+                                        saveRes.fold(
+                                            onSuccess = { added ->
+                                                addedCount++
+                                                lastTitle = added.titleUk
+                                            },
+                                            onFailure = { err ->
+                                                lastErr = err.message
+                                            }
+                                        )
+                                    }
+
+                                    isSaving = false
+                                    if (addedCount > 0) {
+                                        val toastText = if (addedCount == 1) {
+                                            "Додано в Кінотеку: $lastTitle"
+                                        } else {
+                                            "Додано в Кінотеку: $addedCount"
+                                        }
+                                        Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
+                                        onFinished()
+                                    } else {
+                                        errorMessage = lastErr ?: "Не вдалося зберегти вибрані елементи"
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                        ) {
+                            if (isSaving) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Збереження...")
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (itemsToSave.size > 1) "Додати (${itemsToSave.size})" else "Додати"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TargetListChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(8.dp)
+    Surface(
+        shape = shape,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(
+            1.dp,
+            if (selected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .clip(shape)
+            .clickable(onClick = onClick)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+            else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+        )
+    }
+}

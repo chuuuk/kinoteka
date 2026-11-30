@@ -1,0 +1,13 @@
+.gradle/
+.idea/
+.kotlin/
+.firebase/
+build/
+app/build/
+local.properties
+.env.ota
+tools/
+apk/
+apk/*.apk
+hosting/public/*.apk
+*.log

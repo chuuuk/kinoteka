@@ -1,0 +1,1490 @@
+package ua.kinoteka.app.ui.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import ua.kinoteka.app.BuildConfig
+import ua.kinoteka.app.data.local.CustomListEntity
+import ua.kinoteka.app.data.local.FilmEntity
+import ua.kinoteka.app.data.model.AppUser
+import ua.kinoteka.app.data.model.BuiltInTabs
+import ua.kinoteka.app.data.model.BulkImportProgress
+import ua.kinoteka.app.data.model.BulkImportSummary
+import ua.kinoteka.app.data.model.FilmNotification
+import ua.kinoteka.app.data.model.FirebaseCustomConfig
+import ua.kinoteka.app.data.model.GeminiFillSummary
+import ua.kinoteka.app.data.model.MediaCategory
+import ua.kinoteka.app.data.model.SortDirection
+import ua.kinoteka.app.data.model.SortField
+import ua.kinoteka.app.data.model.TmdbCollectionDetails
+import ua.kinoteka.app.data.model.TmdbCollectionSearchResult
+import ua.kinoteka.app.data.model.TmdbDiscoverQuery
+import ua.kinoteka.app.data.model.TmdbSearchResult
+import ua.kinoteka.app.data.model.ViewMode
+import ua.kinoteka.app.data.preferences.UserPreferences
+import ua.kinoteka.app.data.remote.FirebaseAuthSnapshot
+import ua.kinoteka.app.data.remote.StreamingSearchResult
+import ua.kinoteka.app.data.repository.KinotekaRepository
+import ua.kinoteka.app.util.AutoBackupInfo
+import ua.kinoteka.app.util.BackupRestoreSummary
+import ua.kinoteka.app.util.BulkImportParser
+import ua.kinoteka.app.util.Formatters
+import ua.kinoteka.app.util.OtaReleaseInfo
+import ua.kinoteka.app.util.OtaUpdateManager
+import ua.kinoteka.app.util.UniversalConfigImport
+import java.text.Collator
+import java.util.Locale
+
+data class LibraryTab(
+    val id: String,
+    val title: String,
+    val isBuiltIn: Boolean,
+    val isShared: Boolean,
+    val sharedWithUids: List<String>,
+    val count: Int
+)
+
+data class FilterState(
+    val sortField: SortField = SortField.DATE_ADDED,
+    val sortDirection: SortDirection = SortDirection.DESC,
+    val selectedCategories: Set<MediaCategory> = emptySet(),
+    val selectedGenre: String? = null,
+    val selectedCountry: String? = null,
+    val selectedYear: Int? = null,
+    val minImdb: Double? = null,
+    val notInLibraryMode: Boolean = false
+) {
+    val hasActiveFilters: Boolean
+        get() = selectedCategories.isNotEmpty() ||
+            selectedGenre != null ||
+            selectedCountry != null ||
+            selectedYear != null ||
+            minImdb != null ||
+            notInLibraryMode
+}
+
+sealed class LibraryDisplayItem {
+    abstract val stableKey: String
+
+    data class Single(
+        val film: FilmEntity,
+        val flatIndex: Int
+    ) : LibraryDisplayItem() {
+        override val stableKey: String get() = film.id
+    }
+
+    data class Stack(
+        val collectionId: Int,
+        val collectionName: String,
+        val films: List<FilmEntity>,
+        val flatIndices: List<Int>
+    ) : LibraryDisplayItem() {
+        override val stableKey: String get() = "stack_$collectionId"
+    }
+}
+
+data class LibraryFacets(
+    val genres: List<String> = emptyList(),
+    val countries: List<String> = emptyList(),
+    val years: List<Int> = emptyList()
+)
+
+data class TmdbSearchUiState(
+    val query: String = "",
+    val results: List<TmdbSearchResult> = emptyList(),
+    val collections: List<TmdbCollectionSearchResult> = emptyList(),
+    val isLoading: Boolean = false,
+    val error: String? = null,
+    val addingIds: Set<String> = emptySet()
+)
+
+data class DiscoverUiState(
+    val results: List<TmdbSearchResult> = emptyList(),
+    val isLoading: Boolean = false,
+    val error: String? = null
+)
+
+data class BulkImportUiState(
+    val isRunning: Boolean = false,
+    val progress: BulkImportProgress? = null,
+    val summary: BulkImportSummary? = null,
+    val error: String? = null
+)
+
+data class GeminiAssistantUiState(
+    val isLoading: Boolean = false,
+    val progressCurrent: Int = 0,
+    val progressTotal: Int = 0,
+    val progressText: String = "",
+    val fillSummary: GeminiFillSummary? = null,
+    val autoSortSuggestions: Map<String, List<String>>? = null,
+    val error: String? = null
+)
+
+data class OtaUpdateUiState(
+    val isChecking: Boolean = false,
+    val availableRelease: OtaReleaseInfo? = null,
+    val isDownloading: Boolean = false,
+    val downloadProgress: Int = 0,
+    val error: String? = null
+)
+
+@OptIn(FlowPreview::class)
+class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
+
+    private val ukCollator = Collator.getInstance(Locale("uk", "UA")).apply {
+        strength = Collator.PRIMARY
+    }
+
+    private val _prefsLoaded = MutableStateFlow(false)
+    val prefsLoaded: StateFlow<Boolean> = _prefsLoaded.asStateFlow()
+
+    val savedPreferences: StateFlow<UserPreferences> = repository.preferences
+        .onEach { _prefsLoaded.value = true }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, UserPreferences())
+
+    private val _previewPreferences = MutableStateFlow<UserPreferences?>(null)
+
+    /** Live effective preferences (reflecting active Settings live preview before Save/Cancel). */
+    val preferences: StateFlow<UserPreferences> = combine(
+        savedPreferences,
+        _previewPreferences
+    ) { saved, preview ->
+        preview ?: saved
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, UserPreferences())
+
+    val authState: StateFlow<FirebaseAuthSnapshot> = repository.authState
+    val isSyncing: StateFlow<Boolean> = repository.isSyncing
+
+    val registeredUsers: StateFlow<List<AppUser>> = repository.registeredUsers
+
+    val usersByUid: StateFlow<Map<String, AppUser>> = registeredUsers
+        .map { list -> list.associateBy { it.uid } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    val otherRegisteredUsers: StateFlow<List<AppUser>> = combine(
+        registeredUsers,
+        authState
+    ) { users, auth ->
+        val me = auth.uid
+        users.filter { it.uid != me }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val notifications: StateFlow<List<FilmNotification>> = repository.notifications
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val unreadNotificationsCount: StateFlow<Int> = notifications
+        .map { list -> list.count { !it.isRead } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+
+    val hasGeminiKey: StateFlow<Boolean> = preferences
+        .map { it.geminiApiKeyOverride.isNotBlank() || BuildConfig.DEFAULT_GEMINI_API_KEY.isNotBlank() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, BuildConfig.DEFAULT_GEMINI_API_KEY.isNotBlank())
+
+    val allFilms: StateFlow<List<FilmEntity>> = repository.allFilms
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val allFilmIds: StateFlow<Set<String>> = allFilms
+        .map { list -> list.filter { it.isPersonal }.map { it.id }.toSet() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    val customLists: StateFlow<List<CustomListEntity>> = repository.customLists
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _selectedTabId = MutableStateFlow(BuiltInTabs.WATCHLIST_ID)
+    val selectedTabId: StateFlow<String> = _selectedTabId.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _filterPanelExpanded = MutableStateFlow(false)
+    val filterPanelExpanded: StateFlow<Boolean> = _filterPanelExpanded.asStateFlow()
+
+    private val _filterState = MutableStateFlow(FilterState())
+    val filterState: StateFlow<FilterState> = _filterState.asStateFlow()
+
+    private val _transientFilm = MutableStateFlow<FilmEntity?>(null)
+    val transientFilm: StateFlow<FilmEntity?> = _transientFilm.asStateFlow()
+
+    private val _isOpeningExternalFilm = MutableStateFlow(false)
+    val isOpeningExternalFilm: StateFlow<Boolean> = _isOpeningExternalFilm.asStateFlow()
+
+    // App requires Firebase login: wait until DataStore + Firebase initialization complete, then require sign-in
+    val shouldShowLoginDialog: StateFlow<Boolean> = combine(
+        prefsLoaded,
+        authState
+    ) { loaded, auth ->
+        if (!loaded || !auth.isInitialized) return@combine false
+        !auth.isSignedIn
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val libraryFacets: StateFlow<LibraryFacets> = allFilms.map { films ->
+        val genres = films.flatMap { it.genres }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedWith { a, b -> ukCollator.compare(a, b) }
+
+        val localizedCountries = films.flatMap { it.countries }
+            .map { Formatters.localizeCountry(it) }
+            .filter { it.isNotBlank() }
+            .distinct()
+        val hasUsa = localizedCountries.any { it.equals("США", ignoreCase = true) }
+        val otherCountries = localizedCountries
+            .filterNot { it.equals("США", ignoreCase = true) }
+            .sortedWith { a, b -> ukCollator.compare(a, b) }
+        val orderedCountries = if (hasUsa) listOf("США") + otherCountries else otherCountries
+
+        val years = films.mapNotNull { it.year }.distinct().sortedDescending()
+        LibraryFacets(genres = genres, countries = orderedCountries, years = years)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, LibraryFacets())
+
+    private val _optimisticTabOrder = MutableStateFlow<List<String>?>(null)
+
+    val orderedTabs: StateFlow<List<LibraryTab>> = combine(
+        preferences,
+        _optimisticTabOrder,
+        customLists,
+        allFilms
+    ) { prefs, optimisticOrder, custom, films ->
+        val customByName = custom.associateBy { it.name }
+        val customNames = custom.map { it.name }
+        val customSet = customNames.toSet()
+        val effectiveOrder = optimisticOrder ?: prefs.tabOrder
+
+        // System built-in tabs are ALWAYS pinned at the start (0: Подивитись, 1: Переглянуті, 2: Переглянути ще раз);
+        // only user-created custom & shared tabs follow in their persisted drag-and-drop order.
+        val orderedCustomIds = buildList {
+            effectiveOrder.forEach { id ->
+                if (!BuiltInTabs.isBuiltIn(id) && customSet.contains(id) && !contains(id)) add(id)
+            }
+            customNames.forEach { id ->
+                if (!contains(id)) add(id)
+            }
+        }
+        val orderedIds = BuiltInTabs.defaultOrder + orderedCustomIds
+
+        orderedIds.map { tabId ->
+            val count = when (tabId) {
+                BuiltInTabs.WATCHLIST_ID -> films.count { it.isPersonal && !it.isWatched }
+                BuiltInTabs.WATCHED_ID -> films.count { it.isPersonal && it.isWatched }
+                BuiltInTabs.REWATCH_ID -> films.count { it.isPersonal && it.isWatched && it.isRewatch }
+                else -> films.count { it.customLists.contains(tabId) }
+            }
+            val entity = customByName[tabId]
+            LibraryTab(
+                id = tabId,
+                title = BuiltInTabs.labelFor(tabId),
+                isBuiltIn = BuiltInTabs.isBuiltIn(tabId),
+                isShared = entity?.isShared ?: false,
+                sharedWithUids = entity?.sharedWithUids.orEmpty(),
+                count = count
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val orderedCustomLists: StateFlow<List<CustomListEntity>> = combine(
+        preferences,
+        _optimisticTabOrder,
+        customLists
+    ) { prefs, optimisticOrder, custom ->
+        val customByName = custom.associateBy { it.name }
+        val names = custom.map { it.name }
+        val effectiveOrder = optimisticOrder ?: prefs.tabOrder
+        val orderedNames = buildList {
+            effectiveOrder.forEach { id ->
+                if (!BuiltInTabs.isBuiltIn(id) && names.contains(id) && !contains(id)) add(id)
+            }
+            names.forEach { id ->
+                if (!contains(id)) add(id)
+            }
+        }
+        orderedNames.mapNotNull { customByName[it] }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val filteredFilms: StateFlow<List<FilmEntity>> = combine(
+        allFilms,
+        selectedTabId,
+        searchQuery,
+        filterState
+    ) { films, tabId, query, filter ->
+        computeFilmsForTab(films, tabId, query, filter)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    fun computeFilmsForTab(
+        films: List<FilmEntity>,
+        tabId: String,
+        query: String,
+        filter: FilterState
+    ): List<FilmEntity> {
+        val isCustomTab = !BuiltInTabs.isBuiltIn(tabId)
+        val tabFilms = when (tabId) {
+            BuiltInTabs.WATCHLIST_ID -> films.filter { it.isPersonal && !it.isWatched }
+            BuiltInTabs.WATCHED_ID -> films.filter { it.isPersonal && it.isWatched }
+            BuiltInTabs.REWATCH_ID -> films.filter { it.isPersonal && it.isWatched && it.isRewatch }
+            else -> films.filter { it.customLists.contains(tabId) }
+        }
+        val sorted = applySearchFilterAndSort(tabFilms, query, filter)
+        return if (isCustomTab) {
+            val (watched, unwatched) = sorted.partition { it.isWatched }
+            unwatched + watched
+        } else {
+            sorted
+        }
+    }
+
+    private val _selectedSearchFolder = MutableStateFlow<String?>(null)
+    val selectedSearchFolder: StateFlow<String?> = _selectedSearchFolder.asStateFlow()
+
+    // --- Unified Library + Inline IMDb Search & Collections ---
+    private val _inlineImdbState = MutableStateFlow(TmdbSearchUiState())
+    val inlineImdbState: StateFlow<TmdbSearchUiState> = _inlineImdbState.asStateFlow()
+
+    val inlineImdbResults: StateFlow<List<TmdbSearchResult>> = combine(
+        inlineImdbState,
+        allFilmIds
+    ) { state, libIds ->
+        state.results.filterNot { libIds.contains(it.compositeId) }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _collectionDetailsMap = MutableStateFlow<Map<Int, TmdbCollectionDetails>>(emptyMap())
+    val collectionDetailsMap: StateFlow<Map<Int, TmdbCollectionDetails>> = _collectionDetailsMap.asStateFlow()
+
+    val filteredImdbCollections: StateFlow<List<TmdbCollectionSearchResult>> = combine(
+        inlineImdbState,
+        collectionDetailsMap,
+        allFilmIds
+    ) { state, detailsMap, libIds ->
+        state.collections.filter { col ->
+            val details = detailsMap[col.collectionId]
+            if (details == null) {
+                true
+            } else {
+                // Exclude single-item collections or collections where all parts are already in library
+                details.parts.size >= 2 && details.parts.any { !libIds.contains(it.compositeId) }
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _loadingCollectionIds = MutableStateFlow<Set<Int>>(emptySet())
+    val loadingCollectionIds: StateFlow<Set<Int>> = _loadingCollectionIds.asStateFlow()
+
+    private val _addingCollectionIds = MutableStateFlow<Set<Int>>(emptySet())
+    val addingCollectionIds: StateFlow<Set<Int>> = _addingCollectionIds.asStateFlow()
+
+    // --- «Не в бібліотеці» TMDB Discover Mode ---
+    private val _discoverState = MutableStateFlow(DiscoverUiState())
+    val discoverState: StateFlow<DiscoverUiState> = _discoverState.asStateFlow()
+
+    val discoverResults: StateFlow<List<TmdbSearchResult>> = combine(
+        discoverState,
+        allFilms
+    ) { state, films ->
+        val personalFilms = films.filter { it.isPersonal }
+        val libCompositeIds = personalFilms.map { it.id }.toSet()
+        val libTmdbIds = personalFilms.map { it.tmdbId }.toSet()
+        state.results.filterNot { item ->
+            libCompositeIds.contains(item.compositeId) || libTmdbIds.contains(item.tmdbId)
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    // --- Manual IMDb/TMDB Search ---
+    private val _tmdbSearchState = MutableStateFlow(TmdbSearchUiState())
+    val tmdbSearchState: StateFlow<TmdbSearchUiState> = _tmdbSearchState.asStateFlow()
+    private val _tmdbQueryInput = MutableStateFlow("")
+
+    // --- Bulk Import ---
+    private val _bulkImportState = MutableStateFlow(BulkImportUiState())
+    val bulkImportState: StateFlow<BulkImportUiState> = _bulkImportState.asStateFlow()
+
+    // --- Gemini List Assistant ---
+    private val _geminiAssistantState = MutableStateFlow(GeminiAssistantUiState())
+    val geminiAssistantState: StateFlow<GeminiAssistantUiState> = _geminiAssistantState.asStateFlow()
+
+    // --- OTA Updates ---
+    private val _otaState = MutableStateFlow(OtaUpdateUiState())
+    val otaState: StateFlow<OtaUpdateUiState> = _otaState.asStateFlow()
+    private var startupOtaCheckDone = false
+
+    init {
+        // Unified search bar inline IMDb + parallel TMDB Collections lookup (450ms debounce, >= 2 chars)
+        viewModelScope.launch {
+            _searchQuery
+                .map { it.trim() }
+                .debounce(450L)
+                .distinctUntilChanged()
+                .collect { q ->
+                    if (q.length < 2) {
+                        _inlineImdbState.value = TmdbSearchUiState()
+                        return@collect
+                    }
+                    _inlineImdbState.update { it.copy(query = q, isLoading = true, error = null) }
+                    val (mediaRes, collectionsRes) = coroutineScope {
+                        val mDeferred = async { repository.searchTmdb(q) }
+                        val cDeferred = async { repository.searchTmdbCollections(q) }
+                        mDeferred.await() to cDeferred.await()
+                    }
+                    // Discard stale response if user already changed query
+                    if (_searchQuery.value.trim() != q) return@collect
+                    val collections = collectionsRes.getOrDefault(emptyList())
+                    mediaRes.fold(
+                        onSuccess = { list ->
+                            _inlineImdbState.update {
+                                it.copy(
+                                    query = q,
+                                    results = list,
+                                    collections = collections,
+                                    isLoading = false,
+                                    error = null
+                                )
+                            }
+                        },
+                        onFailure = { err ->
+                            _inlineImdbState.update {
+                                it.copy(
+                                    query = q,
+                                    results = emptyList(),
+                                    collections = collections,
+                                    isLoading = false,
+                                    error = err.message
+                                )
+                            }
+                        }
+                    )
+                }
+        }
+
+        // «Не в бібліотеці» TMDB Discover observer
+        viewModelScope.launch {
+            _filterState
+                .debounce(250L)
+                .distinctUntilChanged()
+                .collect { filter ->
+                    if (!filter.notInLibraryMode) {
+                        _discoverState.value = DiscoverUiState()
+                        return@collect
+                    }
+                    _discoverState.update { it.copy(isLoading = true, error = null) }
+                    val genreId = resolveTmdbGenreId(filter.selectedGenre, allFilms.value)
+                    val query = TmdbDiscoverQuery(
+                        categories = filter.selectedCategories,
+                        genreId = genreId,
+                        year = filter.selectedYear,
+                        minRating = filter.minImdb,
+                        sortField = filter.sortField,
+                        sortDirection = filter.sortDirection
+                    )
+                    val res = repository.discoverTmdbMedia(query)
+                    if (!_filterState.value.notInLibraryMode) return@collect
+                    res.fold(
+                        onSuccess = { list ->
+                            _discoverState.value = DiscoverUiState(results = list, isLoading = false, error = null)
+                        },
+                        onFailure = { err ->
+                            _discoverState.value = DiscoverUiState(
+                                results = emptyList(),
+                                isLoading = false,
+                                error = err.message ?: "Помилка пошуку нових фільмів"
+                            )
+                        }
+                    )
+                }
+        }
+
+        viewModelScope.launch {
+            _tmdbQueryInput
+                .debounce(350L)
+                .distinctUntilChanged()
+                .collect { q ->
+                    if (q.isBlank()) {
+                        _tmdbSearchState.update {
+                            it.copy(results = emptyList(), isLoading = false, error = null)
+                        }
+                        return@collect
+                    }
+                    _tmdbSearchState.update { it.copy(isLoading = true, error = null) }
+                    val res = repository.searchTmdb(q)
+                    res.fold(
+                        onSuccess = { list ->
+                            _tmdbSearchState.update {
+                                it.copy(results = list, isLoading = false, error = null)
+                            }
+                        },
+                        onFailure = { err ->
+                            _tmdbSearchState.update {
+                                it.copy(
+                                    results = emptyList(),
+                                    isLoading = false,
+                                    error = err.message ?: "Помилка пошуку IMDb"
+                                )
+                            }
+                        }
+                    )
+                }
+        }
+    }
+
+    private fun applySearchFilterAndSort(
+        source: List<FilmEntity>,
+        query: String,
+        filter: FilterState
+    ): List<FilmEntity> {
+        val q = query.trim().lowercase()
+        val filtered = source.filter { film ->
+            val matchesQuery = if (q.isEmpty()) true else {
+                film.titleUk.lowercase().contains(q) ||
+                    film.originalTitle.lowercase().contains(q) ||
+                    film.overview.lowercase().contains(q) ||
+                    film.genres.any { it.lowercase().contains(q) } ||
+                    (film.year?.toString()?.contains(q) == true)
+            }
+            if (!matchesQuery) return@filter false
+
+            if (filter.selectedCategories.isNotEmpty() &&
+                !filter.selectedCategories.contains(film.mediaCategory)
+            ) return@filter false
+
+            if (filter.selectedGenre != null &&
+                film.genres.none { it.equals(filter.selectedGenre, ignoreCase = true) }
+            ) return@filter false
+
+            if (filter.selectedCountry != null &&
+                film.countries.none {
+                    Formatters.localizeCountry(it).equals(filter.selectedCountry, ignoreCase = true)
+                }
+            ) return@filter false
+
+            if (filter.selectedYear != null && film.year != filter.selectedYear) {
+                return@filter false
+            }
+
+            if (filter.minImdb != null) {
+                val r = film.displayRating ?: return@filter false
+                if (r < filter.minImdb) return@filter false
+            }
+
+            true
+        }
+
+        val comparator = when (filter.sortField) {
+            SortField.DATE_ADDED -> compareBy<FilmEntity> { it.addedAt }
+            SortField.IMDB -> compareBy<FilmEntity> { it.displayRating ?: -1.0 }
+            SortField.YEAR -> compareBy<FilmEntity> { it.year ?: 0 }
+            SortField.TITLE -> Comparator<FilmEntity> { a, b ->
+                ukCollator.compare(a.titleUk, b.titleUk)
+            }
+        }
+
+        return if (filter.sortDirection == SortDirection.DESC) {
+            filtered.sortedWith(comparator.reversed())
+        } else {
+            filtered.sortedWith(comparator)
+        }
+    }
+
+    fun filmsForGenre(genreName: String): List<FilmEntity> =
+        allFilms.value
+            .filter { film -> film.genres.any { it.equals(genreName, ignoreCase = true) } }
+            .sortedByDescending { it.addedAt }
+
+    // --- Tab & Search & Filter Controls ---
+
+    fun selectTab(tabId: String) {
+        _selectedTabId.value = tabId
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+        if (query.trim().length < 2) {
+            _inlineImdbState.value = TmdbSearchUiState()
+        }
+    }
+
+    fun toggleFilterPanel() {
+        _filterPanelExpanded.update { !it }
+    }
+
+    fun selectSortField(field: SortField) {
+        _filterState.update { current ->
+            if (current.sortField == field) {
+                current.copy(sortDirection = current.sortDirection.toggle())
+            } else {
+                val defaultDir = if (field == SortField.TITLE) SortDirection.ASC else SortDirection.DESC
+                current.copy(sortField = field, sortDirection = defaultDir)
+            }
+        }
+    }
+
+    fun toggleCategory(category: MediaCategory) {
+        _filterState.update { current ->
+            val next = if (current.selectedCategories.contains(category)) {
+                current.selectedCategories - category
+            } else {
+                current.selectedCategories + category
+            }
+            current.copy(selectedCategories = next)
+        }
+    }
+
+    fun setGenreFilter(genre: String?) {
+        _filterState.update { it.copy(selectedGenre = genre) }
+    }
+
+    fun setCountryFilter(country: String?) {
+        _filterState.update { it.copy(selectedCountry = country) }
+    }
+
+    fun setYearFilter(year: Int?) {
+        _filterState.update { it.copy(selectedYear = year) }
+    }
+
+    fun setMinImdbFilter(minRating: Double?) {
+        _filterState.update { it.copy(minImdb = minRating) }
+    }
+
+    fun toggleNotInLibraryMode() {
+        _filterState.update { it.copy(notInLibraryMode = !it.notInLibraryMode) }
+    }
+
+    fun resetFilters() {
+        _filterState.update {
+            it.copy(
+                selectedCategories = emptySet(),
+                selectedGenre = null,
+                selectedCountry = null,
+                selectedYear = null,
+                minImdb = null,
+                notInLibraryMode = false
+            )
+        }
+    }
+
+    /**
+     * Groups 2+ movies sharing the same TMDB [FilmEntity.collectionId] into a chronological [LibraryDisplayItem.Stack]
+     * at the first film's position in the current sort order.
+     */
+    fun groupFilmsWithStacks(films: List<FilmEntity>): List<LibraryDisplayItem> {
+        val groupedByCol = mutableMapOf<Int, MutableList<Pair<Int, FilmEntity>>>()
+        films.forEachIndexed { idx, film ->
+            val cid = film.collectionId
+            if (cid != null && cid > 0) {
+                groupedByCol.getOrPut(cid) { mutableListOf() }.add(idx to film)
+            }
+        }
+        val emittedCollections = mutableSetOf<Int>()
+        val result = mutableListOf<LibraryDisplayItem>()
+
+        films.forEachIndexed { idx, film ->
+            val cid = film.collectionId
+            val bucket = if (cid != null) groupedByCol[cid] else null
+            if (cid != null && bucket != null && bucket.size >= 2) {
+                if (emittedCollections.add(cid)) {
+                    val chronological = bucket.sortedWith(
+                        compareBy<Pair<Int, FilmEntity>> { it.second.year ?: Int.MAX_VALUE }
+                            .thenBy { it.second.tmdbId }
+                    )
+                    val colName = chronological.firstNotNullOfOrNull { it.second.collectionName?.takeIf { n -> n.isNotBlank() } }
+                        ?: chronological.first().second.titleUk
+                    result.add(
+                        LibraryDisplayItem.Stack(
+                            collectionId = cid,
+                            collectionName = colName,
+                            films = chronological.map { it.second },
+                            flatIndices = chronological.map { it.first }
+                        )
+                    )
+                }
+            } else {
+                result.add(LibraryDisplayItem.Single(film = film, flatIndex = idx))
+            }
+        }
+        return result
+    }
+
+    fun loadCollectionDetails(collectionId: Int) {
+        if (_collectionDetailsMap.value.containsKey(collectionId)) return
+        if (_loadingCollectionIds.value.contains(collectionId)) return
+        viewModelScope.launch {
+            _loadingCollectionIds.update { it + collectionId }
+            val res = repository.fetchCollectionDetails(collectionId)
+            res.onSuccess { details ->
+                _collectionDetailsMap.update { it + (collectionId to details) }
+            }
+            _loadingCollectionIds.update { it - collectionId }
+        }
+    }
+
+    fun addEntireCollection(
+        collectionId: Int,
+        customLists: List<String> = emptyList(),
+        onDone: (addedCount: Int) -> Unit = {}
+    ) {
+        if (_addingCollectionIds.value.contains(collectionId)) return
+        viewModelScope.launch {
+            _addingCollectionIds.update { it + collectionId }
+            var added = 0
+            val details = _collectionDetailsMap.value[collectionId]
+                ?: repository.fetchCollectionDetails(collectionId).getOrNull()?.also { d ->
+                    _collectionDetailsMap.update { it + (collectionId to d) }
+                }
+            if (details != null) {
+                val existingIds = allFilmIds.value
+                details.parts.forEach { part ->
+                    if (!existingIds.contains(part.compositeId)) {
+                        val res = repository.addFilmFromTmdb(
+                            tmdbId = part.tmdbId,
+                            mediaType = part.mediaType,
+                            isWatched = false,
+                            isRewatch = false,
+                            customLists = customLists
+                        )
+                        if (res.isSuccess) added++
+                    }
+                }
+            }
+            _addingCollectionIds.update { it - collectionId }
+            onDone(added)
+        }
+    }
+
+    // --- Lightweight Local JSON Backup & Auto-Backup ---
+
+    suspend fun exportBackupJson(): String = repository.exportBackupJson()
+
+    fun getAutoBackupInfo(): AutoBackupInfo? = repository.getAutoBackupInfo()
+
+    fun restoreBackupFromJson(
+        rawJson: String,
+        onResult: (Result<BackupRestoreSummary>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.restoreBackupFromJson(rawJson)
+            onResult(res)
+        }
+    }
+
+    fun restoreFromAutoBackup(
+        onResult: (Result<BackupRestoreSummary>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.restoreFromAutoBackup()
+            onResult(res)
+        }
+    }
+
+    private fun resolveTmdbGenreId(genreName: String?, films: List<FilmEntity>): Int? {
+        val target = genreName?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        // 1. Check exact mapping from existing library films' genres + genreIds
+        films.forEach { film ->
+            val count = minOf(film.genres.size, film.genreIds.size)
+            for (i in 0 until count) {
+                if (film.genres[i].equals(target, ignoreCase = true)) {
+                    return film.genreIds[i]
+                }
+            }
+        }
+        // 2. Fallback Ukrainian TMDB genre dictionary
+        val lower = target.lowercase()
+        return when {
+            lower.contains("бойовик") || lower.contains("екшн") -> 28
+            lower.contains("пригод") -> 12
+            lower.contains("мульт") || lower.contains("анімац") -> 16
+            lower.contains("комед") -> 35
+            lower.contains("кримінал") -> 80
+            lower.contains("документал") -> 99
+            lower.contains("драм") -> 18
+            lower.contains("сімейн") -> 10751
+            lower.contains("фентезі") -> 14
+            lower.contains("істор") -> 36
+            lower.contains("жахи") -> 27
+            lower.contains("музик") -> 10402
+            lower.contains("детектив") -> 9648
+            lower.contains("мелодрам") || lower.contains("романт") -> 10749
+            lower.contains("фантаст") -> 878
+            lower.contains("трилер") -> 53
+            lower.contains("військ") || lower.contains("воєн") -> 10752
+            lower.contains("вестерн") -> 37
+            else -> null
+        }
+    }
+
+    /**
+     * Synchronously swaps custom/shared tabs during drag-and-drop (built-in tabs stay pinned at 0..pinnedCount-1).
+     * Call [commitTabOrder] upon drop to persist to DataStore & Firestore cleanly.
+     */
+    fun reorderAllTabs(fromIndex: Int, toIndex: Int) {
+        val pinnedCount = BuiltInTabs.defaultOrder.size
+        val current = orderedTabs.value.map { it.id }.toMutableList()
+        if (fromIndex < pinnedCount || toIndex < pinnedCount) return
+        if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
+        val moved = current.removeAt(fromIndex)
+        current.add(toIndex, moved)
+        _optimisticTabOrder.value = current
+    }
+
+    fun commitTabOrder() {
+        val order = _optimisticTabOrder.value ?: orderedTabs.value.map { it.id }
+        viewModelScope.launch {
+            repository.saveTabOrder(order)
+            _optimisticTabOrder.value = null
+        }
+    }
+
+    fun reorderCustomLists(fromIndex: Int, toIndex: Int) {
+        val current = orderedCustomLists.value.map { it.name }.toMutableList()
+        if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
+        val moved = current.removeAt(fromIndex)
+        current.add(toIndex, moved)
+        val fullOrder = BuiltInTabs.defaultOrder + current
+        _optimisticTabOrder.value = fullOrder
+        viewModelScope.launch {
+            repository.saveTabOrder(fullOrder)
+            _optimisticTabOrder.value = null
+        }
+    }
+
+    // --- Film Mutations ---
+
+    fun toggleWatched(
+        film: FilmEntity,
+        onToggled: (previousFilm: FilmEntity, updatedFilm: FilmEntity) -> Unit = { _, _ -> }
+    ) {
+        viewModelScope.launch {
+            val updated = repository.toggleWatched(film)
+            onToggled(film, updated)
+        }
+    }
+
+    fun restoreFilm(film: FilmEntity) {
+        viewModelScope.launch {
+            repository.restoreFilm(film)
+        }
+    }
+
+    fun restoreFilms(films: List<FilmEntity>) {
+        if (films.isEmpty()) return
+        viewModelScope.launch {
+            repository.restoreFilms(films)
+        }
+    }
+
+    fun toggleRewatch(film: FilmEntity) {
+        viewModelScope.launch {
+            repository.toggleRewatch(film)
+        }
+    }
+
+    fun updateFilmLists(film: FilmEntity, newLists: List<String>) {
+        viewModelScope.launch {
+            repository.updateFilmLists(film, newLists)
+        }
+    }
+
+    fun deleteFilm(film: FilmEntity) {
+        viewModelScope.launch {
+            repository.deleteFilm(film)
+        }
+    }
+
+    fun deleteFilms(films: List<FilmEntity>) {
+        if (films.isEmpty()) return
+        viewModelScope.launch {
+            repository.deleteFilms(films)
+        }
+    }
+
+    suspend fun resolveTrailerKey(film: FilmEntity): String? = repository.resolveTrailerKey(film)
+
+    suspend fun testGeminiConnection(): Result<String> = repository.testGeminiConnection()
+
+    suspend fun searchStreamingLinks(
+        titleUk: String,
+        originalTitle: String?,
+        year: Int?
+    ): List<StreamingSearchResult> = repository.searchStreamingLinks(titleUk, originalTitle, year)
+
+    fun checkForOtaUpdateSilentlyOnce() {
+        if (startupOtaCheckDone) return
+        startupOtaCheckDone = true
+        viewModelScope.launch {
+            val res = repository.checkForOtaUpdate()
+            res.onSuccess { release ->
+                if (release != null) {
+                    _otaState.update { it.copy(availableRelease = release, error = null) }
+                }
+            }
+        }
+    }
+
+    fun checkForOtaUpdateManual(onStatusMessage: (String) -> Unit) {
+        if (_otaState.value.isChecking || _otaState.value.isDownloading) return
+        viewModelScope.launch {
+            _otaState.update { it.copy(isChecking = true, error = null) }
+            val res = repository.checkForOtaUpdate()
+            res.fold(
+                onSuccess = { release ->
+                    _otaState.update {
+                        it.copy(
+                            isChecking = false,
+                            availableRelease = release,
+                            error = null
+                        )
+                    }
+                    if (release == null) {
+                        onStatusMessage("У вас встановлена найновіша версія (${BuildConfig.APP_VERSION_NAME})")
+                    }
+                },
+                onFailure = { err ->
+                    _otaState.update { it.copy(isChecking = false) }
+                    onStatusMessage(err.message ?: "Не вдалося перевірити оновлення")
+                }
+            )
+        }
+    }
+
+    fun dismissOtaDialog() {
+        if (_otaState.value.isDownloading) return
+        _otaState.update { it.copy(availableRelease = null, error = null, downloadProgress = 0) }
+    }
+
+    fun downloadAndInstallOtaUpdate(context: android.content.Context) {
+        val release = _otaState.value.availableRelease ?: return
+        if (_otaState.value.isDownloading) return
+        viewModelScope.launch {
+            _otaState.update { it.copy(isDownloading = true, downloadProgress = 0, error = null) }
+            val dlRes = repository.downloadOtaApk(release) { pct ->
+                _otaState.update { it.copy(downloadProgress = pct) }
+            }
+            dlRes.fold(
+                onSuccess = { apkFile ->
+                    _otaState.update { it.copy(isDownloading = false, downloadProgress = 100) }
+                    val installRes = OtaUpdateManager.launchPackageInstaller(context, apkFile)
+                    if (installRes.isFailure) {
+                        _otaState.update {
+                            it.copy(
+                                error = installRes.exceptionOrNull()?.message
+                                    ?: "Не вдалося відкрити інсталятор APK"
+                            )
+                        }
+                    } else {
+                        _otaState.update { it.copy(availableRelease = null) }
+                    }
+                },
+                onFailure = { err ->
+                    _otaState.update {
+                        it.copy(
+                            isDownloading = false,
+                            error = err.message ?: "Помилка завантаження оновлення"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    suspend fun translateFilmOverview(film: FilmEntity): Result<FilmEntity> {
+        val res = repository.translateFilmOverview(film)
+        res.onSuccess { updated ->
+            if (_transientFilm.value?.id == updated.id) {
+                _transientFilm.value = updated
+            }
+        }
+        return res
+    }
+
+    // --- In-App Sharing, Notifications & Deep Links ---
+
+    suspend fun sendRecommendation(recipientUid: String, film: FilmEntity): Result<Unit> =
+        repository.sendRecommendation(recipientUid, film)
+
+    fun markNotificationRead(notificationId: String) {
+        viewModelScope.launch {
+            repository.markNotificationRead(notificationId)
+        }
+    }
+
+    fun thankForRecommendation(
+        notification: FilmNotification,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.thankForRecommendation(notification)
+            onResult(res)
+        }
+    }
+
+    fun deleteNotification(notificationId: String) {
+        viewModelScope.launch {
+            repository.deleteNotification(notificationId)
+        }
+    }
+
+    fun clearAllNotifications(onResult: (Result<Unit>) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = repository.clearAllNotifications()
+            onResult(res)
+        }
+    }
+
+    fun openExternalFilm(
+        tmdbId: Int,
+        mediaType: String,
+        preselectedLists: List<String> = emptyList(),
+        onReady: (filmId: String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            _isOpeningExternalFilm.value = true
+            val res = repository.getOrFetchFilmForView(tmdbId, mediaType, preselectedLists)
+            _isOpeningExternalFilm.value = false
+            res.fold(
+                onSuccess = { (film, inLibrary) ->
+                    _transientFilm.value = if (inLibrary) null else film
+                    onReady(film.id)
+                },
+                onFailure = { err ->
+                    onError(err.message ?: "Не вдалося відкрити фільм")
+                }
+            )
+        }
+    }
+
+    fun saveTransientFilmToLibrary(
+        film: FilmEntity,
+        customLists: List<String> = film.customLists,
+        onSaved: (FilmEntity) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val saved = repository.saveTransientFilm(film, customLists)
+            _transientFilm.value = null
+            onSaved(saved)
+        }
+    }
+
+    // --- Custom & Shared Lists ---
+
+    fun createCustomList(
+        name: String,
+        isShared: Boolean = false,
+        sharedWithUids: List<String> = emptyList(),
+        onDone: (Result<Unit>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val trimmed = name.trim()
+            if (trimmed.isEmpty()) {
+                onDone(Result.failure(IllegalArgumentException("Введіть назву списку")))
+                return@launch
+            }
+            if (customLists.value.any { it.name.equals(trimmed, ignoreCase = true) }) {
+                onDone(Result.failure(IllegalArgumentException("Список з такою назвою вже існує")))
+                return@launch
+            }
+            repository.ensureCustomListExists(
+                name = trimmed,
+                isShared = isShared,
+                sharedWithUids = sharedWithUids
+            )
+            onDone(Result.success(Unit))
+        }
+    }
+
+    fun updateCustomListSharing(name: String, isShared: Boolean, sharedWithUids: List<String>) {
+        viewModelScope.launch {
+            repository.updateCustomListSharing(name, isShared, sharedWithUids)
+        }
+    }
+
+    fun resetWatchedInList(listName: String, onDone: (Int) -> Unit = {}) {
+        viewModelScope.launch {
+            val count = repository.resetWatchedInList(listName)
+            onDone(count)
+        }
+    }
+
+    fun renameCustomList(oldName: String, newName: String, onDone: (Result<Unit>) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = repository.renameCustomList(oldName, newName)
+            if (res.isSuccess && _selectedTabId.value == oldName) {
+                _selectedTabId.value = newName.trim()
+            }
+            onDone(res)
+        }
+    }
+
+    fun deleteCustomList(name: String) {
+        viewModelScope.launch {
+            if (_selectedTabId.value == name) {
+                val fallbackFirst = orderedTabs.value.firstOrNull { it.id != name }?.id
+                    ?: BuiltInTabs.WATCHLIST_ID
+                _selectedTabId.value = fallbackFirst
+            }
+            repository.deleteCustomList(name)
+        }
+    }
+
+    // --- Auth & Firebase & Universal Config ---
+
+    suspend fun signIn(email: String, password: String): Result<Unit> =
+        repository.signIn(email, password)
+
+    fun signOut() {
+        _previewPreferences.value = null
+        _selectedTabId.value = BuiltInTabs.WATCHLIST_ID
+        viewModelScope.launch {
+            repository.signOut()
+        }
+    }
+
+    fun clearPersonalLibrary(onResult: (Result<Unit>) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = repository.clearPersonalLibrary()
+            if (res.isSuccess) {
+                val activeId = _selectedTabId.value
+                val isSharedTab = customLists.value.any { it.name == activeId && it.isShared }
+                if (!BuiltInTabs.isBuiltIn(activeId) && !isSharedTab) {
+                    _selectedTabId.value = BuiltInTabs.WATCHLIST_ID
+                }
+            }
+            onResult(res)
+        }
+    }
+
+    suspend fun configureCustomFirebase(config: FirebaseCustomConfig): Result<Unit> =
+        repository.configureCustomFirebase(config)
+
+    suspend fun applyUniversalConfig(config: UniversalConfigImport): Result<UniversalConfigImport> =
+        repository.applyUniversalConfig(config)
+
+    fun getActiveFirebaseConfig(): FirebaseCustomConfig? =
+        savedPreferences.value.customFirebaseConfig ?: repository.firebaseManager.currentConfig()
+
+    // --- Settings Live Preview + Save / Cancel / Reset ---
+
+    fun updateSettingsPreview(transform: (UserPreferences) -> UserPreferences) {
+        val base = _previewPreferences.value ?: savedPreferences.value
+        val next = transform(base)
+        _previewPreferences.value = if (hasEditableDiff(savedPreferences.value, next)) next else null
+    }
+
+    fun cancelSettingsPreview() {
+        _previewPreferences.value = null
+    }
+
+    fun commitSettingsPreview(onDone: () -> Unit = {}) {
+        val draft = _previewPreferences.value ?: return
+        viewModelScope.launch {
+            repository.commitEditableSettings(draft)
+            _previewPreferences.value = null
+            onDone()
+        }
+    }
+
+    fun applyCustomAccentColorImmediately(argb: Long) {
+        viewModelScope.launch {
+            repository.saveCustomAccentColorImmediate(argb)
+            // Keep any other unsaved edits in preview while syncing the saved custom accent color
+            _previewPreferences.update { current ->
+                current?.copy(
+                    colorPalette = ua.kinoteka.app.data.model.ColorPalette.CUSTOM,
+                    customAccentColorArgb = argb
+                )?.takeIf {
+                    hasEditableDiff(
+                        savedPreferences.value.copy(
+                            colorPalette = ua.kinoteka.app.data.model.ColorPalette.CUSTOM,
+                            customAccentColorArgb = argb
+                        ),
+                        it
+                    )
+                }
+            }
+        }
+    }
+
+    fun resetAppearanceToDefaults(onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.resetAppearanceSettings()
+            // Preserve any unsaved non-appearance edits (displayName / API keys), reset appearance in preview too
+            _previewPreferences.update { current ->
+                current?.copy(
+                    themeMode = ua.kinoteka.app.data.model.ThemeMode.SYSTEM,
+                    colorPalette = ua.kinoteka.app.data.model.ColorPalette.SKY_BLUE,
+                    customAccentColorArgb = UserPreferences.DEFAULT_ACCENT_COLOR_ARGB,
+                    shelfColumns = UserPreferences.DEFAULT_SHELF_COLUMNS,
+                    listDensity = ua.kinoteka.app.data.model.ListDensity.NORMAL
+                )?.takeIf { hasEditableDiff(savedPreferences.value, it) }
+            }
+            onDone()
+        }
+    }
+
+    fun hasEditableDiff(saved: UserPreferences, current: UserPreferences): Boolean =
+        saved.displayName.trim() != current.displayName.trim() ||
+            saved.themeMode != current.themeMode ||
+            saved.colorPalette != current.colorPalette ||
+            saved.customAccentColorArgb != current.customAccentColorArgb ||
+            saved.shelfColumns != current.shelfColumns ||
+            saved.listDensity != current.listDensity ||
+            saved.tmdbApiKeyOverride.trim() != current.tmdbApiKeyOverride.trim() ||
+            saved.omdbApiKeyOverride.trim() != current.omdbApiKeyOverride.trim() ||
+            saved.geminiApiKeyOverride.trim() != current.geminiApiKeyOverride.trim()
+
+    fun toggleViewMode() {
+        val next = if (preferences.value.viewMode == ViewMode.LIST) ViewMode.SHELF else ViewMode.LIST
+        viewModelScope.launch { repository.preferencesRepository.setViewMode(next) }
+    }
+
+    // --- Notifications & Do Not Disturb Schedule ---
+
+    fun setDndEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.preferencesRepository.setDndEnabled(enabled)
+        }
+    }
+
+    fun setDndStartTime(hour: Int, minute: Int) {
+        viewModelScope.launch {
+            repository.preferencesRepository.setDndStartTime(hour, minute)
+        }
+    }
+
+    fun setDndEndTime(hour: Int, minute: Int) {
+        viewModelScope.launch {
+            repository.preferencesRepository.setDndEndTime(hour, minute)
+        }
+    }
+
+    fun setDndSilentNotifications(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.preferencesRepository.setDndSilentNotifications(enabled)
+        }
+    }
+
+    fun setReleaseNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setReleaseNotificationsEnabled(enabled)
+        }
+    }
+
+    fun setShowGeminiTabButton(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.preferencesRepository.setShowGeminiTabButton(enabled)
+        }
+    }
+
+    // --- Gemini List Assistant ---
+
+    fun resetGeminiAssistantState() {
+        _geminiAssistantState.value = GeminiAssistantUiState()
+    }
+
+    fun clearGeminiAutoSortSuggestions() {
+        _geminiAssistantState.update { it.copy(autoSortSuggestions = null) }
+    }
+
+    fun runGeminiFillList(userPrompt: String, targetFolder: String?) {
+        viewModelScope.launch {
+            _geminiAssistantState.value = GeminiAssistantUiState(
+                isLoading = true,
+                progressText = "Запит до Gemini..."
+            )
+            val res = repository.fillListWithGemini(
+                userPrompt = userPrompt,
+                targetFolder = targetFolder
+            ) { current, total, text ->
+                _geminiAssistantState.update {
+                    it.copy(
+                        isLoading = true,
+                        progressCurrent = current,
+                        progressTotal = total,
+                        progressText = text
+                    )
+                }
+            }
+            res.fold(
+                onSuccess = { summary ->
+                    _geminiAssistantState.value = GeminiAssistantUiState(
+                        isLoading = false,
+                        fillSummary = summary
+                    )
+                },
+                onFailure = { err ->
+                    _geminiAssistantState.value = GeminiAssistantUiState(
+                        isLoading = false,
+                        error = err.message ?: "Помилка запиту Gemini"
+                    )
+                }
+            )
+        }
+    }
+
+    fun runGeminiAutoSort() {
+        viewModelScope.launch {
+            val tabNames = orderedCustomLists.value.map { it.name }
+            if (tabNames.isEmpty()) {
+                _geminiAssistantState.value = GeminiAssistantUiState(
+                    isLoading = false,
+                    error = "Спочатку створіть хоча б один власний або спільний список."
+                )
+                return@launch
+            }
+            val films = allFilms.value.filter { it.isPersonal }
+            if (films.isEmpty()) {
+                _geminiAssistantState.value = GeminiAssistantUiState(
+                    isLoading = false,
+                    error = "У вашій бібліотеці поки немає фільмів для сортування."
+                )
+                return@launch
+            }
+
+            _geminiAssistantState.value = GeminiAssistantUiState(
+                isLoading = true,
+                progressText = "Gemini аналізує ${films.size} стрічок..."
+            )
+            val res = repository.suggestAutoSortWithGemini(tabNames, films)
+            res.fold(
+                onSuccess = { mapping ->
+                    if (mapping.isEmpty()) {
+                        _geminiAssistantState.value = GeminiAssistantUiState(
+                            isLoading = false,
+                            error = "Gemini не знайшов нових відповідностей для наявних списків."
+                        )
+                    } else {
+                        _geminiAssistantState.value = GeminiAssistantUiState(
+                            isLoading = false,
+                            autoSortSuggestions = mapping
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _geminiAssistantState.value = GeminiAssistantUiState(
+                        isLoading = false,
+                        error = err.message ?: "Помилка автосортування Gemini"
+                    )
+                }
+            )
+        }
+    }
+
+    fun applyGeminiAutoSort(
+        selectedAssignments: Map<String, List<String>>,
+        onDone: (updatedCount: Int) -> Unit
+    ) {
+        viewModelScope.launch {
+            val count = repository.applyAutoSortAssignments(selectedAssignments)
+            _geminiAssistantState.update { it.copy(autoSortSuggestions = null) }
+            onDone(count)
+        }
+    }
+
+    // --- Manual Search ---
+
+    fun updateTmdbSearchQuery(query: String) {
+        _tmdbSearchState.update { it.copy(query = query) }
+        _tmdbQueryInput.value = query
+    }
+
+    fun setSelectedSearchFolder(folder: String?) {
+        _selectedSearchFolder.value = folder
+    }
+
+    fun clearTmdbSearch() {
+        _tmdbQueryInput.value = ""
+        _tmdbSearchState.value = TmdbSearchUiState()
+        _selectedSearchFolder.value = null
+    }
+
+    fun addFilmFromInlineSearch(
+        result: TmdbSearchResult,
+        customLists: List<String> = emptyList(),
+        onResult: (Result<FilmEntity>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val id = result.compositeId
+            _inlineImdbState.update { it.copy(addingIds = it.addingIds + id) }
+            val res = repository.addFilmFromTmdb(
+                tmdbId = result.tmdbId,
+                mediaType = result.mediaType,
+                isWatched = false,
+                isRewatch = false,
+                customLists = customLists
+            )
+            _inlineImdbState.update { it.copy(addingIds = it.addingIds - id) }
+            onResult(res)
+        }
+    }
+
+    fun addFilmFromSearch(
+        result: TmdbSearchResult,
+        customLists: List<String> = emptyList(),
+        onResult: (Result<FilmEntity>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val id = result.compositeId
+            _tmdbSearchState.update { it.copy(addingIds = it.addingIds + id) }
+            val res = repository.addFilmFromTmdb(
+                tmdbId = result.tmdbId,
+                mediaType = result.mediaType,
+                isWatched = false,
+                isRewatch = false,
+                customLists = customLists
+            )
+            _tmdbSearchState.update { it.copy(addingIds = it.addingIds - id) }
+            onResult(res)
+        }
+    }
+
+    // --- Bulk Import ---
+
+    fun startBulkImport(rawInput: String, extraTargetList: String? = null) {
+        val parsed = BulkImportParser.parse(rawInput)
+        if (parsed.isFailure) {
+            _bulkImportState.value = BulkImportUiState(
+                error = parsed.exceptionOrNull()?.message ?: "Некоректний JSON"
+            )
+            return
+        }
+        val items = parsed.getOrThrow()
+        viewModelScope.launch {
+            _bulkImportState.value = BulkImportUiState(isRunning = true)
+            try {
+                val summary = repository.bulkImport(items, extraTargetList = extraTargetList) { progress ->
+                    _bulkImportState.update { it.copy(progress = progress) }
+                }
+                _bulkImportState.value = BulkImportUiState(
+                    isRunning = false,
+                    summary = summary
+                )
+            } catch (e: Exception) {
+                _bulkImportState.value = BulkImportUiState(
+                    isRunning = false,
+                    error = e.message ?: "Помилка масового імпорту"
+                )
+            }
+        }
+    }
+
+    fun resetBulkImportState() {
+        _bulkImportState.value = BulkImportUiState()
+    }
+
+    class Factory(private val repository: KinotekaRepository) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return MainViewModel(repository) as T
+        }
+    }
+}

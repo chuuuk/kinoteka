@@ -1,0 +1,2715 @@
+package ua.kinoteka.app.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import android.content.Intent
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import ua.kinoteka.app.data.local.FilmEntity
+import ua.kinoteka.app.data.model.AppUser
+import ua.kinoteka.app.data.model.BuiltInTabs
+import ua.kinoteka.app.data.model.FilmNotification
+import ua.kinoteka.app.data.model.TmdbSearchResult
+import ua.kinoteka.app.data.model.ViewMode
+import ua.kinoteka.app.ui.components.ActionBannerModel
+import ua.kinoteka.app.ui.components.FilmListCard
+import ua.kinoteka.app.ui.components.FilmListsBottomSheet
+import ua.kinoteka.app.ui.components.FilmQuickPreviewSheet
+import ua.kinoteka.app.ui.components.FilmShelfCard
+import ua.kinoteka.app.ui.components.GeminiAssistantBottomSheet
+import ua.kinoteka.app.ui.components.GridFastScrollBar
+import ua.kinoteka.app.ui.components.ImdbRatingInline
+import ua.kinoteka.app.ui.components.InlineFilterPanel
+import ua.kinoteka.app.ui.components.InlineImdbCollectionCard
+import ua.kinoteka.app.ui.components.KinotekaActionBannerHost
+import ua.kinoteka.app.ui.components.KinotekaDynamicLogo
+import ua.kinoteka.app.ui.components.LibraryGridStackCard
+import ua.kinoteka.app.ui.components.LibraryListStackCard
+import ua.kinoteka.app.ui.components.LibraryStackBottomSheet
+import ua.kinoteka.app.ui.components.ListFastScrollBar
+import ua.kinoteka.app.ui.components.PosterImage
+import ua.kinoteka.app.ui.components.ReorderableTabRow
+import ua.kinoteka.app.ui.components.ScrollToTopButton
+import ua.kinoteka.app.ui.components.WhereToWatchBottomSheet
+import ua.kinoteka.app.ui.theme.ImdbGold
+import ua.kinoteka.app.ui.viewmodel.LibraryDisplayItem
+import ua.kinoteka.app.ui.viewmodel.LibraryTab
+import ua.kinoteka.app.ui.viewmodel.MainViewModel
+import ua.kinoteka.app.util.Formatters
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+fun MainLibraryScreen(
+    viewModel: MainViewModel,
+    onOpenFilmDetail: (filmIds: List<String>, index: Int, fromPreview: Boolean) -> Unit,
+    onOpenNotificationFilm: (FilmNotification) -> Unit,
+    onOpenGenre: (String) -> Unit,
+    onOpenExternalFilm: (tmdbId: Int, mediaType: String, preselectedLists: List<String>) -> Unit,
+    onOpenSearchTmdb: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val prefs by viewModel.preferences.collectAsState()
+    val tabs by viewModel.orderedTabs.collectAsState()
+    val selectedTabId by viewModel.selectedTabId.collectAsState()
+    val searchQuery by viewModel.searchQuery.collectAsState()
+    val filterExpanded by viewModel.filterPanelExpanded.collectAsState()
+    val filterState by viewModel.filterState.collectAsState()
+    val facets by viewModel.libraryFacets.collectAsState()
+    val allFilms by viewModel.allFilms.collectAsState()
+    val isSyncing by viewModel.isSyncing.collectAsState()
+    val films by viewModel.filteredFilms.collectAsState()
+    val customLists by viewModel.orderedCustomLists.collectAsState()
+    val otherUsers by viewModel.otherRegisteredUsers.collectAsState()
+    val notifications by viewModel.notifications.collectAsState()
+    val unreadCount by viewModel.unreadNotificationsCount.collectAsState()
+    val inlineImdbState by viewModel.inlineImdbState.collectAsState()
+    val inlineImdbResults by viewModel.inlineImdbResults.collectAsState()
+    val filteredImdbCollections by viewModel.filteredImdbCollections.collectAsState()
+    val libraryIds by viewModel.allFilmIds.collectAsState()
+    val collectionDetailsMap by viewModel.collectionDetailsMap.collectAsState()
+    val loadingCollectionIds by viewModel.loadingCollectionIds.collectAsState()
+    val addingCollectionIds by viewModel.addingCollectionIds.collectAsState()
+    val discoverState by viewModel.discoverState.collectAsState()
+    val discoverResults by viewModel.discoverResults.collectAsState()
+    val hasGeminiKey by viewModel.hasGeminiKey.collectAsState()
+    val geminiAssistantState by viewModel.geminiAssistantState.collectAsState()
+
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val haptics = LocalHapticFeedback.current
+    val searchFocusRequester = remember { FocusRequester() }
+    var isSearchFocused by remember { mutableStateOf(false) }
+    var isSearchBarVisible by remember { mutableStateOf(true) }
+
+    val expandedLibraryStacks = remember { mutableStateMapOf<Int, Boolean>() }
+    val expandedImdbCollections = remember { mutableStateMapOf<Int, Boolean>() }
+    var activeGridStackSheet by remember { mutableStateOf<LibraryDisplayItem.Stack?>(null) }
+
+    val isCustomTab = !BuiltInTabs.isBuiltIn(selectedTabId)
+    val watchedInCurrentCustomTab = remember(films, isCustomTab) {
+        if (isCustomTab) films.count { it.isWatched } else 0
+    }
+
+    var activeBanner by remember { mutableStateOf<ActionBannerModel?>(null) }
+    var listsSheetFilmId by remember { mutableStateOf<String?>(null) }
+    var whereToWatchFilm by remember { mutableStateOf<FilmEntity?>(null) }
+    var lastDeletedScrollAnchor by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    val scope = rememberCoroutineScope()
+
+    // Independent vertical scroll states per folder (tabId)
+    val listStates = remember { mutableStateMapOf<String, LazyListState>() }
+    val gridStates = remember { mutableStateMapOf<String, LazyGridState>() }
+
+    // Synchronized HorizontalPager across all folders
+    val initialPage = remember(tabs.isEmpty()) {
+        tabs.indexOfFirst { it.id == selectedTabId }.coerceAtLeast(0)
+    }
+    val pagerState = rememberPagerState(
+        initialPage = initialPage,
+        pageCount = { tabs.size }
+    )
+    var programmaticTargetTabId by remember { mutableStateOf<String?>(null) }
+    var isDraggingTab by remember { mutableStateOf(false) }
+    var isEditMode by remember { mutableStateOf(false) }
+    var pendingEditTabId by remember { mutableStateOf<String?>(null) }
+    var selectedFilmIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val latestTabs by rememberUpdatedState(tabs)
+    val latestSelectedTabId by rememberUpdatedState(selectedTabId)
+
+    fun exitEditMode() {
+        isEditMode = false
+        selectedFilmIds = emptySet()
+    }
+
+    fun toggleFilmSelection(filmId: String) {
+        selectedFilmIds = if (selectedFilmIds.contains(filmId)) {
+            selectedFilmIds - filmId
+        } else {
+            selectedFilmIds + filmId
+        }
+    }
+
+    BackHandler(enabled = isEditMode) {
+        exitEditMode()
+    }
+
+    // Single source of truth for active tab pill highlight: directly tracks pagerState.targetPage
+    // (falling back to currentPage) to eliminate any 1-frame gray flicker mid-swipe.
+    val activeTabIdForHighlight by remember(tabs, pagerState) {
+        derivedStateOf {
+            val targetIdx = pagerState.targetPage.takeIf { it in tabs.indices }
+                ?: pagerState.currentPage.takeIf { it in tabs.indices }
+                ?: 0
+            tabs.getOrNull(targetIdx)?.id ?: latestSelectedTabId
+        }
+    }
+
+    fun scrollToTabById(tabId: String) {
+        if (isEditMode && tabId != selectedTabId) {
+            exitEditMode()
+        }
+        viewModel.selectTab(tabId)
+        val idx = tabs.indexOfFirst { it.id == tabId }
+        if (idx >= 0 && idx != pagerState.currentPage) {
+            programmaticTargetTabId = tabId
+            scope.launch {
+                try {
+                    pagerState.animateScrollToPage(
+                        page = idx,
+                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)
+                    )
+                } finally {
+                    if (programmaticTargetTabId == tabId) {
+                        programmaticTargetTabId = null
+                    }
+                }
+            }
+        }
+    }
+
+    // Two-way sync: User swipe -> ViewModel selectedTabId
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }
+            .distinctUntilChanged()
+            .collect { page ->
+                if (programmaticTargetTabId == null && !isDraggingTab) {
+                    val tab = latestTabs.getOrNull(page)
+                    if (tab != null && tab.id != latestSelectedTabId) {
+                        viewModel.selectTab(tab.id)
+                    }
+                }
+            }
+    }
+
+    // Two-way sync: External selectedTabId / tab list changes (created, renamed, deleted, reordered) -> Pager
+    LaunchedEffect(selectedTabId, tabs, isDraggingTab) {
+        if (tabs.isEmpty() || isDraggingTab) return@LaunchedEffect
+        val targetIdx = tabs.indexOfFirst { it.id == selectedTabId }
+        if (targetIdx < 0) {
+            val fallbackTab = tabs.first()
+            programmaticTargetTabId = fallbackTab.id
+            viewModel.selectTab(fallbackTab.id)
+            try {
+                pagerState.scrollToPage(0)
+            } finally {
+                if (programmaticTargetTabId == fallbackTab.id) {
+                    programmaticTargetTabId = null
+                }
+            }
+            return@LaunchedEffect
+        }
+        if (targetIdx != pagerState.currentPage && !pagerState.isScrollInProgress) {
+            programmaticTargetTabId = selectedTabId
+            try {
+                pagerState.animateScrollToPage(
+                    page = targetIdx,
+                    animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)
+                )
+            } finally {
+                if (programmaticTargetTabId == selectedTabId) {
+                    programmaticTargetTabId = null
+                }
+            }
+        }
+    }
+
+    val activeListState = listStates.getOrPut(selectedTabId) { LazyListState() }
+    val activeGridState = gridStates.getOrPut(selectedTabId) { LazyGridState() }
+
+    val showScrollToTop by remember(prefs.viewMode, activeListState, activeGridState) {
+        derivedStateOf {
+            if (prefs.viewMode == ViewMode.LIST) {
+                activeListState.firstVisibleItemIndex >= 5
+            } else {
+                activeGridState.firstVisibleItemIndex >= 5
+            }
+        }
+    }
+
+    var notificationsPopupOpen by remember { mutableStateOf(false) }
+    var notificationsPopupMounted by remember { mutableStateOf(false) }
+    var activeNotifMenuId by remember { mutableStateOf<String?>(null) }
+    var newlyThankedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    LaunchedEffect(notificationsPopupOpen) {
+        if (notificationsPopupOpen) {
+            notificationsPopupMounted = true
+        } else if (notificationsPopupMounted) {
+            delay(200L)
+            notificationsPopupMounted = false
+        }
+    }
+
+    fun closeNotificationsPopover() {
+        activeNotifMenuId = null
+        notificationsPopupOpen = false
+    }
+    var showQuickCreateListDialog by remember { mutableStateOf(false) }
+    var showGeminiAssistantSheet by remember { mutableStateOf(false) }
+    var shareTargetTab by remember { mutableStateOf<LibraryTab?>(null) }
+    var renameTargetList by remember { mutableStateOf<String?>(null) }
+    var deleteTargetList by remember { mutableStateOf<String?>(null) }
+    var showRefreshListConfirm by remember { mutableStateOf(false) }
+    var quickPreviewFilmId by remember { mutableStateOf<String?>(null) }
+
+    // Smart guard: never collapse search bar while focused, non-empty, or filter active (hidden during multi-select edit mode)
+    val lockSearchBarVisible by rememberUpdatedState(
+        isSearchFocused || searchQuery.isNotBlank() || filterState.hasActiveFilters || filterExpanded
+    )
+    val effectiveSearchBarVisible = !isEditMode && (isSearchBarVisible || lockSearchBarVisible)
+
+    // Switching folder tabs always reveals the Search & Filter bar smoothly, exits edit mode (unless entering via tab menu), and clears stale banner
+    LaunchedEffect(selectedTabId) {
+        isSearchBarVisible = true
+        activeBanner = null
+        if (pendingEditTabId == selectedTabId) {
+            pendingEditTabId = null
+            isEditMode = true
+            selectedFilmIds = emptySet()
+        } else {
+            exitEditMode()
+        }
+    }
+
+    val searchBarNestedScroll = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val dy = available.y
+                if (dy < -12f && !lockSearchBarVisible) {
+                    isSearchBarVisible = false
+                } else if (dy > 10f) {
+                    isSearchBarVisible = true
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    val headerSurfaceColor = lerp(
+        MaterialTheme.colorScheme.surfaceContainer,
+        MaterialTheme.colorScheme.primary,
+        0.04f
+    )
+
+    fun handleToggleWatched(film: FilmEntity) {
+        viewModel.toggleWatched(film) { previous, updated ->
+            activeBanner = if (updated.isWatched) {
+                ActionBannerModel.Watched(previousFilm = previous, updatedFilm = updated)
+            } else {
+                ActionBannerModel.Unwatched(previousFilm = previous, updatedFilm = updated)
+            }
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        floatingActionButton = {
+            ScrollToTopButton(
+                visible = showScrollToTop,
+                onClick = {
+                    isSearchBarVisible = true
+                    scope.launch {
+                        if (prefs.viewMode == ViewMode.LIST) {
+                            activeListState.animateScrollToItem(0)
+                        } else {
+                            activeGridState.animateScrollToItem(0)
+                        }
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = innerPadding.calculateBottomPadding())
+        ) {
+            // Distinct Tonal Header Block
+            Surface(
+                color = headerSurfaceColor,
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                ) {
+                    // Smoothly morph between standard TopAppBar and contextual Multi-Select Edit Bar
+                    AnimatedContent(
+                        targetState = isEditMode,
+                        transitionSpec = {
+                            (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                                slideInVertically(tween(220, easing = FastOutSlowInEasing)) { -it / 4 })
+                                .togetherWith(
+                                    fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                                        slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { -it / 4 }
+                                )
+                        },
+                        label = "headerEditModeMorph"
+                    ) { editing ->
+                        if (editing) {
+                            val currentTabFilmIds = remember(films) { films.map { it.id }.toSet() }
+                            val allSelected = currentTabFilmIds.isNotEmpty() &&
+                                currentTabFilmIds.all { selectedFilmIds.contains(it) }
+                            val selectedCount = selectedFilmIds.count { currentTabFilmIds.contains(it) }
+
+                            TopAppBar(
+                                navigationIcon = {
+                                    IconButton(onClick = { exitEditMode() }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Вийти з режиму редагування"
+                                        )
+                                    }
+                                },
+                                title = {
+                                    AnimatedContent(
+                                        targetState = selectedCount,
+                                        transitionSpec = {
+                                            fadeIn(tween(160)) togetherWith fadeOut(tween(120))
+                                        },
+                                        label = "editSelectedCount"
+                                    ) { cnt ->
+                                        Text(
+                                            text = "Вибрано: $cnt",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                },
+                                windowInsets = WindowInsets(0, 0, 0, 0),
+                                colors = TopAppBarDefaults.topAppBarColors(
+                                    containerColor = Color.Transparent,
+                                    scrolledContainerColor = Color.Transparent
+                                ),
+                                actions = {
+                                    TextButton(
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            selectedFilmIds = if (allSelected) emptySet() else currentTabFilmIds
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (allSelected) "Зняти виділення" else "Вибрати всі",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+
+                                    AnimatedVisibility(
+                                        visible = selectedCount > 0,
+                                        enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                                            scaleIn(initialScale = 0.85f, animationSpec = tween(220, easing = FastOutSlowInEasing)),
+                                        exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
+                                            scaleOut(targetScale = 0.85f, animationSpec = tween(180, easing = FastOutSlowInEasing))
+                                    ) {
+                                        TextButton(
+                                            onClick = {
+                                                val toDelete = films
+                                                    .filter { selectedFilmIds.contains(it.id) }
+                                                    .distinctBy { it.id }
+                                                if (toDelete.isNotEmpty()) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    val savedIndex = if (prefs.viewMode == ViewMode.LIST) {
+                                                        activeListState.firstVisibleItemIndex
+                                                    } else {
+                                                        activeGridState.firstVisibleItemIndex
+                                                    }
+                                                    val savedOffset = if (prefs.viewMode == ViewMode.LIST) {
+                                                        activeListState.firstVisibleItemScrollOffset
+                                                    } else {
+                                                        activeGridState.firstVisibleItemScrollOffset
+                                                    }
+                                                    lastDeletedScrollAnchor = savedIndex to savedOffset
+                                                    val remainingCount = (films.size - toDelete.size).coerceAtLeast(0)
+                                                    viewModel.deleteFilms(toDelete)
+                                                    exitEditMode()
+                                                    activeBanner = ActionBannerModel.Deleted(toDelete)
+                                                    scope.launch {
+                                                        delay(40L)
+                                                        if (remainingCount > 0) {
+                                                            val clampedIdx = savedIndex.coerceAtMost(remainingCount - 1)
+                                                            val keepOffset = if (clampedIdx == savedIndex) savedOffset else 0
+                                                            if (prefs.viewMode == ViewMode.LIST) {
+                                                                activeListState.scrollToItem(clampedIdx, keepOffset)
+                                                            } else {
+                                                                activeGridState.scrollToItem(clampedIdx, keepOffset)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Delete,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                text = "Видалити",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.error,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                            )
+                        } else {
+                            TopAppBar(
+                                title = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                    ) {
+                                        KinotekaDynamicLogo(size = 26.dp)
+                                        Text(
+                                            text = "Кінотека",
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                },
+                                windowInsets = WindowInsets(0, 0, 0, 0),
+                                colors = TopAppBarDefaults.topAppBarColors(
+                                    containerColor = Color.Transparent,
+                                    scrolledContainerColor = Color.Transparent
+                                ),
+                                actions = {
+                                    // Notifications Bell directly to the LEFT of View Mode toggle
+                                    IconButton(
+                                        onClick = {
+                                            focusManager.clearFocus()
+                                            keyboardController?.hide()
+                                            notificationsPopupOpen = !notificationsPopupOpen
+                                        }
+                                    ) {
+                                        Box {
+                                            Icon(
+                                                imageVector = if (unreadCount > 0) Icons.Rounded.Notifications
+                                                else Icons.Outlined.Notifications,
+                                                contentDescription = "Сповіщення",
+                                                tint = if (unreadCount > 0) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            if (unreadCount > 0) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .size(8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.error)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Rounded GridView / List toggle with clean crossfade
+                                    IconButton(onClick = { viewModel.toggleViewMode() }) {
+                                        AnimatedContent(
+                                            targetState = prefs.viewMode,
+                                            transitionSpec = {
+                                                fadeIn(tween(180)) togetherWith fadeOut(tween(150))
+                                            },
+                                            label = "viewModeIcon"
+                                        ) { mode ->
+                                            Icon(
+                                                imageVector = if (mode == ViewMode.LIST) {
+                                                    Icons.Rounded.GridView
+                                                } else {
+                                                    Icons.AutoMirrored.Rounded.FormatListBulleted
+                                                },
+                                                contentDescription = if (mode == ViewMode.LIST) "Полиця" else "Список"
+                                            )
+                                        }
+                                    }
+
+                                    // Direct Settings gear button
+                                    IconButton(onClick = onOpenSettings) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Settings,
+                                            contentDescription = "Налаштування"
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    // Collapsible Unified Search & Filter Row (hides on scroll down, reveals on scroll up / tab switch)
+                    AnimatedVisibility(
+                        visible = effectiveSearchBarVisible,
+                        enter = expandVertically(
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            expandFrom = Alignment.Top
+                        ) + fadeIn(tween(200, easing = FastOutSlowInEasing)),
+                        exit = shrinkVertically(
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            shrinkTowards = Alignment.Top
+                        ) + fadeOut(tween(180, easing = FastOutSlowInEasing))
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(46.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Search,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Box(
+                                            modifier = Modifier.weight(1f),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            if (searchQuery.isEmpty()) {
+                                                Text(
+                                                    text = "Пошук у бібліотеці та IMDb...",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            BasicTextField(
+                                                value = searchQuery,
+                                                onValueChange = viewModel::updateSearchQuery,
+                                                singleLine = true,
+                                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                ),
+                                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .focusRequester(searchFocusRequester)
+                                                    .onFocusChanged { isSearchFocused = it.isFocused }
+                                            )
+                                        }
+                                        AnimatedVisibility(
+                                            visible = searchQuery.isNotEmpty(),
+                                            enter = fadeIn(),
+                                            exit = fadeOut()
+                                        ) {
+                                            IconButton(
+                                                onClick = { viewModel.updateSearchQuery("") },
+                                                modifier = Modifier.size(28.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = "Очистити пошук",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                val filterBtnShape = RoundedCornerShape(12.dp)
+                                val filterActive = filterExpanded || filterState.hasActiveFilters
+                                val filterBg by animateColorAsState(
+                                    targetValue = if (filterActive) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                    label = "filterBtnBg"
+                                )
+                                val filterBorder by animateColorAsState(
+                                    targetValue = if (filterActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                                    else MaterialTheme.colorScheme.outlineVariant,
+                                    animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                    label = "filterBtnBorder"
+                                )
+                                val filterIconTint by animateColorAsState(
+                                    targetValue = if (filterActive) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                    label = "filterBtnTint"
+                                )
+                                Surface(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(filterBtnShape)
+                                        .clickable { viewModel.toggleFilterPanel() },
+                                    shape = filterBtnShape,
+                                    color = filterBg,
+                                    border = BorderStroke(1.dp, filterBorder)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Tune,
+                                            contentDescription = "Фільтри",
+                                            tint = filterIconTint
+                                        )
+                                        if (filterState.hasActiveFilters) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(8.dp)
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primary)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            InlineFilterPanel(
+                                visible = filterExpanded,
+                                filterState = filterState,
+                                facets = facets,
+                                onSortSelected = viewModel::selectSortField,
+                                onCategoryToggle = viewModel::toggleCategory,
+                                onGenreSelected = viewModel::setGenreFilter,
+                                onCountrySelected = viewModel::setCountryFilter,
+                                onYearSelected = viewModel::setYearFilter,
+                                onMinImdbSelected = viewModel::setMinImdbFilter,
+                                onToggleNotInLibrary = viewModel::toggleNotInLibraryMode,
+                                onResetFilters = viewModel::resetFilters
+                            )
+                        }
+                    }
+
+                    // Horizontal Tabs: normal mode long-press opens menu; edit mode enables direct horizontal drag on custom/shared tabs
+                    ReorderableTabRow(
+                        tabs = tabs,
+                        selectedTabId = activeTabIdForHighlight,
+                        isEditMode = isEditMode,
+                        headerSurfaceColor = headerSurfaceColor,
+                        onTabSelected = ::scrollToTabById,
+                        onEditTab = { tab ->
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                            closeNotificationsPopover()
+                            if (tab.id == selectedTabId) {
+                                isEditMode = true
+                                selectedFilmIds = emptySet()
+                            } else {
+                                pendingEditTabId = tab.id
+                                scrollToTabById(tab.id)
+                            }
+                        },
+                        onMoveTab = viewModel::reorderAllTabs,
+                        onTabDragStart = {
+                            isDraggingTab = true
+                        },
+                        onTabDragEnd = { draggedTabId, finalIndex, didReorder ->
+                            if (didReorder) {
+                                viewModel.commitTabOrder()
+                                val syncTargetId = latestSelectedTabId
+                                val syncIdx = if (draggedTabId == syncTargetId && finalIndex >= 0) {
+                                    finalIndex
+                                } else {
+                                    latestTabs.indexOfFirst { it.id == syncTargetId }
+                                }
+                                if (syncIdx >= 0 && syncIdx != pagerState.currentPage) {
+                                    programmaticTargetTabId = syncTargetId
+                                    scope.launch {
+                                        try {
+                                            pagerState.scrollToPage(syncIdx)
+                                        } finally {
+                                            if (programmaticTargetTabId == syncTargetId) {
+                                                programmaticTargetTabId = null
+                                            }
+                                            isDraggingTab = false
+                                        }
+                                    }
+                                } else {
+                                    isDraggingTab = false
+                                }
+                            } else {
+                                isDraggingTab = false
+                            }
+                        },
+                        onRenameCustomTab = { tab -> renameTargetList = tab.id },
+                        onShareCustomTab = { tab -> shareTargetTab = tab },
+                        onDeleteCustomTab = { tab -> deleteTargetList = tab.id },
+                        onAddTabClick = { showQuickCreateListDialog = true },
+                        showGeminiButton = hasGeminiKey && prefs.showGeminiTabButton,
+                        onGeminiClick = {
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                            viewModel.resetGeminiAssistantState()
+                            showGeminiAssistantSheet = true
+                        }
+                    )
+
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                    )
+                }
+            }
+
+            // Subtle «Оновити список» bar inside custom/shared lists when >=1 item is watched
+            AnimatedVisibility(visible = isCustomTab && watchedInCurrentCustomTab > 0) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Переглянуто у списку: $watchedInCurrentCustomTab",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    val refreshShape = RoundedCornerShape(8.dp)
+                    Surface(
+                        shape = refreshShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .clip(refreshShape)
+                            .clickable { showRefreshListConfirm = true }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = "Оновити список",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Main Content: Smooth Swipeable HorizontalPager across all folders
+            if (isSyncing && allFilms.isEmpty()) {
+                SyncingLibraryPlaceholder()
+            } else if (tabs.isNotEmpty()) {
+                val itemFadeInSpec = remember { tween<Float>(220, easing = FastOutSlowInEasing) }
+                val itemFadeOutSpec = remember { tween<Float>(180, easing = FastOutSlowInEasing) }
+                val itemPlacementSpec = remember {
+                    tween<IntOffset>(durationMillis = 220, easing = FastOutSlowInEasing)
+                }
+
+                val showInlineImdbSection = searchQuery.trim().length >= 2 &&
+                    (inlineImdbState.isLoading || inlineImdbResults.isNotEmpty() || filteredImdbCollections.isNotEmpty())
+
+                // «Не в бібліотеці» TMDB Discover Mode (works even when search bar is empty)
+                if (filterState.notInLibraryMode) {
+                    val targetListsForDiscover = if (isCustomTab) listOf(selectedTabId) else emptyList()
+                    val filteredDiscover = remember(discoverResults, searchQuery) {
+                        val q = searchQuery.trim().lowercase()
+                        if (q.isEmpty()) discoverResults else discoverResults.filter {
+                            it.title.lowercase().contains(q) || it.originalTitle.lowercase().contains(q)
+                        }
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .nestedScroll(searchBarNestedScroll),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 84.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        item(key = "discover_header") {
+                            InlineImdbSectionHeader(
+                                title = "Не в бібліотеці · IMDb",
+                                isLoading = discoverState.isLoading,
+                                hasLibraryItemsAbove = false
+                            )
+                        }
+
+                        if (discoverState.error != null && filteredDiscover.isEmpty()) {
+                            item(key = "discover_error") {
+                                Text(
+                                    text = discoverState.error.orEmpty(),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(vertical = 12.dp)
+                                )
+                            }
+                        } else if (!discoverState.isLoading && filteredDiscover.isEmpty()) {
+                            item(key = "discover_empty") {
+                                Text(
+                                    text = "За обраними фільтрами нових стрічок не знайдено.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 20.dp)
+                                )
+                            }
+                        } else {
+                            items(
+                                items = filteredDiscover,
+                                key = { "discover_${it.compositeId}" }
+                            ) { extItem ->
+                                val isAdding = inlineImdbState.addingIds.contains(extItem.compositeId)
+                                InlineImdbResultCard(
+                                    item = extItem,
+                                    isAdding = isAdding,
+                                    onCardClick = {
+                                        onOpenExternalFilm(
+                                            extItem.tmdbId,
+                                            extItem.mediaType,
+                                            targetListsForDiscover
+                                        )
+                                    },
+                                    onQuickAdd = {
+                                        viewModel.addFilmFromInlineSearch(
+                                            result = extItem,
+                                            customLists = targetListsForDiscover
+                                        ) { res ->
+                                            res.fold(
+                                                onSuccess = { added ->
+                                                    activeBanner = ActionBannerModel.AddedFromImdb(
+                                                        addedFilm = added,
+                                                        folderName = targetListsForDiscover.firstOrNull()
+                                                    )
+                                                },
+                                                onFailure = { err ->
+                                                    activeBanner = ActionBannerModel.Info(
+                                                        err.message ?: "Не вдалося додати"
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = itemFadeInSpec,
+                                        fadeOutSpec = itemFadeOutSpec,
+                                        placementSpec = itemPlacementSpec
+                                    )
+                                )
+                            }
+                        }
+                    }
+                } else {
+                HorizontalPager(
+                    state = pagerState,
+                    userScrollEnabled = !isEditMode,
+                    beyondViewportPageCount = 1,
+                    key = { page -> tabs.getOrNull(page)?.id ?: page },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .nestedScroll(searchBarNestedScroll)
+                ) { pageIndex ->
+                    val pageTab = tabs.getOrNull(pageIndex) ?: return@HorizontalPager
+                    val pageIsCustomTab = !pageTab.isBuiltIn
+                    val targetListsForPage = if (pageIsCustomTab) listOf(pageTab.id) else emptyList()
+                    val pageFilms = remember(pageTab.id, allFilms, searchQuery, filterState) {
+                        viewModel.computeFilmsForTab(allFilms, pageTab.id, searchQuery, filterState)
+                    }
+                    val displayItems = remember(pageFilms) {
+                        viewModel.groupFilmsWithStacks(pageFilms)
+                    }
+                    val pageFilmIds = remember(pageFilms) { pageFilms.map { it.id } }
+                    val pageListState = listStates.getOrPut(pageTab.id) { LazyListState() }
+                    val pageGridState = gridStates.getOrPut(pageTab.id) { LazyGridState() }
+
+                    if (pageFilms.isEmpty() && !showInlineImdbSection) {
+                        EmptyLibraryPlaceholder(
+                            hasQueryOrFilters = searchQuery.isNotBlank() || filterState.hasActiveFilters,
+                            onReset = {
+                                viewModel.updateSearchQuery("")
+                                viewModel.resetFilters()
+                            },
+                            onFocusSearch = {
+                                isSearchBarVisible = true
+                                runCatching { searchFocusRequester.requestFocus() }
+                                    .onFailure { onOpenSearchTmdb() }
+                            }
+                        )
+                    } else {
+                        AnimatedContent(
+                            targetState = prefs.viewMode,
+                            transitionSpec = {
+                                fadeIn(tween(220, easing = FastOutSlowInEasing))
+                                    .togetherWith(fadeOut(tween(190, easing = FastOutSlowInEasing)))
+                            },
+                            label = "viewModeTransition_${pageTab.id}",
+                            modifier = Modifier.fillMaxSize()
+                        ) { mode ->
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                if (mode == ViewMode.LIST) {
+                                    LazyColumn(
+                                        state = pageListState,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = PaddingValues(
+                                            start = 16.dp,
+                                            end = 16.dp,
+                                            top = 8.dp,
+                                            bottom = 84.dp
+                                        ),
+                                        verticalArrangement = Arrangement.spacedBy(prefs.listDensity.listSpacingDp.dp)
+                                    ) {
+                                        items(displayItems, key = { it.stableKey }) { displayItem ->
+                                            when (displayItem) {
+                                                is LibraryDisplayItem.Single -> {
+                                                    val filmItem = displayItem.film
+                                                    FilmListCard(
+                                                        film = filmItem,
+                                                        density = prefs.listDensity,
+                                                        muted = pageIsCustomTab && filmItem.isWatched,
+                                                        isEditMode = isEditMode && pageTab.id == selectedTabId,
+                                                        isSelected = selectedFilmIds.contains(filmItem.id),
+                                                        onClick = {
+                                                            if (isEditMode && pageTab.id == selectedTabId) {
+                                                                toggleFilmSelection(filmItem.id)
+                                                            } else {
+                                                                onOpenFilmDetail(pageFilmIds, displayItem.flatIndex, false)
+                                                            }
+                                                        },
+                                                        onLongClick = { quickPreviewFilmId = filmItem.id },
+                                                        onToggleWatched = { handleToggleWatched(filmItem) },
+                                                        onGenreClick = onOpenGenre,
+                                                        modifier = Modifier.animateItem(
+                                                            fadeInSpec = itemFadeInSpec,
+                                                            fadeOutSpec = itemFadeOutSpec,
+                                                            placementSpec = itemPlacementSpec
+                                                        )
+                                                    )
+                                                }
+                                                is LibraryDisplayItem.Stack -> {
+                                                    val isStackExpanded = expandedLibraryStacks[displayItem.collectionId] == true
+                                                    val pageInEdit = isEditMode && pageTab.id == selectedTabId
+                                                    LibraryListStackCard(
+                                                        stack = displayItem,
+                                                        density = prefs.listDensity,
+                                                        isCustomTab = pageIsCustomTab,
+                                                        expanded = isStackExpanded || pageInEdit,
+                                                        onToggleExpand = {
+                                                            expandedLibraryStacks[displayItem.collectionId] = !isStackExpanded
+                                                        },
+                                                        onFilmClick = { flatIdx ->
+                                                            onOpenFilmDetail(pageFilmIds, flatIdx, false)
+                                                        },
+                                                        onFilmLongClick = { f -> quickPreviewFilmId = f.id },
+                                                        onToggleWatched = { f -> handleToggleWatched(f) },
+                                                        onGenreClick = onOpenGenre,
+                                                        isEditMode = pageInEdit,
+                                                        selectedFilmIds = selectedFilmIds,
+                                                        onToggleSelectFilm = { f -> toggleFilmSelection(f.id) },
+                                                        modifier = Modifier.animateItem(
+                                                            fadeInSpec = itemFadeInSpec,
+                                                            fadeOutSpec = itemFadeOutSpec,
+                                                            placementSpec = itemPlacementSpec
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        if (showInlineImdbSection) {
+                                            item(key = "imdb_section_header") {
+                                                InlineImdbSectionHeader(
+                                                    title = "Знайдено в IMDb",
+                                                    isLoading = inlineImdbState.isLoading,
+                                                    hasLibraryItemsAbove = pageFilms.isNotEmpty()
+                                                )
+                                            }
+                                            items(
+                                                items = filteredImdbCollections,
+                                                key = { "imdb_col_${it.collectionId}" }
+                                            ) { col ->
+                                                val isColExpanded = expandedImdbCollections[col.collectionId] == true
+                                                InlineImdbCollectionCard(
+                                                    collection = col,
+                                                    details = collectionDetailsMap[col.collectionId],
+                                                    isLoadingDetails = loadingCollectionIds.contains(col.collectionId),
+                                                    isAddingWhole = addingCollectionIds.contains(col.collectionId),
+                                                    expanded = isColExpanded,
+                                                    libraryIds = libraryIds,
+                                                    addingItemIds = inlineImdbState.addingIds,
+                                                    onToggleExpand = {
+                                                        val next = !isColExpanded
+                                                        expandedImdbCollections[col.collectionId] = next
+                                                        if (next) viewModel.loadCollectionDetails(col.collectionId)
+                                                    },
+                                                    onPartClick = { part ->
+                                                        onOpenExternalFilm(part.tmdbId, part.mediaType, targetListsForPage)
+                                                    },
+                                                    onAddPart = { part ->
+                                                        viewModel.addFilmFromInlineSearch(
+                                                            result = part,
+                                                            customLists = targetListsForPage
+                                                        ) { res ->
+                                                            res.fold(
+                                                                onSuccess = { added ->
+                                                                    activeBanner = ActionBannerModel.AddedFromImdb(
+                                                                        addedFilm = added,
+                                                                        folderName = targetListsForPage.firstOrNull()
+                                                                    )
+                                                                },
+                                                                onFailure = { err ->
+                                                                    activeBanner = ActionBannerModel.Info(
+                                                                        err.message ?: "Не вдалося додати"
+                                                                    )
+                                                                }
+                                                            )
+                                                        }
+                                                    },
+                                                    onAddWholeCollection = {
+                                                        viewModel.addEntireCollection(col.collectionId, targetListsForPage) { count ->
+                                                            activeBanner = ActionBannerModel.Info(
+                                                                if (count > 0) "Додано частин серії: $count"
+                                                                else "Усі частини вже у бібліотеці"
+                                                            )
+                                                        }
+                                                    },
+                                                    modifier = Modifier.animateItem(
+                                                        fadeInSpec = itemFadeInSpec,
+                                                        fadeOutSpec = itemFadeOutSpec,
+                                                        placementSpec = itemPlacementSpec
+                                                    )
+                                                )
+                                            }
+                                            items(
+                                                items = inlineImdbResults,
+                                                key = { "imdb_${it.compositeId}" }
+                                            ) { extItem ->
+                                                val isAdding = inlineImdbState.addingIds.contains(extItem.compositeId)
+                                                InlineImdbResultCard(
+                                                    item = extItem,
+                                                    isAdding = isAdding,
+                                                    onCardClick = {
+                                                        onOpenExternalFilm(
+                                                            extItem.tmdbId,
+                                                            extItem.mediaType,
+                                                            targetListsForPage
+                                                        )
+                                                    },
+                                                    onQuickAdd = {
+                                                        viewModel.addFilmFromInlineSearch(
+                                                            result = extItem,
+                                                            customLists = targetListsForPage
+                                                        ) { res ->
+                                                            res.fold(
+                                                                onSuccess = { added ->
+                                                                    activeBanner = ActionBannerModel.AddedFromImdb(
+                                                                        addedFilm = added,
+                                                                        folderName = targetListsForPage.firstOrNull()
+                                                                    )
+                                                                },
+                                                                onFailure = { err ->
+                                                                    activeBanner = ActionBannerModel.Info(
+                                                                        err.message ?: "Не вдалося додати"
+                                                                    )
+                                                                }
+                                                            )
+                                                        }
+                                                    },
+                                                    modifier = Modifier.animateItem(
+                                                        fadeInSpec = itemFadeInSpec,
+                                                        fadeOutSpec = itemFadeOutSpec,
+                                                        placementSpec = itemPlacementSpec
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                    ListFastScrollBar(
+                                        listState = pageListState,
+                                        totalItems = displayItems.size + if (showInlineImdbSection) inlineImdbResults.size + filteredImdbCollections.size else 0,
+                                        modifier = Modifier.align(Alignment.CenterEnd)
+                                    )
+                                } else {
+                                    LazyVerticalGrid(
+                                        state = pageGridState,
+                                        columns = GridCells.Fixed(prefs.shelfColumns),
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = PaddingValues(
+                                            start = 16.dp,
+                                            end = 16.dp,
+                                            top = 8.dp,
+                                            bottom = 84.dp
+                                        ),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        items(displayItems, key = { it.stableKey }) { displayItem ->
+                                            when (displayItem) {
+                                                is LibraryDisplayItem.Single -> {
+                                                    val filmItem = displayItem.film
+                                                    val pageInEdit = isEditMode && pageTab.id == selectedTabId
+                                                    FilmShelfCard(
+                                                        film = filmItem,
+                                                        muted = pageIsCustomTab && filmItem.isWatched,
+                                                        isEditMode = pageInEdit,
+                                                        isSelected = selectedFilmIds.contains(filmItem.id),
+                                                        onClick = {
+                                                            if (pageInEdit) {
+                                                                toggleFilmSelection(filmItem.id)
+                                                            } else {
+                                                                onOpenFilmDetail(pageFilmIds, displayItem.flatIndex, false)
+                                                            }
+                                                        },
+                                                        onLongClick = { quickPreviewFilmId = filmItem.id },
+                                                        onToggleWatched = { handleToggleWatched(filmItem) },
+                                                        modifier = Modifier.animateItem(
+                                                            fadeInSpec = itemFadeInSpec,
+                                                            fadeOutSpec = itemFadeOutSpec,
+                                                            placementSpec = itemPlacementSpec
+                                                        )
+                                                    )
+                                                }
+                                                is LibraryDisplayItem.Stack -> {
+                                                    val pageInEdit = isEditMode && pageTab.id == selectedTabId
+                                                    val stackIds = displayItem.films.map { it.id }
+                                                    val allInStackSelected = stackIds.isNotEmpty() &&
+                                                        stackIds.all { selectedFilmIds.contains(it) }
+                                                    LibraryGridStackCard(
+                                                        stack = displayItem,
+                                                        isEditMode = pageInEdit,
+                                                        isSelected = allInStackSelected,
+                                                        onClick = {
+                                                            if (pageInEdit) {
+                                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                selectedFilmIds = if (allInStackSelected) {
+                                                                    selectedFilmIds - stackIds.toSet()
+                                                                } else {
+                                                                    selectedFilmIds + stackIds
+                                                                }
+                                                            } else {
+                                                                activeGridStackSheet = displayItem
+                                                            }
+                                                        },
+                                                        modifier = Modifier.animateItem(
+                                                            fadeInSpec = itemFadeInSpec,
+                                                            fadeOutSpec = itemFadeOutSpec,
+                                                            placementSpec = itemPlacementSpec
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        if (showInlineImdbSection) {
+                                            item(
+                                                key = "imdb_section_header",
+                                                span = { GridItemSpan(maxLineSpan) }
+                                            ) {
+                                                InlineImdbSectionHeader(
+                                                    title = "Знайдено в IMDb",
+                                                    isLoading = inlineImdbState.isLoading,
+                                                    hasLibraryItemsAbove = pageFilms.isNotEmpty()
+                                                )
+                                            }
+                                            items(
+                                                items = filteredImdbCollections,
+                                                key = { "imdb_col_${it.collectionId}" },
+                                                span = { GridItemSpan(maxLineSpan) }
+                                            ) { col ->
+                                                val isColExpanded = expandedImdbCollections[col.collectionId] == true
+                                                InlineImdbCollectionCard(
+                                                    collection = col,
+                                                    details = collectionDetailsMap[col.collectionId],
+                                                    isLoadingDetails = loadingCollectionIds.contains(col.collectionId),
+                                                    isAddingWhole = addingCollectionIds.contains(col.collectionId),
+                                                    expanded = isColExpanded,
+                                                    libraryIds = libraryIds,
+                                                    addingItemIds = inlineImdbState.addingIds,
+                                                    onToggleExpand = {
+                                                        val next = !isColExpanded
+                                                        expandedImdbCollections[col.collectionId] = next
+                                                        if (next) viewModel.loadCollectionDetails(col.collectionId)
+                                                    },
+                                                    onPartClick = { part ->
+                                                        onOpenExternalFilm(part.tmdbId, part.mediaType, targetListsForPage)
+                                                    },
+                                                    onAddPart = { part ->
+                                                        viewModel.addFilmFromInlineSearch(
+                                                            result = part,
+                                                            customLists = targetListsForPage
+                                                        ) { res ->
+                                                            res.fold(
+                                                                onSuccess = { added ->
+                                                                    activeBanner = ActionBannerModel.AddedFromImdb(
+                                                                        addedFilm = added,
+                                                                        folderName = targetListsForPage.firstOrNull()
+                                                                    )
+                                                                },
+                                                                onFailure = { err ->
+                                                                    activeBanner = ActionBannerModel.Info(
+                                                                        err.message ?: "Не вдалося додати"
+                                                                    )
+                                                                }
+                                                            )
+                                                        }
+                                                    },
+                                                    onAddWholeCollection = {
+                                                        viewModel.addEntireCollection(col.collectionId, targetListsForPage) { count ->
+                                                            activeBanner = ActionBannerModel.Info(
+                                                                if (count > 0) "Додано частин серії: $count"
+                                                                else "Усі частини вже у бібліотеці"
+                                                            )
+                                                        }
+                                                    },
+                                                    modifier = Modifier.animateItem(
+                                                        fadeInSpec = itemFadeInSpec,
+                                                        fadeOutSpec = itemFadeOutSpec,
+                                                        placementSpec = itemPlacementSpec
+                                                    )
+                                                )
+                                            }
+                                            items(
+                                                items = inlineImdbResults,
+                                                key = { "imdb_${it.compositeId}" },
+                                                span = { GridItemSpan(maxLineSpan) }
+                                            ) { extItem ->
+                                                val isAdding = inlineImdbState.addingIds.contains(extItem.compositeId)
+                                                InlineImdbResultCard(
+                                                    item = extItem,
+                                                    isAdding = isAdding,
+                                                    onCardClick = {
+                                                        onOpenExternalFilm(
+                                                            extItem.tmdbId,
+                                                            extItem.mediaType,
+                                                            targetListsForPage
+                                                        )
+                                                    },
+                                                    onQuickAdd = {
+                                                        viewModel.addFilmFromInlineSearch(
+                                                            result = extItem,
+                                                            customLists = targetListsForPage
+                                                        ) { res ->
+                                                            res.fold(
+                                                                onSuccess = { added ->
+                                                                    activeBanner = ActionBannerModel.AddedFromImdb(
+                                                                        addedFilm = added,
+                                                                        folderName = targetListsForPage.firstOrNull()
+                                                                    )
+                                                                },
+                                                                onFailure = { err ->
+                                                                    activeBanner = ActionBannerModel.Info(
+                                                                        err.message ?: "Не вдалося додати"
+                                                                    )
+                                                                }
+                                                            )
+                                                        }
+                                                    },
+                                                    modifier = Modifier.animateItem(
+                                                        fadeInSpec = itemFadeInSpec,
+                                                        fadeOutSpec = itemFadeOutSpec,
+                                                        placementSpec = itemPlacementSpec
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                    GridFastScrollBar(
+                                        gridState = pageGridState,
+                                        totalItems = displayItems.size,
+                                        columns = prefs.shelfColumns,
+                                        modifier = Modifier.align(Alignment.CenterEnd)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                }
+            }
+        }
+    }
+
+    // Custom Branded Light Elevated Action Banner Host
+    KinotekaActionBannerHost(
+        banner = activeBanner,
+        onDismiss = { activeBanner = null },
+        onUndoWatched = { previous -> viewModel.restoreFilm(previous) },
+        onAddToRewatch = { updated ->
+            if (!updated.isRewatch) {
+                viewModel.toggleRewatch(updated)
+            }
+        },
+        onUndoAdded = { added -> viewModel.deleteFilm(added) },
+        onOpenListsForAdded = { added -> listsSheetFilmId = added.id },
+        onUndoDeleted = { deletedFilms ->
+            val anchor = lastDeletedScrollAnchor
+            viewModel.restoreFilms(deletedFilms)
+            if (anchor != null) {
+                scope.launch {
+                    delay(60L)
+                    if (prefs.viewMode == ViewMode.LIST) {
+                        activeListState.scrollToItem(anchor.first, anchor.second)
+                    } else {
+                        activeGridState.scrollToItem(anchor.first, anchor.second)
+                    }
+                }
+            }
+        },
+        modifier = Modifier.align(Alignment.BottomCenter)
+    )
+    }
+
+    // Cleanly anchored top-right Recommendations Popover with generous transparent margin for crisp shadow & zero corner clipping
+    if (notificationsPopupMounted) {
+        val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
+        val maxPopoverWidth = (screenWidthDp - 32.dp).coerceAtMost(332.dp).coerceAtLeast(260.dp)
+        val topOffsetPx = with(density) { 58.dp.roundToPx() }
+        Popup(
+            alignment = Alignment.TopEnd,
+            offset = IntOffset(0, topOffsetPx),
+            onDismissRequest = { closeNotificationsPopover() },
+            properties = PopupProperties(focusable = true)
+        ) {
+            Box(
+                modifier = Modifier
+                    .statusBarsPadding()
+                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp)
+            ) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = notificationsPopupOpen,
+                    enter = scaleIn(
+                        initialScale = 0.92f,
+                        transformOrigin = TransformOrigin(0.85f, 0f),
+                        animationSpec = tween(220, easing = FastOutSlowInEasing)
+                    ) + fadeIn(tween(180, easing = FastOutSlowInEasing)),
+                    exit = scaleOut(
+                        targetScale = 0.92f,
+                        transformOrigin = TransformOrigin(0.85f, 0f),
+                        animationSpec = tween(180, easing = FastOutSlowInEasing)
+                    ) + fadeOut(tween(150, easing = FastOutSlowInEasing))
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                        ),
+                        tonalElevation = 0.dp,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .widthIn(min = 260.dp, max = maxPopoverWidth)
+                            .animateContentSize(tween(220, easing = FastOutSlowInEasing))
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = "Сповіщення",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp)
+                            )
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                            )
+
+                            if (notifications.isEmpty()) {
+                                Text(
+                                    text = "Поки що немає сповіщень",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
+                                )
+                            } else {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 330.dp)
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(vertical = 4.dp)
+                                ) {
+                                    notifications.take(20).forEach { notif ->
+                                        val rowShape = RoundedCornerShape(14.dp)
+                                        val itemAlpha by animateFloatAsState(
+                                            targetValue = if (notif.isRead) 0.64f else 1f,
+                                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                            label = "notifReadAlpha_${notif.id}"
+                                        )
+                                        val heartScale by animateFloatAsState(
+                                            targetValue = if (notif.isThanked) 1f else 0.5f,
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                stiffness = Spring.StiffnessMedium
+                                            ),
+                                            label = "heartPop_${notif.id}"
+                                        )
+
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(rowShape)
+                                                    .background(
+                                                        if (!notif.isRead) {
+                                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                                        } else {
+                                                            MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.35f)
+                                                        }
+                                                    )
+                                                    .combinedClickable(
+                                                        onClick = {
+                                                            focusManager.clearFocus()
+                                                            keyboardController?.hide()
+                                                            closeNotificationsPopover()
+                                                            onOpenNotificationFilm(notif)
+                                                        },
+                                                        onLongClick = {
+                                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            activeNotifMenuId = notif.id
+                                                        }
+                                                    )
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                                                    .alpha(itemAlpha),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                PosterImage(
+                                                    posterUrl = notif.posterUrl,
+                                                    title = notif.titleUk,
+                                                    cornerRadius = 8.dp,
+                                                    modifier = Modifier.width(36.dp)
+                                                )
+                                                Spacer(Modifier.width(10.dp))
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    val releaseBadge = notif.releaseBadgeLabel
+                                                    if (releaseBadge != null) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            color = if (notif.type == FilmNotification.TYPE_RELEASE_DIGITAL) {
+                                                                MaterialTheme.colorScheme.tertiaryContainer
+                                                            } else {
+                                                                MaterialTheme.colorScheme.primaryContainer
+                                                            }
+                                                        ) {
+                                                            Text(
+                                                                text = releaseBadge,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = if (notif.type == FilmNotification.TYPE_RELEASE_DIGITAL) {
+                                                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                                                } else {
+                                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                                },
+                                                                maxLines = 1,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                            )
+                                                        }
+                                                    } else {
+                                                        Text(
+                                                            text = if (notif.isThankYou) {
+                                                                "Подяка за рекомендацію"
+                                                            } else {
+                                                                "Від: ${notif.senderName}"
+                                                            },
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.primary,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = when {
+                                                            notif.isReleaseAlert ->
+                                                                notif.messageBody?.takeIf { it.isNotBlank() } ?: notif.titleUk
+                                                            notif.isThankYou ->
+                                                                notif.messageBody?.takeIf { it.isNotBlank() }
+                                                                    ?: "${notif.senderName} дякує за «${notif.titleUk}»!"
+                                                            else -> notif.titleUk
+                                                        },
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = if (!notif.isRead) FontWeight.SemiBold else FontWeight.Normal,
+                                                        maxLines = if (notif.isThankYou || notif.isReleaseAlert) 3 else 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                if (notif.isThanked && !notif.isReleaseAlert) {
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(22.dp)
+                                                            .graphicsLayer {
+                                                                scaleX = heartScale
+                                                                scaleY = heartScale
+                                                            }
+                                                            .clip(CircleShape)
+                                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Favorite,
+                                                            contentDescription = "Подяку надіслано",
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(13.dp)
+                                                        )
+                                                    }
+                                                } else if (!notif.isRead) {
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(8.dp)
+                                                            .clip(CircleShape)
+                                                            .background(MaterialTheme.colorScheme.primary)
+                                                    )
+                                                }
+                                            }
+
+                                            // Long-press action menu: release alerts show ONLY Видалити; recommendations show Перейти / Подякувати / Видалити
+                                            DropdownMenu(
+                                                expanded = activeNotifMenuId == notif.id,
+                                                onDismissRequest = { activeNotifMenuId = null },
+                                                shape = RoundedCornerShape(16.dp),
+                                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                                shadowElevation = 6.dp
+                                            ) {
+                                                if (!notif.isReleaseAlert) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("Перейти") },
+                                                        leadingIcon = {
+                                                            Icon(
+                                                                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                                                contentDescription = null,
+                                                                modifier = Modifier.size(19.dp)
+                                                            )
+                                                        },
+                                                        onClick = {
+                                                            focusManager.clearFocus()
+                                                            keyboardController?.hide()
+                                                            closeNotificationsPopover()
+                                                            onOpenNotificationFilm(notif)
+                                                        }
+                                                    )
+                                                }
+                                                if (!notif.isThankYou && !notif.isReleaseAlert) {
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Text(
+                                                                text = if (notif.isThanked) "Подяку надіслано" else "Подякувати",
+                                                                color = if (notif.isThanked) {
+                                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                                } else {
+                                                                    MaterialTheme.colorScheme.onSurface
+                                                                }
+                                                            )
+                                                        },
+                                                        enabled = !notif.isThanked,
+                                                        leadingIcon = {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Favorite,
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.size(19.dp)
+                                                            )
+                                                        },
+                                                        onClick = {
+                                                            activeNotifMenuId = null
+                                                            newlyThankedIds = newlyThankedIds + notif.id
+                                                            viewModel.thankForRecommendation(notif) { res ->
+                                                                res.fold(
+                                                                    onSuccess = {
+                                                                        activeBanner = ActionBannerModel.Info(
+                                                                            "Подяку надіслано ${notif.senderName}"
+                                                                        )
+                                                                    },
+                                                                    onFailure = { err ->
+                                                                        activeBanner = ActionBannerModel.Info(
+                                                                            err.message ?: "Помилка надсилання подяки"
+                                                                        )
+                                                                    }
+                                                                )
+                                                            }
+                                                        }
+                                                    )
+                                                }
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = "Видалити",
+                                                            color = MaterialTheme.colorScheme.error
+                                                        )
+                                                    },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = Icons.Outlined.Delete,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.error,
+                                                            modifier = Modifier.size(19.dp)
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        activeNotifMenuId = null
+                                                        viewModel.deleteNotification(notif.id)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            closeNotificationsPopover()
+                                            viewModel.clearAllNotifications { res ->
+                                                res.onFailure { err ->
+                                                    activeBanner = ActionBannerModel.Info(
+                                                        err.message ?: "Не вдалося очистити сповіщення"
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = "Очистити всі",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Grid Franchise Stack Bottom Sheet
+    activeGridStackSheet?.let { stack ->
+        val latestFilms = remember(films, stack.collectionId) {
+            films.filter { it.collectionId == stack.collectionId }
+                .sortedWith(compareBy<FilmEntity> { it.year ?: Int.MAX_VALUE }.thenBy { it.tmdbId })
+        }
+        val latestIndices = remember(films, latestFilms) {
+            latestFilms.map { f -> films.indexOfFirst { it.id == f.id }.coerceAtLeast(0) }
+        }
+        val snapshotIds = remember(films) { films.map { it.id } }
+        if (latestFilms.isNotEmpty()) {
+            LibraryStackBottomSheet(
+                stack = stack.copy(films = latestFilms, flatIndices = latestIndices),
+                isCustomTab = isCustomTab,
+                onDismiss = { activeGridStackSheet = null },
+                onFilmClick = { flatIdx -> onOpenFilmDetail(snapshotIds, flatIdx, false) },
+                onToggleWatched = { f -> handleToggleWatched(f) }
+            )
+        } else {
+            activeGridStackSheet = null
+        }
+    }
+
+    // Quick Preview ModalBottomSheet
+    quickPreviewFilmId?.let { previewId ->
+        val previewIndex = films.indexOfFirst { it.id == previewId }
+        val previewFilm = films.getOrNull(previewIndex)
+        if (previewFilm != null) {
+            val snapshotIds = remember(films) { films.map { it.id } }
+            FilmQuickPreviewSheet(
+                film = previewFilm,
+                customLists = customLists.map { it.name },
+                otherUsers = otherUsers,
+                onDismiss = { quickPreviewFilmId = null },
+                onToggleWatched = { handleToggleWatched(previewFilm) },
+                onToggleCustomList = { listName ->
+                    val updatedLists = if (previewFilm.customLists.contains(listName)) {
+                        previewFilm.customLists - listName
+                    } else {
+                        previewFilm.customLists + listName
+                    }
+                    viewModel.updateFilmLists(previewFilm, updatedLists)
+                },
+                onGenreClick = onOpenGenre,
+                onSendInAppRecommendation = { user ->
+                    scope.launch {
+                        val res = viewModel.sendRecommendation(user.uid, previewFilm)
+                        res.fold(
+                            onSuccess = {
+                                activeBanner = ActionBannerModel.Info("Надіслано користувачу ${user.label}")
+                            },
+                            onFailure = { err ->
+                                activeBanner = ActionBannerModel.Info(err.message ?: "Помилка надсилання")
+                            }
+                        )
+                    }
+                },
+                onOpenFullCard = { onOpenFilmDetail(snapshotIds, previewIndex, true) },
+                onWhereToWatch = { whereToWatchFilm = previewFilm },
+                onDeleteFromLibrary = {
+                    val savedIndex = if (prefs.viewMode == ViewMode.LIST) {
+                        activeListState.firstVisibleItemIndex
+                    } else {
+                        activeGridState.firstVisibleItemIndex
+                    }
+                    val savedOffset = if (prefs.viewMode == ViewMode.LIST) {
+                        activeListState.firstVisibleItemScrollOffset
+                    } else {
+                        activeGridState.firstVisibleItemScrollOffset
+                    }
+                    lastDeletedScrollAnchor = savedIndex to savedOffset
+                    viewModel.deleteFilm(previewFilm)
+                    activeBanner = ActionBannerModel.Deleted(listOf(previewFilm))
+                }
+            )
+        } else {
+            quickPreviewFilmId = null
+        }
+    }
+
+    // «Де подивитись» Ukrainian Streaming Search Bottom Sheet
+    whereToWatchFilm?.let { targetFilm ->
+        WhereToWatchBottomSheet(
+            film = targetFilm,
+            onSearch = { uk, orig, yr -> viewModel.searchStreamingLinks(uk, orig, yr) },
+            onDismiss = { whereToWatchFilm = null }
+        )
+    }
+
+    // Keyboard-safe «Списки та добірки» Bottom Sheet (opened from «У список» action banner button)
+    listsSheetFilmId?.let { targetId ->
+        val sheetFilm = allFilms.firstOrNull { it.id == targetId }
+        if (sheetFilm != null) {
+            FilmListsBottomSheet(
+                film = sheetFilm,
+                availableCustomLists = customLists.map { it.name },
+                onDismiss = { listsSheetFilmId = null },
+                onSaveLists = { updatedLists ->
+                    viewModel.updateFilmLists(sheetFilm, updatedLists)
+                    activeBanner = ActionBannerModel.Info("Списки оновлено для «${sheetFilm.titleUk}»")
+                },
+                onCreateList = { name -> viewModel.createCustomList(name) }
+            )
+        } else {
+            listsSheetFilmId = null
+        }
+    }
+
+    // Gemini List Assistant Bottom Sheet (opened from ✨ button next to '+' in top tab bar)
+    if (showGeminiAssistantSheet) {
+        GeminiAssistantBottomSheet(
+            activeTabId = activeTabIdForHighlight,
+            customListNames = customLists.map { it.name },
+            personalFilms = allFilms.filter { it.isPersonal },
+            state = geminiAssistantState,
+            onDismiss = { showGeminiAssistantSheet = false },
+            onRunFillList = { prompt, targetFolder ->
+                viewModel.runGeminiFillList(prompt, targetFolder)
+            },
+            onRunAutoSort = {
+                viewModel.runGeminiAutoSort()
+            },
+            onClearAutoSortSuggestions = {
+                viewModel.clearGeminiAutoSortSuggestions()
+            },
+            onApplyAutoSort = { confirmed ->
+                viewModel.applyGeminiAutoSort(confirmed) { updatedCount ->
+                    showGeminiAssistantSheet = false
+                    activeBanner = ActionBannerModel.Info(
+                        if (updatedCount > 0) "Відсортовано фільмів: $updatedCount"
+                        else "Змін у списках не було"
+                    )
+                }
+            }
+        )
+    }
+
+    // Quick Create Custom List Dialog (with Per-User Shared Access selector)
+    if (showQuickCreateListDialog) {
+        QuickCreateListDialog(
+            otherUsers = otherUsers,
+            onDismiss = { showQuickCreateListDialog = false },
+            onConfirm = { name, isShared, sharedUids, onError ->
+                viewModel.createCustomList(
+                    name = name,
+                    isShared = isShared,
+                    sharedWithUids = sharedUids
+                ) { res ->
+                    res.fold(
+                        onSuccess = {
+                            showQuickCreateListDialog = false
+                            viewModel.selectTab(name.trim())
+                        },
+                        onFailure = { err -> onError(err.message ?: "Помилка") }
+                    )
+                }
+            }
+        )
+    }
+
+    // Per-User Shared Access Dialog (opened from tab popup bubble -> Спільний доступ)
+    shareTargetTab?.let { tab ->
+        val latest = customLists.find { it.name == tab.id }
+        SharedListAccessDialog(
+            listName = tab.title,
+            initialShared = latest?.isShared ?: tab.isShared,
+            initialSelectedUids = latest?.sharedWithUids ?: tab.sharedWithUids,
+            otherUsers = otherUsers,
+            onDismiss = { shareTargetTab = null },
+            onSave = { isShared, selectedUids ->
+                viewModel.updateCustomListSharing(tab.id, isShared, selectedUids)
+                shareTargetTab = null
+            }
+        )
+    }
+
+    // Rename Custom List Dialog
+    renameTargetList?.let { oldName ->
+        RenameListDialog(
+            oldName = oldName,
+            onDismiss = { renameTargetList = null },
+            onConfirm = { newName, onError ->
+                viewModel.renameCustomList(oldName, newName) { res ->
+                    res.fold(
+                        onSuccess = { renameTargetList = null },
+                        onFailure = { onError(it.message ?: "Помилка") }
+                    )
+                }
+            }
+        )
+    }
+
+    // Delete Custom List Confirmation Dialog
+    deleteTargetList?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTargetList = null },
+            shape = RoundedCornerShape(16.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text("Видалити список «$target»?") },
+            text = {
+                Text("Буде видалено лише вкладку списку. Усі фільми та серіали залишаться у вашій бібліотеці.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val deletingCurrent = target == selectedTabId
+                        if (deletingCurrent) {
+                            val fallbackTab = tabs.firstOrNull { it.id != target }
+                            programmaticTargetTabId = fallbackTab?.id ?: BuiltInTabs.WATCHLIST_ID
+                        }
+                        viewModel.deleteCustomList(target)
+                        deleteTargetList = null
+                    }
+                ) {
+                    Text("Видалити", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTargetList = null }) {
+                    Text("Скасувати")
+                }
+            }
+        )
+    }
+
+    // «Оновити список» Confirmation Dialog
+    if (showRefreshListConfirm && isCustomTab) {
+        AlertDialog(
+            onDismissRequest = { showRefreshListConfirm = false },
+            shape = RoundedCornerShape(16.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text("Оновити список «$selectedTabId»?") },
+            text = {
+                Text("Усі переглянуті фільми в цьому списку ($watchedInCurrentCustomTab) знову стануть непереглянутими, щоб ви могли переглянути добірку заново.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showRefreshListConfirm = false
+                        viewModel.resetWatchedInList(selectedTabId) { resetCount ->
+                            activeBanner = ActionBannerModel.Info("Оновлено список: скинуто $resetCount фільмів")
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Оновити")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRefreshListConfirm = false }) {
+                    Text("Скасувати")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+fun SharedListAccessDialog(
+    listName: String,
+    initialShared: Boolean,
+    initialSelectedUids: List<String>,
+    otherUsers: List<AppUser>,
+    onDismiss: () -> Unit,
+    onSave: (isShared: Boolean, selectedUids: List<String>) -> Unit
+) {
+    var isShared by remember { mutableStateOf(initialShared) }
+    var selectedUids by remember { mutableStateOf(initialSelectedUids.toSet()) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(20.dp)
+                    .animateContentSize(animationSpec = tween(240, easing = FastOutSlowInEasing)),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Спільний доступ · $listName",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Спільний список", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = "Оберіть користувачів, яким буде доступний цей список",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(checked = isShared, onCheckedChange = { isShared = it })
+                }
+
+                AnimatedVisibility(
+                    visible = isShared,
+                    enter = expandVertically(tween(240, easing = FastOutSlowInEasing)) +
+                        fadeIn(tween(200, easing = FastOutSlowInEasing)),
+                    exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) +
+                        fadeOut(tween(150, easing = FastOutSlowInEasing))
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        if (otherUsers.isEmpty()) {
+                            Text(
+                                text = "Інших зареєстрованих користувачів поки не знайдено.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            otherUsers.forEach { user ->
+                                val checked = selectedUids.contains(user.uid)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            selectedUids = if (checked) {
+                                                selectedUids - user.uid
+                                            } else {
+                                                selectedUids + user.uid
+                                            }
+                                        }
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = checked,
+                                        onCheckedChange = { c ->
+                                            selectedUids = if (c) selectedUids + user.uid else selectedUids - user.uid
+                                        }
+                                    )
+                                    Column {
+                                        Text(user.label, style = MaterialTheme.typography.bodyMedium)
+                                        if (user.email.isNotBlank()) {
+                                            Text(
+                                                text = user.email,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) { Text("Скасувати") }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = { onSave(isShared, selectedUids.toList()) },
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Зберегти")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickCreateListDialog(
+    otherUsers: List<AppUser>,
+    onDismiss: () -> Unit,
+    onConfirm: (name: String, isShared: Boolean, sharedUids: List<String>, onError: (String) -> Unit) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var isShared by remember { mutableStateOf(false) }
+    var selectedUids by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp)
+                    .animateContentSize(
+                        animationSpec = tween(240, easing = FastOutSlowInEasing)
+                    ),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Новий список",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = {
+                        name = it
+                        error = null
+                    },
+                    label = { Text("Назва списку") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Спільний список",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Поділитися з обраними користувачами",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = isShared,
+                        onCheckedChange = { isShared = it }
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = isShared,
+                    enter = expandVertically(tween(240, easing = FastOutSlowInEasing)) +
+                        fadeIn(tween(200, easing = FastOutSlowInEasing)),
+                    exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) +
+                        fadeOut(tween(150, easing = FastOutSlowInEasing))
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        if (otherUsers.isEmpty()) {
+                            Text(
+                                text = "Інших зареєстрованих користувачів поки не знайдено.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            otherUsers.forEach { user ->
+                                val checked = selectedUids.contains(user.uid)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            selectedUids = if (checked) {
+                                                selectedUids - user.uid
+                                            } else {
+                                                selectedUids + user.uid
+                                            }
+                                        }
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = checked,
+                                        onCheckedChange = { c ->
+                                            selectedUids = if (c) selectedUids + user.uid else selectedUids - user.uid
+                                        }
+                                    )
+                                    Column {
+                                        Text(user.label, style = MaterialTheme.typography.bodyMedium)
+                                        if (user.email.isNotBlank()) {
+                                            Text(
+                                                text = user.email,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = error != null) {
+                    Text(
+                        text = error.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Скасувати")
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = { onConfirm(name, isShared, selectedUids.toList()) { error = it } },
+                        enabled = name.isNotBlank(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Створити")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SyncingLibraryPlaceholder() {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(64.dp),
+                strokeWidth = 3.dp,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Icon(
+                imageVector = Icons.Outlined.Movie,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(28.dp)
+            )
+        }
+        Spacer(Modifier.height(18.dp))
+        Text(
+            text = "Йде синхронізація бібліотеки, зачекайте...",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun InlineImdbSectionHeader(
+    title: String = "Знайдено в IMDb",
+    isLoading: Boolean,
+    hasLibraryItemsAbove: Boolean
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                top = if (hasLibraryItemsAbove) 12.dp else 2.dp,
+                bottom = 2.dp
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (isLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        HorizontalDivider(
+            modifier = Modifier.weight(1f),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        )
+    }
+}
+
+@Composable
+private fun InlineImdbResultCard(
+    item: TmdbSearchResult,
+    isAdding: Boolean,
+    onCardClick: () -> Unit,
+    onQuickAdd: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cardShape = RoundedCornerShape(12.dp)
+    val dashColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.78f)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.97f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "inlineImdbScale"
+    )
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .drawBehind {
+                val strokeWidth = 1.dp.toPx()
+                val radiusPx = 12.dp.toPx()
+                drawRoundRect(
+                    color = dashColor,
+                    cornerRadius = CornerRadius(radiusPx, radiusPx),
+                    style = Stroke(
+                        width = strokeWidth,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 9f), 0f)
+                    )
+                )
+            }
+            .clip(cardShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onCardClick
+            ),
+        shape = cardShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PosterImage(
+                posterUrl = item.posterUrl,
+                title = item.title,
+                cornerRadius = 10.dp,
+                modifier = Modifier.width(54.dp)
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (item.originalTitle.isNotBlank() &&
+                    !item.originalTitle.equals(item.title, ignoreCase = true)
+                ) {
+                    Text(
+                        text = item.originalTitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    // Compact «IMDb» badge distinguishing external results from saved library items
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = ImdbGold.copy(alpha = 0.18f),
+                        border = BorderStroke(1.dp, ImdbGold.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = "IMDb",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                    Text(
+                        text = item.category.labelUk,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    item.year?.let {
+                        Text(
+                            text = "· $it",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Formatters.formatImdbRating(item.voteAverage)?.let { r ->
+                        ImdbRatingInline(ratingText = r, labelSuffix = "")
+                    }
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+
+            val addBtnShape = RoundedCornerShape(10.dp)
+            Surface(
+                shape = addBtnShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(addBtnShape)
+                    .clickable(enabled = !isAdding, onClick = onQuickAdd)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (isAdding) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Додати в бібліотеку",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyLibraryPlaceholder(
+    hasQueryOrFilters: Boolean,
+    onReset: () -> Unit,
+    onFocusSearch: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Movie,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+            modifier = Modifier.size(56.dp)
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = if (hasQueryOrFilters) "Нічого не знайдено" else "Тут поки порожньо",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = if (hasQueryOrFilters) {
+                "Спробуйте змінити пошуковий запит або скинути активні фільтри."
+            } else {
+                "Введіть назву в пошуку вище, щоб знайти фільм, серіал чи мультфільм у IMDb, або поділіться скриншотом."
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(16.dp))
+        if (hasQueryOrFilters) {
+            TextButton(onClick = onReset) {
+                Text("Скинути пошук і фільтри")
+            }
+        } else {
+            Button(
+                onClick = onFocusSearch,
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Знайти у IMDb")
+            }
+        }
+    }
+}
+
+@Composable
+fun RenameListDialog(
+    oldName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String, (String) -> Unit) -> Unit
+) {
+    var value by remember { mutableStateOf(oldName) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(16.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        title = { Text("Перейменувати список") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = {
+                        value = it
+                        error = null
+                    },
+                    label = { Text("Назва списку") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                AnimatedVisibility(visible = error != null) {
+                    Text(
+                        text = error.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(value) { error = it } },
+                enabled = value.isNotBlank(),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Зберегти")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Скасувати")
+            }
+        }
+    )
+}
