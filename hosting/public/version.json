@@ -1,6 +1,6 @@
 {
-    "versionCode":  20,
-    "versionName":  "1.1.3",
-    "apkUrl":  "https://github.com/chuuuk/kinoteka-releases/releases/download/v1.1.3/kinoteka-1.1.3.apk",
-    "changelog":  "• Інженерне меню: об\u0027єднано діагностику пошуку та Gemini, усі спойлери згорнуті за замовчуванням"
+    "versionCode":  21,
+    "versionName":  "1.1.4",
+    "apkUrl":  "https://github.com/chuuuk/kinoteka-releases/releases/download/v1.1.4/kinoteka-1.1.4.apk",
+    "changelog":  "• Додано панель адміністратора «Керування користувачами» з матрицею видимості контактів (allowedContacts) та попереднім додаванням користувачів.\n• Автоматичне об\u0027єднання профілів при першому вході."
 }

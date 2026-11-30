@@ -47,6 +47,7 @@ data class SharedApiKeys(
 class FirebaseManager(private val context: Context) {
 
     companion object {
+        const val ADMIN_EMAIL = "the.fanet@gmail.com"
         const val LEGACY_COLLECTION_FILMS = "films_db"
         const val COLLECTION_USERS = "users"
         const val SUBCOLLECTION_FILMS = "films"
@@ -57,6 +58,14 @@ class FirebaseManager(private val context: Context) {
         const val DOC_SHARED_KEYS = "shared_keys"
         const val DOC_LEGACY_MIGRATION = "legacy_migration"
         private const val CUSTOM_APP_PREFIX = "kinoteka_custom_"
+
+        fun isAdminEmail(email: String?): Boolean =
+            email?.trim().equals(ADMIN_EMAIL, ignoreCase = true)
+
+        fun pendingDocId(email: String): String {
+            val normalized = email.trim().lowercase().replace(Regex("[^a-z0-9._-]"), "_")
+            return "pending_$normalized"
+        }
 
         fun stableCustomAppName(projectId: String): String =
             "$CUSTOM_APP_PREFIX${projectId.replace(Regex("[^a-zA-Z0-9_]"), "_")}"
@@ -238,16 +247,19 @@ class FirebaseManager(private val context: Context) {
     suspend fun upsertCurrentUser(displayName: String) {
         val db = activeFirestore ?: return
         val user = activeAuth?.currentUser ?: return
+        val email = user.email.orEmpty().trim()
         val resolvedName = displayName.trim()
             .ifBlank { user.displayName?.trim().orEmpty() }
-            .ifBlank { user.email?.substringBefore("@").orEmpty() }
+            .ifBlank { email.substringBefore("@") }
             .ifBlank { "Користувач" }
 
         try {
             val payload = hashMapOf<String, Any>(
                 "uid" to user.uid,
                 "displayName" to resolvedName,
-                "email" to user.email.orEmpty(),
+                "email" to email,
+                "isAdmin" to isAdminEmail(email),
+                "isPending" to false,
                 "updatedAt" to System.currentTimeMillis()
             )
             db.collection(COLLECTION_USERS)
@@ -258,6 +270,150 @@ class FirebaseManager(private val context: Context) {
         } catch (e: Exception) {
             AppLogger.warn(LogSource.FIREBASE, "Не вдалося зберегти профіль у $COLLECTION_USERS: ${e.message}")
         }
+    }
+
+    /**
+     * Synchronizes the signed-in user's profile in `users/{uid}`, automatically sets `isAdmin = true`
+     * for the designated Admin account (`the.fanet@gmail.com`), and auto-merges any pre-added
+     * pending document (`users/pending_{normalizedEmail}`) including its `allowedContacts` and
+     * any `shared_lists` references before deleting the temporary pending document.
+     */
+    suspend fun syncCurrentUserProfileAndMergePending(fallbackDisplayName: String): String {
+        val db = activeFirestore ?: return fallbackDisplayName
+        val user = activeAuth?.currentUser ?: return fallbackDisplayName
+        val uid = user.uid
+        val email = user.email.orEmpty().trim()
+        val normEmail = email.lowercase()
+        val isAdmin = isAdminEmail(normEmail)
+
+        var existingDisplayName: String? = null
+        var existingHasAllowedContacts = false
+        try {
+            val currentDoc = runCatching {
+                db.collection(COLLECTION_USERS).document(uid).get(Source.SERVER).await()
+            }.getOrElse {
+                db.collection(COLLECTION_USERS).document(uid).get().await()
+            }
+            if (currentDoc.exists()) {
+                existingDisplayName = currentDoc.getString("displayName")?.trim()?.takeIf { it.isNotBlank() }
+                existingHasAllowedContacts = currentDoc.contains("allowedContacts")
+            }
+        } catch (e: Exception) {
+            AppLogger.warn(LogSource.FIREBASE, "Не вдалося прочитати $COLLECTION_USERS/$uid: ${e.message}")
+        }
+
+        // Check for pre-created pending document matching this email (`users/pending_{normalizedEmail}`)
+        var migratedAllowedContacts: List<String>? = null
+        var pendingDisplayName: String? = null
+        if (normEmail.isNotBlank()) {
+            val expectedPendingId = pendingDocId(normEmail)
+            val pendingDoc = runCatching {
+                val direct = db.collection(COLLECTION_USERS).document(expectedPendingId).get(Source.SERVER).await()
+                if (direct.exists()) {
+                    direct
+                } else {
+                    // Fallback scan in case pending doc used a different pending_* id with same email
+                    db.collection(COLLECTION_USERS)
+                        .whereEqualTo("isPending", true)
+                        .get(Source.SERVER)
+                        .await()
+                        .documents
+                        .firstOrNull { d ->
+                            d.id != uid && d.getString("email")?.trim()?.equals(normEmail, ignoreCase = true) == true
+                        }
+                }
+            }.getOrNull()
+
+            if (pendingDoc != null && pendingDoc.exists()) {
+                val oldPendingId = pendingDoc.id
+                pendingDisplayName = pendingDoc.getString("displayName")?.trim()?.takeIf { it.isNotBlank() }
+                val rawContacts = (pendingDoc.get("allowedContacts") as? List<*>)
+                    ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotBlank() } }
+                    ?.distinct()
+                if (rawContacts != null) {
+                    migratedAllowedContacts = rawContacts
+                }
+
+                // 1. Migrate any shared_lists referencing oldPendingId -> uid
+                runCatching {
+                    val sharedSnap = db.collection(COLLECTION_SHARED_LISTS).get(Source.SERVER).await()
+                    sharedSnap.documents.forEach { listDoc ->
+                        val owner = listDoc.getString("ownerUid").orEmpty()
+                        val sharedWith = (listDoc.get("sharedWithUids") as? List<*>)
+                            ?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } }
+                            .orEmpty()
+                        val updates = hashMapOf<String, Any>()
+                        if (owner == oldPendingId) {
+                            updates["ownerUid"] = uid
+                        }
+                        if (sharedWith.contains(oldPendingId)) {
+                            updates["sharedWithUids"] = sharedWith.map { if (it == oldPendingId) uid else it }.distinct()
+                        }
+                        if (updates.isNotEmpty()) {
+                            listDoc.reference.set(updates, SetOptions.merge()).await()
+                        }
+                    }
+                }.onFailure { err ->
+                    AppLogger.warn(LogSource.FIREBASE, "Помилка міграції shared_lists для $oldPendingId: ${err.message}")
+                }
+
+                // 2. Replace any oldPendingId references inside other users' allowedContacts with normEmail
+                runCatching {
+                    val allUsersSnap = db.collection(COLLECTION_USERS).get(Source.SERVER).await()
+                    allUsersSnap.documents.forEach { otherDoc ->
+                        if (otherDoc.id == oldPendingId || otherDoc.id == uid) return@forEach
+                        val contacts = (otherDoc.get("allowedContacts") as? List<*>)
+                            ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotBlank() } }
+                            ?: return@forEach
+                        if (contacts.contains(oldPendingId)) {
+                            val updated = contacts.map { if (it == oldPendingId) normEmail else it }.distinct()
+                            otherDoc.reference.set(mapOf("allowedContacts" to updated), SetOptions.merge()).await()
+                        }
+                    }
+                }
+
+                // 3. Delete temporary pending document after reading its fields
+                runCatching {
+                    pendingDoc.reference.delete().await()
+                    AppLogger.info(LogSource.FIREBASE, "Об'єднано та видалено тимчасовий профіль $oldPendingId -> $uid")
+                }.onFailure { err ->
+                    AppLogger.warn(LogSource.FIREBASE, "Не вдалося видалити $oldPendingId: ${err.message}")
+                }
+            }
+        }
+
+        val resolvedName = existingDisplayName
+            ?: pendingDisplayName
+            ?: fallbackDisplayName.trim().takeIf { it.isNotBlank() }
+            ?: user.displayName?.trim()?.takeIf { it.isNotBlank() }
+            ?: email.substringBefore("@").takeIf { it.isNotBlank() }
+            ?: "Користувач"
+
+        try {
+            val payload = hashMapOf<String, Any>(
+                "uid" to uid,
+                "displayName" to resolvedName,
+                "email" to email,
+                "isAdmin" to isAdmin,
+                "isPending" to false,
+                "updatedAt" to System.currentTimeMillis()
+            )
+            if (!existingHasAllowedContacts && migratedAllowedContacts != null) {
+                payload["allowedContacts"] = migratedAllowedContacts
+            }
+            db.collection(COLLECTION_USERS)
+                .document(uid)
+                .set(payload, SetOptions.merge())
+                .await()
+            AppLogger.info(
+                LogSource.FIREBASE,
+                "Профіль синхронізовано ($COLLECTION_USERS/$uid, isAdmin=$isAdmin, mergedPending=${migratedAllowedContacts != null})"
+            )
+        } catch (e: Exception) {
+            AppLogger.warn(LogSource.FIREBASE, "Помилка оновлення $COLLECTION_USERS/$uid: ${e.message}")
+        }
+
+        return resolvedName
     }
 
     /**
@@ -633,10 +789,24 @@ class FirebaseManager(private val context: Context) {
                 val users = snapshot.documents.mapNotNull { doc ->
                     val docUid = doc.id.ifBlank { doc.getString("uid").orEmpty() }
                     if (docUid.isBlank()) return@mapNotNull null
+                    val docEmail = doc.getString("email").orEmpty().trim()
+                    val docIsAdmin = (doc.getBoolean("isAdmin") == true) || isAdminEmail(docEmail)
+                    val docIsPending = doc.getBoolean("isPending") ?: docUid.startsWith("pending_")
+                    val allowedContacts: List<String>? = if (doc.contains("allowedContacts")) {
+                        (doc.get("allowedContacts") as? List<*>)
+                            ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotBlank() } }
+                            ?.distinct()
+                            ?: emptyList()
+                    } else {
+                        null
+                    }
                     AppUser(
                         uid = docUid,
                         displayName = doc.getString("displayName").orEmpty(),
-                        email = doc.getString("email").orEmpty()
+                        email = docEmail,
+                        isAdmin = docIsAdmin,
+                        isPending = docIsPending,
+                        allowedContacts = allowedContacts
                     )
                 }.sortedBy { it.label.lowercase() }
                 AppLogger.info(LogSource.FIREBASE, "Каталог користувачів $COLLECTION_USERS: ${users.size}")
@@ -1213,6 +1383,123 @@ class FirebaseManager(private val context: Context) {
             AppLogger.info(LogSource.FIREBASE, "Оновлено нікнейм «$trimmed» у ${refsToUpdate.size} фільмах")
         } catch (e: Exception) {
             AppLogger.warn(LogSource.FIREBASE, "Помилка пакетного оновлення нікнейму: ${e.message}")
+        }
+    }
+
+    /**
+     * Admin-only: Pre-adds a user as `users/pending_{normalizedEmail}` so they appear in
+     * visibility settings & list sharing even before installing/opening the app.
+     */
+    suspend fun adminAddPendingUser(email: String, displayName: String): Result<AppUser> {
+        val db = activeFirestore ?: return Result.failure(IllegalStateException("Firebase не підключено"))
+        val currentEmail = activeAuth?.currentUser?.email
+        if (!isAdminEmail(currentEmail)) {
+            return Result.failure(IllegalStateException("Доступ лише для адміністратора"))
+        }
+
+        val normEmail = email.trim().lowercase()
+        if (normEmail.isBlank() || !normEmail.contains("@") || !normEmail.substringAfter("@").contains(".")) {
+            return Result.failure(IllegalArgumentException("Введіть коректний email"))
+        }
+
+        val existingActive = _registeredUsers.value.firstOrNull {
+            !it.isPending && it.normalizedEmail == normEmail
+        }
+        if (existingActive != null) {
+            return Result.failure(IllegalStateException("Користувач $normEmail вже зареєстрований і активний"))
+        }
+
+        val docId = pendingDocId(normEmail)
+        val cleanName = displayName.trim().ifBlank { normEmail.substringBefore("@") }
+        val now = System.currentTimeMillis()
+        val defaultContacts = listOf(ADMIN_EMAIL)
+
+        return try {
+            val existingDoc = runCatching {
+                db.collection(COLLECTION_USERS).document(docId).get(Source.SERVER).await()
+            }.getOrNull()
+
+            val contactsToKeep = if (existingDoc != null && existingDoc.exists() && existingDoc.contains("allowedContacts")) {
+                (existingDoc.get("allowedContacts") as? List<*>)
+                    ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotBlank() } }
+                    ?.distinct()
+                    ?: defaultContacts
+            } else {
+                defaultContacts
+            }
+
+            val payload = hashMapOf<String, Any>(
+                "uid" to docId,
+                "email" to normEmail,
+                "displayName" to cleanName,
+                "isAdmin" to isAdminEmail(normEmail),
+                "isPending" to true,
+                "allowedContacts" to contactsToKeep,
+                "updatedAt" to now
+            )
+            if (existingDoc == null || !existingDoc.exists()) {
+                payload["createdAt"] = now
+            }
+
+            db.collection(COLLECTION_USERS)
+                .document(docId)
+                .set(payload, SetOptions.merge())
+                .await()
+
+            AppLogger.info(LogSource.FIREBASE, "Адмін додав користувача (очікує входу): $normEmail ($docId)")
+            Result.success(
+                AppUser(
+                    uid = docId,
+                    displayName = cleanName,
+                    email = normEmail,
+                    isAdmin = isAdminEmail(normEmail),
+                    isPending = true,
+                    allowedContacts = contactsToKeep
+                )
+            )
+        } catch (e: Exception) {
+            AppLogger.error(LogSource.FIREBASE, "Помилка додавання користувача $normEmail", e)
+            Result.failure(IllegalStateException(e.message ?: "Не вдалося додати користувача", e))
+        }
+    }
+
+    /**
+     * Admin-only: Updates the `allowedContacts` visibility list on `users/{targetUid}`.
+     */
+    suspend fun adminUpdateAllowedContacts(
+        targetUid: String,
+        allowedContacts: List<String>
+    ): Result<Unit> {
+        val db = activeFirestore ?: return Result.failure(IllegalStateException("Firebase не підключено"))
+        val currentEmail = activeAuth?.currentUser?.email
+        if (!isAdminEmail(currentEmail)) {
+            return Result.failure(IllegalStateException("Доступ лише для адміністратора"))
+        }
+
+        val normalized = allowedContacts
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+
+        return try {
+            db.collection(COLLECTION_USERS)
+                .document(targetUid)
+                .set(
+                    mapOf(
+                        "allowedContacts" to normalized,
+                        "updatedAt" to System.currentTimeMillis()
+                    ),
+                    SetOptions.merge()
+                )
+                .await()
+            AppLogger.info(
+                LogSource.FIREBASE,
+                "Адмін оновив allowedContacts для $targetUid (${normalized.size} контактів)"
+            )
+            Result.success(Unit)
+        } catch (e: Exception) {
+            AppLogger.error(LogSource.FIREBASE, "Помилка оновлення allowedContacts для $targetUid", e)
+            Result.failure(IllegalStateException(e.message ?: "Не вдалося зберегти доступ", e))
         }
     }
 }

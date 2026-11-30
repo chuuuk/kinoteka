@@ -56,8 +56,10 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Group
@@ -131,6 +133,7 @@ import ua.kinoteka.app.data.model.AppUser
 import ua.kinoteka.app.data.model.ColorPalette
 import ua.kinoteka.app.data.model.ListDensity
 import ua.kinoteka.app.data.model.ThemeMode
+import ua.kinoteka.app.ui.components.AdminUserManagementSheet
 import ua.kinoteka.app.ui.components.CustomFirebaseDialog
 import ua.kinoteka.app.ui.components.KinotekaDynamicLogo
 import ua.kinoteka.app.ui.components.LoginDialog
@@ -173,7 +176,11 @@ fun SettingsScreen(
     val auth by viewModel.authState.collectAsState()
     val customLists by viewModel.orderedCustomLists.collectAsState()
     val otherUsers by viewModel.otherRegisteredUsers.collectAsState()
+    val allUsers by viewModel.registeredUsers.collectAsState()
+    val adminManagedUsers by viewModel.adminManagedUsers.collectAsState()
+    val isCurrentUserAdmin by viewModel.isCurrentUserAdmin.collectAsState()
     val otaState by viewModel.otaState.collectAsState()
+    var showAdminUsersSheet by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -630,6 +637,54 @@ fun SettingsScreen(
                         Text(
                             text = if (isClearingLibrary) "Очищення..." else "Очистити мою бібліотеку",
                             color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
+
+            // 1.5. Admin-only «Керування користувачами» card (visible exclusively to the.fanet@gmail.com)
+            if (isCurrentUserAdmin) {
+                val adminCardShape = RoundedCornerShape(16.dp)
+                Surface(
+                    shape = adminCardShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(adminCardShape)
+                        .clickable { showAdminUsersSheet = true }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AdminPanelSettings,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Керування користувачами",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "Користувачів: ${adminManagedUsers.size} · Видимість та доступ",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -1297,6 +1352,23 @@ fun SettingsScreen(
                 )
             }
         }
+    }
+
+    if (showAdminUsersSheet && isCurrentUserAdmin) {
+        AdminUserManagementSheet(
+            allUsers = allUsers,
+            managedUsers = adminManagedUsers,
+            onDismiss = { showAdminUsersSheet = false },
+            onAddPendingUser = { email, displayName ->
+                viewModel.adminAddPendingUser(email, displayName)
+            },
+            onUpdateAllowedContacts = { targetUid, allowedContacts ->
+                viewModel.adminUpdateAllowedContacts(targetUid, allowedContacts)
+            },
+            onNotify = { msg ->
+                scope.launch { snackbarHostState.showSnackbar(msg) }
+            }
+        )
     }
 
     if (showCustomColorDialog) {

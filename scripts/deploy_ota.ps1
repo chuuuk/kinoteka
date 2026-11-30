@@ -55,7 +55,7 @@ $TagName = "v$VersionName"
 $DirectApkUrl = "https://github.com/$GitHubUser/$ReleasesRepo/releases/download/$TagName/$ApkFileName"
 
 if ([string]::IsNullOrWhiteSpace($Changelog)) {
-    $Changelog = "• Інженерне меню: об'єднано діагностику пошуку та Gemini, усі спойлери згорнуті за замовчуванням"
+    $Changelog = "• Додано панель адміністратора «Керування користувачами» з матрицею видимості контактів (allowedContacts) та попереднім додаванням користувачів.`n• Автоматичне об'єднання профілів при першому вході."
 }
 
 # 3. Prepare hosting/public (strictly JSON-only, never .apk to remain Spark-plan compatible)

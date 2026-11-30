@@ -6,12 +6,13 @@
 
 ## Основні можливості
 
-- **Особиста та спільна бібліотека (Firebase Firestore):**
+- **Особиста та спільна бібліотека (Cloud Firestore):**
   - Вбудовані вкладки («Подивитись», «Переглянуті», «Переглянути ще раз») та необмежена кількість власних і спільних списків із вибірковим доступом для інших користувачів.
+  - **Керування видимістю користувачів для адміністратора:** панель «Керування користувачами» дозволяє попередньо додавати користувачів за email та індивідуально налаштовувати, кого кожен акаунт бачить і з ким може ділитися списками (`allowedContacts`).
   - Перегляд у режимах **«Список»** (із налаштуванням щільності) та **«Полиця»** (2–4 колонки), швидкий скрол, групове редагування/видалення й перетягування власних вкладок.
   - Автоматичне групування частин однієї франшизи у **стеки колекцій** із хронологічним сортуванням та індикатором прогресу перегляду.
 - **Єдиний пошук та метадані:**
-  - Миттєвий пошук у власній бібліотеці з автоматичним дозавантаженням результатів з IMDb (постери, рейтинги, жанри, тривалість, сезони, трейлери, переклад описів).
+  - Миттєвий пошук у власній бібліотеці з автоматичним дозавантаженням результатів (постери, рейтинги IMDb, жанри, тривалість, сезони, трейлери, переклад описів).
   - Фільтрація за типом, жанром, роком, рейтингом і режимом «Не в бібліотеці», а також масовий імпорт із тексту, посилань і скриншотів через Gemini.
 - **Пошук українських онлайн-кінотеатрів («Де подивитись»):**
   - Паралельний пошук стрічок і серіалів на **UASerials**, **Eneyida**, **UAKino** та **Kinoukr** із прямими посиланнями або коректним резервним переходом на пошук сайту.
@@ -35,11 +36,84 @@
 
 ---
 
+## Налаштування та конфігурація
+
+### 1. API-ключі метаданих фільмів та ШІ
+
+У `app/build.gradle.kts` застосунок зчитує три ключі з файлу `local.properties` (або зі змінних середовища) у `BuildConfig`:
+
+| Властивість у `local.properties` | Константа `BuildConfig` | Призначення | Де отримати безкоштовний ключ |
+| --- | --- | --- | --- |
+| `TMDB_API_KEY` | `DEFAULT_TMDB_API_KEY` | Пошук фільмів і серіалів, постери, описи українською, колекції, дати релізів, трейлери | [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api) (API Key v3 або Read Access Token) |
+| `OMDB_API_KEY` | `DEFAULT_OMDB_API_KEY` | Офіційні рейтинги IMDb | [omdbapi.com/apikey.aspx](https://www.omdbapi.com/apikey.aspx) (тариф `FREE`) |
+| `GEMINI_API_KEY` | `DEFAULT_GEMINI_API_KEY` | Імпорт зі скриншотів/тексту/посилань, переклад описів, Помічник Gemini | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
+
+Створіть або доповніть файл `local.properties` у корені проєкту (він уже доданий до `.gitignore` і не потрапляє до Git):
+
+```properties
+sdk.dir=C\:\\Users\\YOUR_USER\\AppData\\Local\\Android\\Sdk
+
+TMDB_API_KEY=YOUR_TMDB_API_KEY_HERE
+OMDB_API_KEY=YOUR_OMDB_API_KEY_HERE
+GEMINI_API_KEY=YOUR_GEMINI_API_KEY_HERE
+
+# Необов'язково (для підпису релізної збірки)
+KEYSTORE_PASSWORD=YOUR_KEYSTORE_PASSWORD
+KEY_ALIAS=YOUR_KEY_ALIAS
+KEY_PASSWORD=YOUR_KEY_PASSWORD
+```
+
+> Ключі також можна змінити безпосередньо всередині застосунку в розділі **Налаштування → API-ключі** (вони автоматично синхронізуються між акаунтами проєкту через `app_config/shared_keys`).
+
+### 2. Налаштування Firebase
+
+1. Створіть новий проєкт у [Firebase Console](https://console.firebase.google.com/).
+2. Додайте Android-застосунок із фактичним `applicationId`:
+   ```text
+   ua.kinoteka.app
+   ```
+3. Завантажте файл конфігурації `google-services.json` та покладіть його за шляхом `app/google-services.json`.
+   - Також застосунок підтримує підключення до будь-якого власного Firebase-проєкту на льоту через **Налаштування → Акаунт → Імпортувати конфіг (.txt / .json)** (можна імпортувати безпосередньо `google-services.json`) або **Свій Firebase**.
+4. Увімкніть лише ті сервіси Firebase, які реально використовуються в кодовій базі:
+   - **Firebase Authentication** — вхід користувачів.
+   - **Cloud Firestore** — зберігання бібліотек (`users/{uid}/films`, `users/{uid}/lists`), спільних списків (`shared_lists`), сповіщень (`notifications`) та спільних ключів (`app_config`).
+   - **Firebase Hosting** *(необов'язково)* — роздача легкого файлу `version.json` для вбудованих OTA-оновлень.
+5. У **Firestore Database → Rules** налаштуйте базові правила безпеки, що дозволяють доступ лише автентифікованим користувачам:
+   ```javascript
+   rules_version = '2';
+   service cloud.firestore {
+     match /databases/{database}/documents {
+       match /{document=**} {
+         allow read, write: if request.auth != null;
+       }
+     }
+   }
+   ```
+
+### 3. Налаштування автентифікації (входу)
+
+Застосунок використовує виключно провайдер **Email/Password** (`signInWithEmailAndPassword`). Google Sign-In та анонімний вхід не використовуються, тому додаткове налаштування SHA-1 не потрібне.
+
+1. У Firebase Console перейдіть до **Authentication → Sign-in method**.
+2. Увімкніть провайдер **Email/Password** (без Email link).
+3. Створіть облікові записи користувачів у вкладці **Authentication → Users** (або попередньо додайте їх через панель адміністратора в застосунку).
+
+### 4. Безпека та `.gitignore`
+
+Переконайтеся, що чутливі файли локальної конфігурації не потрапляють у систему контролю версій. У `.gitignore` проєкту вже виключені:
+- `local.properties`
+- `app/google-services.json`
+- `.env.ota`
+
+> **Важливо:** ніколи не комітьте реальні API-ключі, токени доступу, паролі або `google-services.json` до репозиторію.
+
+---
+
 ## Процес OTA-деплою
 
 Релізи публікуються за гібридною безкоштовною схемою:
-- **GitHub Releases** ([`chuuuk/kinoteka-releases`](https://github.com/chuuuk/kinoteka-releases)) — хостинг підписаних інсталяційних `.apk` файлів.
-- **Firebase Hosting** (`https://kinoteka-5e471.web.app/version.json`) — роздача легкого JSON-маніфесту актуальної версії з `Cache-Control: no-cache`.
+- **GitHub Releases** (`<YOUR_GITHUB_USER>/kinoteka-releases`) — хостинг підписаних інсталяційних `.apk` файлів.
+- **Firebase Hosting** (`https://<YOUR_FIREBASE_PROJECT_ID>.web.app/version.json`) — роздача легкого JSON-маніфесту актуальної версії з `Cache-Control: no-cache`.
 
 ### Кроки публікації нової версії
 
@@ -49,8 +123,8 @@
    .\gradlew.bat assembleRelease
    ```
    Готовий файл автоматично експортується в `apk/kinoteka-{versionName}.apk`.
-3. Опублікуйте реліз однією командою (потрібен файл `.env.ota` з `GITHUB_USER` і `GITHUB_TOKEN` та авторизований Firebase CLI):
+3. Опублікуйте реліз однією командою (потрібен локальний `.env.ota` з `GITHUB_USER` і `GITHUB_TOKEN` та авторизований Firebase CLI):
    ```powershell
    .\scripts\deploy_ota.ps1 -Changelog "• Короткий опис змін"
    ```
-   Скрипт автоматично створить (або оновить) GitHub Release `v{versionName}` у `chuuuk/kinoteka-releases`, завантажить APK, згенерує `hosting/public/version.json` із прямим `apkUrl` та задеплоїть маніфест на Firebase Hosting.
+   Скрипт автоматично створить (або оновить) GitHub Release `v{versionName}`, завантажить APK, згенерує `hosting/public/version.json` із прямим `apkUrl` та задеплоїть маніфест на Firebase Hosting.

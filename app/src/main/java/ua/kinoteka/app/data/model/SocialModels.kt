@@ -3,10 +3,27 @@ package ua.kinoteka.app.data.model
 data class AppUser(
     val uid: String,
     val displayName: String,
-    val email: String
+    val email: String,
+    val isAdmin: Boolean = false,
+    val isPending: Boolean = false,
+    val allowedContacts: List<String>? = null
 ) {
     val label: String
         get() = displayName.ifBlank { email.substringBefore("@").ifBlank { uid.take(8) } }
+
+    val normalizedEmail: String
+        get() = email.trim().lowercase()
+
+    /** Stable contact key used in allowedContacts: lowercase email if present, else uid. */
+    val contactKey: String
+        get() = normalizedEmail.ifBlank { uid }
+
+    /** Matches another user by either uid or normalized email inside allowedContacts. */
+    fun matchesIdentifier(identifier: String): Boolean {
+        val clean = identifier.trim()
+        if (clean.isBlank()) return false
+        return uid == clean || (email.isNotBlank() && normalizedEmail == clean.lowercase())
+    }
 }
 
 data class FilmNotification(

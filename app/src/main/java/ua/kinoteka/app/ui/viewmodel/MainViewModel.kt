@@ -38,6 +38,7 @@ import ua.kinoteka.app.data.model.TmdbSearchResult
 import ua.kinoteka.app.data.model.ViewMode
 import ua.kinoteka.app.data.preferences.UserPreferences
 import ua.kinoteka.app.data.remote.FirebaseAuthSnapshot
+import ua.kinoteka.app.data.remote.FirebaseManager
 import ua.kinoteka.app.data.remote.StreamingSearchResult
 import ua.kinoteka.app.data.repository.KinotekaRepository
 import ua.kinoteka.app.util.AutoBackupInfo
@@ -177,12 +178,50 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         .map { list -> list.associateBy { it.uid } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
+    val isCurrentUserAdmin: StateFlow<Boolean> = authState
+        .map { auth -> auth.isSignedIn && FirebaseManager.isAdminEmail(auth.email) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /** All users (excluding self) for Admin management UI — active first, then pending, alphabetically. */
+    val adminManagedUsers: StateFlow<List<AppUser>> = combine(
+        registeredUsers,
+        authState
+    ) { users, auth ->
+        val meUid = auth.uid
+        users.filter { it.uid != meUid }
+            .sortedWith(compareBy<AppUser> { it.isPending }.thenBy { it.label.lowercase() })
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /**
+     * Visibility-filtered user list for list sharing & in-app recommendations:
+     * - Admin (`the.fanet@gmail.com`) sees all users.
+     * - Non-admin users only see users in their `allowedContacts`.
+     * - Legacy accounts with uninitialized (`null`) `allowedContacts` default to seeing Admin (`the.fanet@gmail.com`).
+     */
     val otherRegisteredUsers: StateFlow<List<AppUser>> = combine(
         registeredUsers,
         authState
     ) { users, auth ->
-        val me = auth.uid
-        users.filter { it.uid != me }
+        val meUid = auth.uid
+        val others = users.filter { it.uid != meUid }
+        if (FirebaseManager.isAdminEmail(auth.email)) {
+            return@combine others
+        }
+        val meDoc = users.firstOrNull { it.uid == meUid }
+        if (meDoc?.isAdmin == true) {
+            return@combine others
+        }
+        val allowed = meDoc?.allowedContacts
+        if (allowed == null) {
+            // Backward compatibility: preserve visibility with Admin by default for existing accounts
+            others.filter {
+                it.isAdmin || FirebaseManager.isAdminEmail(it.email)
+            }
+        } else {
+            others.filter { candidate ->
+                allowed.any { entry -> candidate.matchesIdentifier(entry) }
+            }
+        }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val notifications: StateFlow<List<FilmNotification>> = repository.notifications
@@ -1446,6 +1485,14 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
             onResult(res)
         }
     }
+
+    // --- Admin User Management ---
+
+    suspend fun adminAddPendingUser(email: String, displayName: String): Result<AppUser> =
+        repository.adminAddPendingUser(email, displayName)
+
+    suspend fun adminUpdateAllowedContacts(targetUid: String, allowedContacts: List<String>): Result<Unit> =
+        repository.adminUpdateAllowedContacts(targetUid, allowedContacts)
 
     // --- Bulk Import ---
 

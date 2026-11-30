@@ -263,22 +263,14 @@ class KinotekaRepository(
     }
 
     /**
-     * Restores the user's saved nickname from Firestore `users/{uid}` if available;
-     * otherwise falls back to local/Firebase displayName or email prefix and persists it to Firestore.
+     * Synchronizes the user's profile in `users/{uid}` (setting `isAdmin` and auto-merging any
+     * pre-added `users/pending_{email}` doc), and restores their saved nickname locally.
      */
     private suspend fun restoreOrUpsertDisplayName(localFallback: String): String {
-        val remoteName = firebaseManager.fetchCurrentUserDisplayName()
-        if (!remoteName.isNullOrBlank()) {
-            preferencesRepository.setDisplayName(remoteName)
-            return remoteName
+        val resolved = firebaseManager.syncCurrentUserProfileAndMergePending(localFallback)
+        if (resolved.isNotBlank()) {
+            preferencesRepository.setDisplayName(resolved)
         }
-        val fbUser = firebaseManager.authState.value
-        val resolved = localFallback.trim()
-            .ifBlank { fbUser.displayName?.trim().orEmpty() }
-            .ifBlank { fbUser.email?.substringBefore("@").orEmpty() }
-            .ifBlank { "Користувач" }
-        preferencesRepository.setDisplayName(resolved)
-        firebaseManager.upsertCurrentUser(resolved)
         return resolved
     }
 
@@ -361,29 +353,21 @@ class KinotekaRepository(
     suspend fun signIn(email: String, password: String): Result<Unit> {
         val res = firebaseManager.signIn(email, password)
         if (res.isSuccess) {
-            // Immediately restore the authenticated user's saved nickname from Firestore `users/{uid}`
-            val remoteName = firebaseManager.fetchCurrentUserDisplayName()
-            val resolvedName = if (!remoteName.isNullOrBlank()) {
-                preferencesRepository.setDisplayName(remoteName)
-                remoteName
-            } else {
-                val fallbackName = res.getOrNull()?.displayName
-                    ?.takeIf { it.isNotBlank() }
-                    ?: email.trim().substringBefore("@").ifBlank { "Користувач" }
-                preferencesRepository.setDisplayName(fallbackName)
-                fallbackName
-            }
+            val fallbackName = res.getOrNull()?.displayName
+                ?.takeIf { it.isNotBlank() }
+                ?: email.trim().substringBefore("@").ifBlank { "Користувач" }
+
+            // Auto-merge any pre-added pending profile, set admin role, and restore saved nickname
+            val resolvedName = firebaseManager.syncCurrentUserProfileAndMergePending(fallbackName)
+            preferencesRepository.setDisplayName(resolvedName)
 
             // Ensure clean local Room before pulling new user's isolated data
             filmDao.deleteAll()
             customListDao.deleteAll()
             localNotificationDao.deleteAll()
 
-            // Register/sync user profile in `users` & run one-time legacy migration if eligible
+            // Run one-time legacy migration if eligible & start isolated cloud sync
             repoScope.launch {
-                if (remoteName.isNullOrBlank()) {
-                    firebaseManager.upsertCurrentUser(resolvedName)
-                }
                 firebaseManager.migrateLegacyFilmsIfEligible(resolvedName)
                 startCloudSync()
                 pullSharedApiKeysIfAvailable()
@@ -1652,6 +1636,12 @@ class KinotekaRepository(
             notFoundItems = notFound
         )
     }
+
+    suspend fun adminAddPendingUser(email: String, displayName: String): Result<ua.kinoteka.app.data.model.AppUser> =
+        firebaseManager.adminAddPendingUser(email, displayName)
+
+    suspend fun adminUpdateAllowedContacts(targetUid: String, allowedContacts: List<String>): Result<Unit> =
+        firebaseManager.adminUpdateAllowedContacts(targetUid, allowedContacts)
 
     suspend fun getAllFilmIdsSnapshot(): Set<String> = allFilmIds.first().toSet()
 }
