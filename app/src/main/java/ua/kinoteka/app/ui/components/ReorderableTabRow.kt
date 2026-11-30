@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -101,9 +102,10 @@ fun ReorderableTabRow(
     onMoveTab: (fromIndex: Int, toIndex: Int) -> Unit,
     onTabDragStart: () -> Unit,
     onTabDragEnd: (draggedTabId: String, finalIndex: Int, didReorder: Boolean) -> Unit,
+    onSetMainTab: (LibraryTab) -> Unit,
     onRenameCustomTab: (LibraryTab) -> Unit,
     onShareCustomTab: (LibraryTab) -> Unit,
-    onDeleteCustomTab: (LibraryTab) -> Unit,
+    onDeleteTab: (LibraryTab) -> Unit,
     onAddTabClick: () -> Unit,
     showGeminiButton: Boolean = false,
     onGeminiClick: () -> Unit = {},
@@ -191,7 +193,7 @@ fun ReorderableTabRow(
             items(tabs, key = { it.id }) { tab ->
                 val selected = tab.id == selectedTabId
                 val isDragging = draggingTabId == tab.id
-                val canDragInEditMode = isEditMode && !tab.isBuiltIn
+                val canDragInEditMode = isEditMode
 
                 val interactionSource = remember(tab.id) { MutableInteractionSource() }
                 val isPressed by interactionSource.collectIsPressedAsState()
@@ -281,26 +283,24 @@ fun ReorderableTabRow(
                                 onHorizontalDrag = { change, dragAmount ->
                                     change.consume()
                                     val currentList = latestTabs
-                                    val pinnedCount = currentList.count { it.isBuiltIn }
                                     val curIdx = currentList.indexOfFirst { it.id == tab.id }
 
                                     dragOffsetX += dragAmount
-                                    if (curIdx == pinnedCount && dragOffsetX < 0f) {
+                                    if (curIdx == 0 && dragOffsetX < 0f) {
                                         dragOffsetX = dragOffsetX.coerceAtLeast(-12f)
                                     }
 
-                                    if (curIdx >= pinnedCount) {
+                                    if (curIdx >= 0) {
                                         val layoutInfo = rowState.layoutInfo
                                         val curInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == tab.id }
                                         if (curInfo != null) {
                                             val draggedCenter = curInfo.offset + curInfo.size / 2f + dragOffsetX
 
-                                            // Swap with right custom/shared neighbor
+                                            // Swap with ANY right neighbor (built-in or custom/shared)
                                             if (curIdx < currentList.lastIndex) {
                                                 val rightTab = currentList[curIdx + 1]
                                                 val rightInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == rightTab.id }
-                                                if (!rightTab.isBuiltIn &&
-                                                    rightInfo != null &&
+                                                if (rightInfo != null &&
                                                     draggedCenter > rightInfo.offset + rightInfo.size / 2f
                                                 ) {
                                                     latestOnMoveTab(curIdx, curIdx + 1)
@@ -309,12 +309,11 @@ fun ReorderableTabRow(
                                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 }
                                             }
-                                            // Swap with left custom/shared neighbor (strictly >= pinnedCount)
-                                            if (curIdx > pinnedCount) {
+                                            // Swap with ANY left neighbor (built-in or custom/shared)
+                                            if (curIdx > 0) {
                                                 val leftTab = currentList[curIdx - 1]
                                                 val leftInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == leftTab.id }
-                                                if (!leftTab.isBuiltIn &&
-                                                    leftInfo != null &&
+                                                if (leftInfo != null &&
                                                     draggedCenter < leftInfo.offset + leftInfo.size / 2f
                                                 ) {
                                                     latestOnMoveTab(curIdx, curIdx - 1)
@@ -421,6 +420,16 @@ fun ReorderableTabRow(
                                 }
                             }
 
+                            if (tab.isMain) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Home,
+                                    contentDescription = "Головна вкладка",
+                                    tint = sharedIconColor,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                            }
+
                             if (tab.isShared) {
                                 Icon(
                                     imageVector = Icons.Rounded.Group,
@@ -478,6 +487,31 @@ fun ReorderableTabRow(
                                     onEditTab(tab)
                                 }
                             )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (tab.isMain) "Головна вкладка" else "Зробити головною",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (tab.isMain) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                enabled = !tab.isMain,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Home,
+                                        contentDescription = null,
+                                        tint = if (tab.isMain) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                                onClick = {
+                                    menuOpenTabId = null
+                                    onSetMainTab(tab)
+                                }
+                            )
                             if (!tab.isBuiltIn) {
                                 DropdownMenuItem(
                                     text = {
@@ -521,10 +555,12 @@ fun ReorderableTabRow(
                                         onShareCustomTab(tab)
                                     }
                                 )
+                            }
+                            if (tabs.size > 1) {
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            text = "Видалити список",
+                                            text = "Видалити вкладку",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.error
                                         )
@@ -540,7 +576,7 @@ fun ReorderableTabRow(
                                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                                     onClick = {
                                         menuOpenTabId = null
-                                        onDeleteCustomTab(tab)
+                                        onDeleteTab(tab)
                                     }
                                 )
                             }

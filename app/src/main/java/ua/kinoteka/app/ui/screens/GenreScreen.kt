@@ -286,7 +286,9 @@ fun GenreScreen(
                     }
                 },
                 onOpenFullCard = { onOpenFilmDetail(previewIndex, true) },
-                onWhereToWatch = { whereToWatchFilm = previewFilm },
+                onWhereToWatch = if (prefs.showWhereToWatchButton) {
+                    { whereToWatchFilm = previewFilm }
+                } else null,
                 onDeleteFromLibrary = {
                     viewModel.deleteFilm(previewFilm)
                     activeBanner = ActionBannerModel.Deleted(listOf(previewFilm))

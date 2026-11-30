@@ -21,6 +21,9 @@ data class UserPreferences(
     val geminiApiKeyOverride: String = "",
     val customFirebaseConfig: FirebaseCustomConfig? = null,
     val tabOrder: List<String> = BuiltInTabs.defaultOrder,
+    val mainTabId: String = BuiltInTabs.WATCHLIST_ID,
+    val hiddenBuiltInTabs: Set<String> = emptySet(),
+    val showWhereToWatchButton: Boolean = false,
     val dndEnabled: Boolean = false,
     val dndStartHour: Int = DEFAULT_DND_START_HOUR,
     val dndStartMinute: Int = DEFAULT_DND_START_MINUTE,
@@ -36,6 +39,17 @@ data class UserPreferences(
             customAccentColorArgb != DEFAULT_ACCENT_COLOR_ARGB ||
             shelfColumns != DEFAULT_SHELF_COLUMNS ||
             listDensity != ListDensity.NORMAL
+
+    val hasNonDefaultLocalSettings: Boolean
+        get() = hasNonDefaultAppearanceSettings ||
+            viewMode != ViewMode.LIST ||
+            showWhereToWatchButton ||
+            mainTabId != BuiltInTabs.WATCHLIST_ID ||
+            hiddenBuiltInTabs.isNotEmpty() ||
+            tabOrder != BuiltInTabs.defaultOrder ||
+            dndEnabled ||
+            !releaseNotificationsEnabled ||
+            !showGeminiTabButton
 
     val dndStartFormatted: String
         get() = String.format(Locale.US, "%02d:%02d", dndStartHour.coerceIn(0, 23), dndStartMinute.coerceIn(0, 59))

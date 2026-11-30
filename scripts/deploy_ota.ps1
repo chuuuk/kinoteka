@@ -55,7 +55,7 @@ $TagName = "v$VersionName"
 $DirectApkUrl = "https://github.com/$GitHubUser/$ReleasesRepo/releases/download/$TagName/$ApkFileName"
 
 if ([string]::IsNullOrWhiteSpace($Changelog)) {
-    $Changelog = "• Додано панель адміністратора «Керування користувачами» з матрицею видимості контактів (allowedContacts) та попереднім додаванням користувачів.`n• Автоматичне об'єднання профілів при першому вході."
+    $Changelog = "• Налаштування: розділ «Джерела» та перемикач «Кнопка «Де подивитись»» (вимкнений за замовчуванням), єдине глобальне скидання налаштувань.`n• Повне керування всіма вкладками: зміна порядку, вибір головної вкладки та видалення будь-якої вкладки.`n• Фільтри: виключення жанрів/країн/років із червоною підсвіткою, автозгортання панелі при прокрутці та оновлена іконка сповіщень."
 }
 
 # 3. Prepare hosting/public (strictly JSON-only, never .apk to remain Spark-plan compatible)

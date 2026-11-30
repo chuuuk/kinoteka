@@ -38,6 +38,9 @@ class PreferencesRepository(private val context: Context) {
         val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key_override")
         val FIREBASE_CONFIG_B64 = stringPreferencesKey("custom_firebase_config_b64")
         val TAB_ORDER = stringPreferencesKey("tab_order_json")
+        val MAIN_TAB_ID = stringPreferencesKey("main_tab_id")
+        val HIDDEN_BUILTIN_TABS = stringPreferencesKey("hidden_builtin_tabs_json")
+        val SHOW_WHERE_TO_WATCH = booleanPreferencesKey("show_where_to_watch_button")
         val DND_ENABLED = booleanPreferencesKey("dnd_enabled")
         val DND_START_HOUR = intPreferencesKey("dnd_start_hour")
         val DND_START_MINUTE = intPreferencesKey("dnd_start_minute")
@@ -64,6 +67,19 @@ class PreferencesRepository(private val context: Context) {
             BuiltInTabs.defaultOrder
         }
 
+        val hiddenBuiltInRaw = prefs[Keys.HIDDEN_BUILTIN_TABS]
+        val hiddenBuiltInTabs = if (!hiddenBuiltInRaw.isNullOrBlank()) {
+            runCatching {
+                val arr = JSONArray(hiddenBuiltInRaw)
+                (0 until arr.length())
+                    .map { arr.optString(it) }
+                    .filter { BuiltInTabs.isBuiltIn(it) }
+                    .toSet()
+            }.getOrDefault(emptySet())
+        } else {
+            emptySet()
+        }
+
         val resolved = UserPreferences(
             displayName = prefs[Keys.DISPLAY_NAME] ?: "",
             themeMode = ThemeMode.fromKey(prefs[Keys.THEME_MODE]),
@@ -77,6 +93,9 @@ class PreferencesRepository(private val context: Context) {
             geminiApiKeyOverride = prefs[Keys.GEMINI_API_KEY] ?: "",
             customFirebaseConfig = fbConfig,
             tabOrder = tabOrder,
+            mainTabId = prefs[Keys.MAIN_TAB_ID]?.takeIf { it.isNotBlank() } ?: BuiltInTabs.WATCHLIST_ID,
+            hiddenBuiltInTabs = hiddenBuiltInTabs,
+            showWhereToWatchButton = prefs[Keys.SHOW_WHERE_TO_WATCH] ?: false,
             dndEnabled = prefs[Keys.DND_ENABLED] ?: false,
             dndStartHour = (prefs[Keys.DND_START_HOUR] ?: UserPreferences.DEFAULT_DND_START_HOUR).coerceIn(0, 23),
             dndStartMinute = (prefs[Keys.DND_START_MINUTE] ?: UserPreferences.DEFAULT_DND_START_MINUTE).coerceIn(0, 59),
@@ -126,6 +145,20 @@ class PreferencesRepository(private val context: Context) {
         val arr = JSONArray()
         order.forEach { arr.put(it) }
         context.dataStore.edit { it[Keys.TAB_ORDER] = arr.toString() }
+    }
+
+    suspend fun setMainTabId(tabId: String) {
+        context.dataStore.edit { it[Keys.MAIN_TAB_ID] = tabId.trim() }
+    }
+
+    suspend fun setHiddenBuiltInTabs(hidden: Set<String>) {
+        val arr = JSONArray()
+        hidden.filter { BuiltInTabs.isBuiltIn(it) }.forEach { arr.put(it) }
+        context.dataStore.edit { it[Keys.HIDDEN_BUILTIN_TABS] = arr.toString() }
+    }
+
+    suspend fun setShowWhereToWatchButton(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_WHERE_TO_WATCH] = enabled }
     }
 
     suspend fun setCustomAccentColorImmediate(argb: Long) {
@@ -184,13 +217,29 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun resetAppearanceToDefaults() {
+    suspend fun resetAllLocalSettingsToDefaults() {
+        val defaultTabArr = JSONArray()
+        BuiltInTabs.defaultOrder.forEach { defaultTabArr.put(it) }
         context.dataStore.edit {
             it[Keys.THEME_MODE] = ThemeMode.SYSTEM.key
             it[Keys.COLOR_PALETTE] = ColorPalette.SKY_BLUE.key
             it[Keys.CUSTOM_ACCENT_COLOR] = UserPreferences.DEFAULT_ACCENT_COLOR_ARGB
+            it[Keys.VIEW_MODE] = ViewMode.LIST.key
             it[Keys.SHELF_COLUMNS] = UserPreferences.DEFAULT_SHELF_COLUMNS
             it[Keys.LIST_DENSITY] = ListDensity.NORMAL.key
+            it[Keys.TAB_ORDER] = defaultTabArr.toString()
+            it[Keys.MAIN_TAB_ID] = BuiltInTabs.WATCHLIST_ID
+            it[Keys.HIDDEN_BUILTIN_TABS] = "[]"
+            it[Keys.SHOW_WHERE_TO_WATCH] = false
+            it[Keys.DND_ENABLED] = false
+            it[Keys.DND_START_HOUR] = UserPreferences.DEFAULT_DND_START_HOUR
+            it[Keys.DND_START_MINUTE] = UserPreferences.DEFAULT_DND_START_MINUTE
+            it[Keys.DND_END_HOUR] = UserPreferences.DEFAULT_DND_END_HOUR
+            it[Keys.DND_END_MINUTE] = UserPreferences.DEFAULT_DND_END_MINUTE
+            it[Keys.DND_SILENT_NOTIFICATIONS] = true
+            it[Keys.RELEASE_NOTIFICATIONS_ENABLED] = true
+            it[Keys.SHOW_GEMINI_TAB_BUTTON] = true
         }
+        NotificationHelper.saveDndConfig(context, getPreferencesOnce())
     }
 }

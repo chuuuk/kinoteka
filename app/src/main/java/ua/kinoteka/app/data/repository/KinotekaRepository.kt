@@ -22,6 +22,7 @@ import ua.kinoteka.app.data.local.FilmDao
 import ua.kinoteka.app.data.local.FilmEntity
 import ua.kinoteka.app.data.local.LocalNotificationDao
 import ua.kinoteka.app.data.model.AppUser
+import ua.kinoteka.app.data.model.BuiltInTabs
 import ua.kinoteka.app.data.model.BulkImportItem
 import ua.kinoteka.app.data.model.BulkImportProgress
 import ua.kinoteka.app.data.model.BulkImportSummary
@@ -490,8 +491,13 @@ class KinotekaRepository(
         }
     }
 
-    suspend fun resetAppearanceSettings() {
-        preferencesRepository.resetAppearanceToDefaults()
+    suspend fun resetAllLocalSettings() {
+        preferencesRepository.resetAllLocalSettingsToDefaults()
+        if (firebaseManager.isSignedIn) {
+            repoScope.launch {
+                firebaseManager.pushUserTabOrder(BuiltInTabs.defaultOrder)
+            }
+        }
     }
 
     suspend fun applyUniversalConfig(config: UniversalConfigImport): Result<UniversalConfigImport> =

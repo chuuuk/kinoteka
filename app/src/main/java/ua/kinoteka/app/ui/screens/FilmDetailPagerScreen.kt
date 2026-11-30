@@ -111,6 +111,7 @@ fun FilmDetailPagerScreen(
     onOpenOtherFilm: (tmdbId: Int, mediaType: String) -> Unit = { _, _ -> }
 ) {
     val allFilms by viewModel.allFilms.collectAsState()
+    val prefs by viewModel.preferences.collectAsState()
     val transientFilm by viewModel.transientFilm.collectAsState()
     val customLists by viewModel.customLists.collectAsState()
     val otherUsers by viewModel.otherRegisteredUsers.collectAsState()
@@ -260,6 +261,7 @@ fun FilmDetailPagerScreen(
                         )
                     }
                 },
+                showWhereToWatchButton = prefs.showWhereToWatchButton,
                 onSearchStreaming = { uk, orig, yr ->
                     viewModel.searchStreamingLinks(uk, orig, yr)
                 },
@@ -326,6 +328,7 @@ private fun FilmDetailPage(
     onGenreClick: (String) -> Unit,
     onOpenCollectionPart: (TmdbSearchResult) -> Unit,
     onAddCollectionPart: (TmdbSearchResult) -> Unit,
+    showWhereToWatchButton: Boolean,
     onSearchStreaming: suspend (titleUk: String, originalTitle: String?, year: Int?) -> List<StreamingSearchResult>,
     onDelete: () -> Unit
 ) {
@@ -767,27 +770,29 @@ private fun FilmDetailPage(
             }
         }
 
-        // 3.5. «Де подивитись» Ukrainian Streaming Search Button
-        OutlinedButton(
-            onClick = { showWhereToWatch = true },
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 10.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.TravelExplore,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "Де подивитись",
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Medium
-            )
+        // 3.5. «Де подивитись» Ukrainian Streaming Search Button (controlled by Settings -> Джерела toggle)
+        if (showWhereToWatchButton) {
+            OutlinedButton(
+                onClick = { showWhereToWatch = true },
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.TravelExplore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Де подивитись",
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Medium
+                )
+            }
         }
 
         // 4. Full Description (Strict Ukrainian Rule + optional «Перекласти» button)

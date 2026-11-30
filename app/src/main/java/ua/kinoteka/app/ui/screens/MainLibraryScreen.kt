@@ -99,6 +99,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -170,6 +172,7 @@ import ua.kinoteka.app.ui.components.ListFastScrollBar
 import ua.kinoteka.app.ui.components.PosterImage
 import ua.kinoteka.app.ui.components.ReorderableTabRow
 import ua.kinoteka.app.ui.components.ScrollToTopButton
+import ua.kinoteka.app.ui.components.TabDeleteConfirmDialog
 import ua.kinoteka.app.ui.components.WhereToWatchBottomSheet
 import ua.kinoteka.app.ui.theme.ImdbGold
 import ua.kinoteka.app.ui.viewmodel.LibraryDisplayItem
@@ -390,9 +393,40 @@ fun MainLibraryScreen(
     var showGeminiAssistantSheet by remember { mutableStateOf(false) }
     var shareTargetTab by remember { mutableStateOf<LibraryTab?>(null) }
     var renameTargetList by remember { mutableStateOf<String?>(null) }
-    var deleteTargetList by remember { mutableStateOf<String?>(null) }
+    var deleteTargetTab by remember { mutableStateOf<LibraryTab?>(null) }
     var showRefreshListConfirm by remember { mutableStateOf(false) }
     var quickPreviewFilmId by remember { mutableStateOf<String?>(null) }
+    var anyFilterDropdownOpen by remember { mutableStateOf(false) }
+    var filterScrollCollapsePx by remember { mutableFloatStateOf(0f) }
+    var filterInteractionToken by remember { mutableIntStateOf(0) }
+    val filterCollapseThresholdPx = with(density) { 180.dp.toPx() }
+    val latestFilterExpanded by rememberUpdatedState(filterExpanded)
+    val latestAnyFilterDropdownOpen by rememberUpdatedState(anyFilterDropdownOpen)
+
+    LaunchedEffect(filterExpanded, filterInteractionToken) {
+        filterScrollCollapsePx = 0f
+    }
+
+    // Auto-collapse filter panel when user scrolls list/grid down >= 2 items (unless a filter dropdown is open)
+    LaunchedEffect(activeListState, activeGridState, filterExpanded, anyFilterDropdownOpen, prefs.viewMode, filterInteractionToken) {
+        if (!filterExpanded || anyFilterDropdownOpen) return@LaunchedEffect
+        val startIdx = if (prefs.viewMode == ViewMode.LIST) {
+            activeListState.firstVisibleItemIndex
+        } else {
+            activeGridState.firstVisibleItemIndex
+        }
+        snapshotFlow {
+            if (prefs.viewMode == ViewMode.LIST) activeListState.firstVisibleItemIndex
+            else activeGridState.firstVisibleItemIndex
+        }
+            .distinctUntilChanged()
+            .collect { idx ->
+                if (latestFilterExpanded && !latestAnyFilterDropdownOpen && idx >= maxOf(2, startIdx + 2)) {
+                    filterScrollCollapsePx = 0f
+                    viewModel.setFilterPanelExpanded(false)
+                }
+            }
+    }
 
     // Smart guard: never collapse search bar while focused, non-empty, or filter active (hidden during multi-select edit mode)
     val lockSearchBarVisible by rememberUpdatedState(
@@ -413,10 +447,24 @@ fun MainLibraryScreen(
         }
     }
 
-    val searchBarNestedScroll = remember {
+    val searchBarNestedScroll = remember(filterCollapseThresholdPx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 val dy = available.y
+                if (latestFilterExpanded && !latestAnyFilterDropdownOpen) {
+                    if (dy < 0f) {
+                        filterScrollCollapsePx += (-dy)
+                        if (filterScrollCollapsePx >= filterCollapseThresholdPx) {
+                            filterScrollCollapsePx = 0f
+                            viewModel.setFilterPanelExpanded(false)
+                        }
+                    } else if (dy > 0f) {
+                        filterScrollCollapsePx = (filterScrollCollapsePx - dy).coerceAtLeast(0f)
+                    }
+                } else {
+                    filterScrollCollapsePx = 0f
+                }
+
                 if (dy < -12f && !lockSearchBarVisible) {
                     isSearchBarVisible = false
                 } else if (dy > 10f) {
@@ -629,6 +677,9 @@ fun MainLibraryScreen(
                                     scrolledContainerColor = Color.Transparent
                                 ),
                                 actions = {
+                                    // Unified top-right action icon tint across Bell, Grid/List, and Settings
+                                    val topBarActionTint = MaterialTheme.colorScheme.onSurfaceVariant
+
                                     // Notifications Bell directly to the LEFT of View Mode toggle
                                     IconButton(
                                         onClick = {
@@ -639,11 +690,9 @@ fun MainLibraryScreen(
                                     ) {
                                         Box {
                                             Icon(
-                                                imageVector = if (unreadCount > 0) Icons.Rounded.Notifications
-                                                else Icons.Outlined.Notifications,
+                                                imageVector = Icons.Rounded.Notifications,
                                                 contentDescription = "Сповіщення",
-                                                tint = if (unreadCount > 0) MaterialTheme.colorScheme.primary
-                                                else MaterialTheme.colorScheme.onSurface
+                                                tint = topBarActionTint
                                             )
                                             if (unreadCount > 0) {
                                                 Box(
@@ -672,7 +721,8 @@ fun MainLibraryScreen(
                                                 } else {
                                                     Icons.AutoMirrored.Rounded.FormatListBulleted
                                                 },
-                                                contentDescription = if (mode == ViewMode.LIST) "Полиця" else "Список"
+                                                contentDescription = if (mode == ViewMode.LIST) "Полиця" else "Список",
+                                                tint = topBarActionTint
                                             )
                                         }
                                     }
@@ -681,7 +731,8 @@ fun MainLibraryScreen(
                                     IconButton(onClick = onOpenSettings) {
                                         Icon(
                                             imageVector = Icons.Rounded.Settings,
-                                            contentDescription = "Налаштування"
+                                            contentDescription = "Налаштування",
+                                            tint = topBarActionTint
                                         )
                                     }
                                 }
@@ -833,11 +884,19 @@ fun MainLibraryScreen(
                                 onSortSelected = viewModel::selectSortField,
                                 onCategoryToggle = viewModel::toggleCategory,
                                 onGenreSelected = viewModel::setGenreFilter,
+                                onToggleExcludedGenre = viewModel::toggleExcludedGenre,
                                 onCountrySelected = viewModel::setCountryFilter,
+                                onToggleExcludedCountry = viewModel::toggleExcludedCountry,
                                 onYearSelected = viewModel::setYearFilter,
+                                onToggleExcludedYear = viewModel::toggleExcludedYear,
                                 onMinImdbSelected = viewModel::setMinImdbFilter,
                                 onToggleNotInLibrary = viewModel::toggleNotInLibraryMode,
-                                onResetFilters = viewModel::resetFilters
+                                onResetFilters = viewModel::resetFilters,
+                                onAnyDropdownOpenChanged = { anyFilterDropdownOpen = it },
+                                onFilterInteraction = {
+                                    filterScrollCollapsePx = 0f
+                                    filterInteractionToken++
+                                }
                             )
                         }
                     }
@@ -893,9 +952,13 @@ fun MainLibraryScreen(
                                 isDraggingTab = false
                             }
                         },
+                        onSetMainTab = { tab ->
+                            viewModel.setMainTab(tab.id)
+                            activeBanner = ActionBannerModel.Info("Головна вкладка: «${tab.title}»")
+                        },
                         onRenameCustomTab = { tab -> renameTargetList = tab.id },
                         onShareCustomTab = { tab -> shareTargetTab = tab },
-                        onDeleteCustomTab = { tab -> deleteTargetList = tab.id },
+                        onDeleteTab = { tab -> deleteTargetTab = tab },
                         onAddTabClick = { showQuickCreateListDialog = true },
                         showGeminiButton = hasGeminiKey && prefs.showGeminiTabButton,
                         onGeminiClick = {
@@ -1915,7 +1978,9 @@ fun MainLibraryScreen(
                     }
                 },
                 onOpenFullCard = { onOpenFilmDetail(snapshotIds, previewIndex, true) },
-                onWhereToWatch = { whereToWatchFilm = previewFilm },
+                onWhereToWatch = if (prefs.showWhereToWatchButton) {
+                    { whereToWatchFilm = previewFilm }
+                } else null,
                 onDeleteFromLibrary = {
                     val savedIndex = if (prefs.viewMode == ViewMode.LIST) {
                         activeListState.firstVisibleItemIndex
@@ -2049,35 +2114,21 @@ fun MainLibraryScreen(
         )
     }
 
-    // Delete Custom List Confirmation Dialog
-    deleteTargetList?.let { target ->
-        AlertDialog(
-            onDismissRequest = { deleteTargetList = null },
-            shape = RoundedCornerShape(16.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            title = { Text("Видалити список «$target»?") },
-            text = {
-                Text("Буде видалено лише вкладку списку. Усі фільми та серіали залишаться у вашій бібліотеці.")
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val deletingCurrent = target == selectedTabId
-                        if (deletingCurrent) {
-                            val fallbackTab = tabs.firstOrNull { it.id != target }
-                            programmaticTargetTabId = fallbackTab?.id ?: BuiltInTabs.WATCHLIST_ID
-                        }
-                        viewModel.deleteCustomList(target)
-                        deleteTargetList = null
-                    }
-                ) {
-                    Text("Видалити", color = MaterialTheme.colorScheme.error)
+    // Unified Delete Tab Confirmation Dialog (built-in warning + Main tab replacement picker)
+    deleteTargetTab?.let { target ->
+        val remaining = tabs.filter { it.id != target.id }
+        TabDeleteConfirmDialog(
+            tab = target,
+            remainingTabs = remaining,
+            onDismiss = { deleteTargetTab = null },
+            onConfirmDelete = { replacementMainId ->
+                if (target.id == selectedTabId) {
+                    val nextId = replacementMainId ?: remaining.firstOrNull()?.id ?: BuiltInTabs.WATCHLIST_ID
+                    programmaticTargetTabId = nextId
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleteTargetList = null }) {
-                    Text("Скасувати")
-                }
+                viewModel.deleteTab(target, replacementMainId)
+                deleteTargetTab = null
+                activeBanner = ActionBannerModel.Info("Вкладку «${target.title}» видалено")
             }
         )
     }

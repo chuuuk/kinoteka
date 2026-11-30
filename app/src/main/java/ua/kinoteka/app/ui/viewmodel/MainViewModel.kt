@@ -57,7 +57,8 @@ data class LibraryTab(
     val isBuiltIn: Boolean,
     val isShared: Boolean,
     val sharedWithUids: List<String>,
-    val count: Int
+    val count: Int,
+    val isMain: Boolean = false
 )
 
 data class FilterState(
@@ -65,16 +66,22 @@ data class FilterState(
     val sortDirection: SortDirection = SortDirection.DESC,
     val selectedCategories: Set<MediaCategory> = emptySet(),
     val selectedGenre: String? = null,
+    val excludedGenres: Set<String> = emptySet(),
     val selectedCountry: String? = null,
+    val excludedCountries: Set<String> = emptySet(),
     val selectedYear: Int? = null,
+    val excludedYears: Set<Int> = emptySet(),
     val minImdb: Double? = null,
     val notInLibraryMode: Boolean = false
 ) {
     val hasActiveFilters: Boolean
         get() = selectedCategories.isNotEmpty() ||
             selectedGenre != null ||
+            excludedGenres.isNotEmpty() ||
             selectedCountry != null ||
+            excludedCountries.isNotEmpty() ||
             selectedYear != null ||
+            excludedYears.isNotEmpty() ||
             minImdb != null ||
             notInLibraryMode
 }
@@ -293,6 +300,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     }.stateIn(viewModelScope, SharingStarted.Eagerly, LibraryFacets())
 
     private val _optimisticTabOrder = MutableStateFlow<List<String>?>(null)
+    private var initialMainTabApplied = false
 
     val orderedTabs: StateFlow<List<LibraryTab>> = combine(
         preferences,
@@ -302,20 +310,23 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     ) { prefs, optimisticOrder, custom, films ->
         val customByName = custom.associateBy { it.name }
         val customNames = custom.map { it.name }
-        val customSet = customNames.toSet()
+        val visibleBuiltIns = BuiltInTabs.defaultOrder.filterNot { prefs.hiddenBuiltInTabs.contains(it) }
+        val allAvailableIds = (visibleBuiltIns + customNames).ifEmpty {
+            listOf(BuiltInTabs.WATCHLIST_ID)
+        }
+        val availableSet = allAvailableIds.toSet()
         val effectiveOrder = optimisticOrder ?: prefs.tabOrder
 
-        // System built-in tabs are ALWAYS pinned at the start (0: Подивитись, 1: Переглянуті, 2: Переглянути ще раз);
-        // only user-created custom & shared tabs follow in their persisted drag-and-drop order.
-        val orderedCustomIds = buildList {
+        // Unified ordering across ALL tabs (built-in + custom/shared)
+        val orderedIds = buildList {
             effectiveOrder.forEach { id ->
-                if (!BuiltInTabs.isBuiltIn(id) && customSet.contains(id) && !contains(id)) add(id)
+                if (availableSet.contains(id) && !contains(id)) add(id)
             }
-            customNames.forEach { id ->
+            allAvailableIds.forEach { id ->
                 if (!contains(id)) add(id)
             }
         }
-        val orderedIds = BuiltInTabs.defaultOrder + orderedCustomIds
+        val resolvedMainTabId = prefs.mainTabId.takeIf { orderedIds.contains(it) } ?: orderedIds.first()
 
         orderedIds.map { tabId ->
             val count = when (tabId) {
@@ -331,7 +342,8 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                 isBuiltIn = BuiltInTabs.isBuiltIn(tabId),
                 isShared = entity?.isShared ?: false,
                 sharedWithUids = entity?.sharedWithUids.orEmpty(),
-                count = count
+                count = count,
+                isMain = tabId == resolvedMainTabId
             )
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -460,6 +472,18 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     private var startupOtaCheckDone = false
 
     init {
+        // Open user's configured Main tab by default once preferences and tabs are loaded
+        viewModelScope.launch {
+            combine(prefsLoaded, orderedTabs) { loaded, tabs -> loaded to tabs }
+                .collect { (loaded, tabs) ->
+                    if (loaded && tabs.isNotEmpty() && !initialMainTabApplied) {
+                        val mainTab = tabs.firstOrNull { it.isMain } ?: tabs.first()
+                        initialMainTabApplied = true
+                        _selectedTabId.value = mainTab.id
+                    }
+                }
+        }
+
         // Unified search bar inline IMDb + parallel TMDB Collections lookup (450ms debounce, >= 2 chars)
         viewModelScope.launch {
             _searchQuery
@@ -601,13 +625,28 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                 film.genres.none { it.equals(filter.selectedGenre, ignoreCase = true) }
             ) return@filter false
 
+            if (filter.excludedGenres.isNotEmpty() &&
+                film.genres.any { g -> filter.excludedGenres.any { ex -> g.equals(ex, ignoreCase = true) } }
+            ) return@filter false
+
             if (filter.selectedCountry != null &&
                 film.countries.none {
                     Formatters.localizeCountry(it).equals(filter.selectedCountry, ignoreCase = true)
                 }
             ) return@filter false
 
+            if (filter.excludedCountries.isNotEmpty() &&
+                film.countries.any { c ->
+                    val loc = Formatters.localizeCountry(c)
+                    filter.excludedCountries.any { ex -> loc.equals(ex, ignoreCase = true) }
+                }
+            ) return@filter false
+
             if (filter.selectedYear != null && film.year != filter.selectedYear) {
+                return@filter false
+            }
+
+            if (filter.excludedYears.isNotEmpty() && film.year != null && filter.excludedYears.contains(film.year)) {
                 return@filter false
             }
 
@@ -657,6 +696,10 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         _filterPanelExpanded.update { !it }
     }
 
+    fun setFilterPanelExpanded(expanded: Boolean) {
+        _filterPanelExpanded.value = expanded
+    }
+
     fun selectSortField(field: SortField) {
         _filterState.update { current ->
             if (current.sortField == field) {
@@ -680,15 +723,79 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     }
 
     fun setGenreFilter(genre: String?) {
-        _filterState.update { it.copy(selectedGenre = genre) }
+        _filterState.update { current ->
+            val nextExcluded = if (genre != null) {
+                current.excludedGenres.filterNot { it.equals(genre, ignoreCase = true) }.toSet()
+            } else {
+                current.excludedGenres
+            }
+            current.copy(selectedGenre = genre, excludedGenres = nextExcluded)
+        }
+    }
+
+    fun toggleExcludedGenre(genre: String) {
+        _filterState.update { current ->
+            val existing = current.excludedGenres.firstOrNull { it.equals(genre, ignoreCase = true) }
+            if (existing != null) {
+                current.copy(excludedGenres = current.excludedGenres - existing)
+            } else {
+                val clearIncluded = current.selectedGenre?.equals(genre, ignoreCase = true) == true
+                current.copy(
+                    selectedGenre = if (clearIncluded) null else current.selectedGenre,
+                    excludedGenres = current.excludedGenres + genre
+                )
+            }
+        }
     }
 
     fun setCountryFilter(country: String?) {
-        _filterState.update { it.copy(selectedCountry = country) }
+        _filterState.update { current ->
+            val nextExcluded = if (country != null) {
+                current.excludedCountries.filterNot { it.equals(country, ignoreCase = true) }.toSet()
+            } else {
+                current.excludedCountries
+            }
+            current.copy(selectedCountry = country, excludedCountries = nextExcluded)
+        }
+    }
+
+    fun toggleExcludedCountry(country: String) {
+        _filterState.update { current ->
+            val existing = current.excludedCountries.firstOrNull { it.equals(country, ignoreCase = true) }
+            if (existing != null) {
+                current.copy(excludedCountries = current.excludedCountries - existing)
+            } else {
+                val clearIncluded = current.selectedCountry?.equals(country, ignoreCase = true) == true
+                current.copy(
+                    selectedCountry = if (clearIncluded) null else current.selectedCountry,
+                    excludedCountries = current.excludedCountries + country
+                )
+            }
+        }
     }
 
     fun setYearFilter(year: Int?) {
-        _filterState.update { it.copy(selectedYear = year) }
+        _filterState.update { current ->
+            val nextExcluded = if (year != null) {
+                current.excludedYears - year
+            } else {
+                current.excludedYears
+            }
+            current.copy(selectedYear = year, excludedYears = nextExcluded)
+        }
+    }
+
+    fun toggleExcludedYear(year: Int) {
+        _filterState.update { current ->
+            if (current.excludedYears.contains(year)) {
+                current.copy(excludedYears = current.excludedYears - year)
+            } else {
+                current.copy(
+                    selectedYear = if (current.selectedYear == year) null else current.selectedYear,
+                    excludedYears = current.excludedYears + year
+                )
+            }
+        }
     }
 
     fun setMinImdbFilter(minRating: Double?) {
@@ -704,8 +811,11 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
             it.copy(
                 selectedCategories = emptySet(),
                 selectedGenre = null,
+                excludedGenres = emptySet(),
                 selectedCountry = null,
+                excludedCountries = emptySet(),
                 selectedYear = null,
+                excludedYears = emptySet(),
                 minImdb = null,
                 notInLibraryMode = false
             )
@@ -862,17 +972,27 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     }
 
     /**
-     * Synchronously swaps custom/shared tabs during drag-and-drop (built-in tabs stay pinned at 0..pinnedCount-1).
+     * Synchronously swaps ANY tabs (built-in or custom/shared) during drag-and-drop.
      * Call [commitTabOrder] upon drop to persist to DataStore & Firestore cleanly.
      */
     fun reorderAllTabs(fromIndex: Int, toIndex: Int) {
-        val pinnedCount = BuiltInTabs.defaultOrder.size
         val current = orderedTabs.value.map { it.id }.toMutableList()
-        if (fromIndex < pinnedCount || toIndex < pinnedCount) return
         if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
         val moved = current.removeAt(fromIndex)
         current.add(toIndex, moved)
         _optimisticTabOrder.value = current
+    }
+
+    fun moveTabAndCommit(fromIndex: Int, toIndex: Int) {
+        val current = orderedTabs.value.map { it.id }.toMutableList()
+        if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
+        val moved = current.removeAt(fromIndex)
+        current.add(toIndex, moved)
+        _optimisticTabOrder.value = current
+        viewModelScope.launch {
+            repository.saveTabOrder(current)
+            _optimisticTabOrder.value = null
+        }
     }
 
     fun commitTabOrder() {
@@ -883,17 +1003,45 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         }
     }
 
-    fun reorderCustomLists(fromIndex: Int, toIndex: Int) {
-        val current = orderedCustomLists.value.map { it.name }.toMutableList()
-        if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
-        val moved = current.removeAt(fromIndex)
-        current.add(toIndex, moved)
-        val fullOrder = BuiltInTabs.defaultOrder + current
-        _optimisticTabOrder.value = fullOrder
+    fun setMainTab(tabId: String) {
+        if (tabId.isBlank()) return
         viewModelScope.launch {
-            repository.saveTabOrder(fullOrder)
-            _optimisticTabOrder.value = null
+            repository.preferencesRepository.setMainTabId(tabId)
         }
+    }
+
+    /**
+     * Unified deletion for ANY tab (built-in or custom/shared).
+     * Prevents deleting the very last remaining tab. If deleting the Main tab, requires a valid [replacementMainTabId].
+     */
+    fun deleteTab(tab: LibraryTab, replacementMainTabId: String? = null) {
+        val currentTabs = orderedTabs.value
+        if (currentTabs.size <= 1) return
+        if (tab.isMain && replacementMainTabId.isNullOrBlank()) return
+
+        val remainingIds = currentTabs.map { it.id }.filterNot { it == tab.id }
+        val nextMainId = replacementMainTabId?.takeIf { remainingIds.contains(it) }
+
+        viewModelScope.launch {
+            if (nextMainId != null) {
+                repository.preferencesRepository.setMainTabId(nextMainId)
+            }
+            if (_selectedTabId.value == tab.id) {
+                _selectedTabId.value = nextMainId ?: remainingIds.first()
+            }
+            if (tab.isBuiltIn) {
+                val updatedHidden = savedPreferences.value.hiddenBuiltInTabs + tab.id
+                repository.preferencesRepository.setHiddenBuiltInTabs(updatedHidden)
+                repository.saveTabOrder(remainingIds)
+            } else {
+                repository.deleteCustomList(tab.id)
+                repository.saveTabOrder(remainingIds)
+            }
+        }
+    }
+
+    fun reorderCustomLists(fromIndex: Int, toIndex: Int) {
+        moveTabAndCommit(fromIndex, toIndex)
     }
 
     // --- Film Mutations ---
@@ -1253,17 +1401,28 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         }
     }
 
-    fun resetAppearanceToDefaults(onDone: () -> Unit = {}) {
+    fun resetAllLocalSettingsToDefaults(onDone: () -> Unit = {}) {
         viewModelScope.launch {
-            repository.resetAppearanceSettings()
+            repository.resetAllLocalSettings()
+            _optimisticTabOrder.value = null
+            _filterState.value = FilterState()
+            _selectedTabId.value = BuiltInTabs.WATCHLIST_ID
             // Preserve any unsaved non-appearance edits (displayName / API keys), reset appearance in preview too
             _previewPreferences.update { current ->
                 current?.copy(
                     themeMode = ua.kinoteka.app.data.model.ThemeMode.SYSTEM,
                     colorPalette = ua.kinoteka.app.data.model.ColorPalette.SKY_BLUE,
                     customAccentColorArgb = UserPreferences.DEFAULT_ACCENT_COLOR_ARGB,
+                    viewMode = ViewMode.LIST,
                     shelfColumns = UserPreferences.DEFAULT_SHELF_COLUMNS,
-                    listDensity = ua.kinoteka.app.data.model.ListDensity.NORMAL
+                    listDensity = ua.kinoteka.app.data.model.ListDensity.NORMAL,
+                    tabOrder = BuiltInTabs.defaultOrder,
+                    mainTabId = BuiltInTabs.WATCHLIST_ID,
+                    hiddenBuiltInTabs = emptySet(),
+                    showWhereToWatchButton = false,
+                    dndEnabled = false,
+                    releaseNotificationsEnabled = true,
+                    showGeminiTabButton = true
                 )?.takeIf { hasEditableDiff(savedPreferences.value, it) }
             }
             onDone()
@@ -1321,6 +1480,12 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     fun setShowGeminiTabButton(enabled: Boolean) {
         viewModelScope.launch {
             repository.preferencesRepository.setShowGeminiTabButton(enabled)
+        }
+    }
+
+    fun setShowWhereToWatchButton(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.preferencesRepository.setShowWhereToWatchButton(enabled)
         }
     }
 

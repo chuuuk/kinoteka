@@ -13,6 +13,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -27,10 +28,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.DropdownMenu
@@ -41,7 +44,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,6 +56,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ua.kinoteka.app.data.model.MediaCategory
 import ua.kinoteka.app.data.model.SortDirection
@@ -65,17 +73,36 @@ fun InlineFilterPanel(
     onSortSelected: (SortField) -> Unit,
     onCategoryToggle: (MediaCategory) -> Unit,
     onGenreSelected: (String?) -> Unit,
+    onToggleExcludedGenre: (String) -> Unit,
     onCountrySelected: (String?) -> Unit,
+    onToggleExcludedCountry: (String) -> Unit,
     onYearSelected: (Int?) -> Unit,
+    onToggleExcludedYear: (Int) -> Unit,
     onMinImdbSelected: (Double?) -> Unit,
     onToggleNotInLibrary: () -> Unit,
     onResetFilters: () -> Unit,
+    onAnyDropdownOpenChanged: (Boolean) -> Unit = {},
+    onFilterInteraction: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    var openDropdownCount by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(openDropdownCount, visible) {
+        onAnyDropdownOpenChanged(visible && openDropdownCount > 0)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onAnyDropdownOpenChanged(false) }
+    }
+
+    fun trackDropdown(isOpen: Boolean) {
+        openDropdownCount = (openDropdownCount + if (isOpen) 1 else -1).coerceAtLeast(0)
+        if (isOpen) onFilterInteraction()
+    }
+
     AnimatedVisibility(
         visible = visible,
-        enter = expandVertically() + fadeIn(),
-        exit = shrinkVertically() + fadeOut(),
+        enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+        exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(160)),
         modifier = modifier
     ) {
         Surface(
@@ -116,7 +143,10 @@ fun InlineFilterPanel(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
                             modifier = Modifier
                                 .clip(resetShape)
-                                .clickable(onClick = onResetFilters)
+                                .clickable {
+                                    onFilterInteraction()
+                                    onResetFilters()
+                                }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -152,7 +182,10 @@ fun InlineFilterPanel(
                         FlatFilterChip(
                             label = if (selected) "${field.labelUk}$arrow" else field.labelUk,
                             selected = selected,
-                            onClick = { onSortSelected(field) }
+                            onClick = {
+                                onFilterInteraction()
+                                onSortSelected(field)
+                            }
                         )
                     }
                 }
@@ -169,12 +202,15 @@ fun InlineFilterPanel(
                         FlatFilterChip(
                             label = cat.labelUk,
                             selected = selected,
-                            onClick = { onCategoryToggle(cat) }
+                            onClick = {
+                                onFilterInteraction()
+                                onCategoryToggle(cat)
+                            }
                         )
                     }
                 }
 
-                // Row 3: Detail Filter Pills (Жанр ⌄, Країна ⌄, Рік ⌄, IMDb ⌄)
+                // Row 3: Detail Filter Pills (Жанр ⌄, Країна ⌄, Рік ⌄, IMDb ⌄) with Exclude support
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -184,22 +220,49 @@ fun InlineFilterPanel(
                     DropdownFilterPill(
                         baseLabel = "Жанр",
                         selectedLabel = filterState.selectedGenre,
+                        excludedOptions = filterState.excludedGenres,
                         options = facets.genres,
-                        onSelect = onGenreSelected
+                        onSelect = {
+                            onFilterInteraction()
+                            onGenreSelected(it)
+                        },
+                        onToggleExclude = {
+                            onFilterInteraction()
+                            onToggleExcludedGenre(it)
+                        },
+                        onExpandedChanged = ::trackDropdown
                     )
 
                     DropdownFilterPill(
                         baseLabel = "Країна",
                         selectedLabel = filterState.selectedCountry,
+                        excludedOptions = filterState.excludedCountries,
                         options = facets.countries,
-                        onSelect = onCountrySelected
+                        onSelect = {
+                            onFilterInteraction()
+                            onCountrySelected(it)
+                        },
+                        onToggleExclude = {
+                            onFilterInteraction()
+                            onToggleExcludedCountry(it)
+                        },
+                        onExpandedChanged = ::trackDropdown
                     )
 
                     DropdownFilterPill(
                         baseLabel = "Рік",
                         selectedLabel = filterState.selectedYear?.toString(),
+                        excludedOptions = filterState.excludedYears.map { it.toString() }.toSet(),
                         options = facets.years.map { it.toString() },
-                        onSelect = { selected -> onYearSelected(selected?.toIntOrNull()) }
+                        onSelect = { selected ->
+                            onFilterInteraction()
+                            onYearSelected(selected?.toIntOrNull())
+                        },
+                        onToggleExclude = { opt ->
+                            onFilterInteraction()
+                            opt.toIntOrNull()?.let(onToggleExcludedYear)
+                        },
+                        onExpandedChanged = ::trackDropdown
                     )
 
                     val imdbThresholds = listOf("5.0+", "6.0+", "6.5+", "7.0+", "7.5+", "8.0+", "8.5+")
@@ -210,8 +273,10 @@ fun InlineFilterPanel(
                         },
                         options = imdbThresholds,
                         onSelect = { selected ->
+                            onFilterInteraction()
                             onMinImdbSelected(selected?.removeSuffix("+")?.toDoubleOrNull())
-                        }
+                        },
+                        onExpandedChanged = ::trackDropdown
                     )
                 }
 
@@ -242,7 +307,10 @@ fun InlineFilterPanel(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(discoverShape)
-                        .clickable(onClick = onToggleNotInLibrary)
+                        .clickable {
+                            onFilterInteraction()
+                            onToggleNotInLibrary()
+                        }
                 ) {
                     Row(
                         modifier = Modifier
@@ -281,7 +349,10 @@ fun InlineFilterPanel(
                         }
                         Switch(
                             checked = filterState.notInLibraryMode,
-                            onCheckedChange = { onToggleNotInLibrary() }
+                            onCheckedChange = {
+                                onFilterInteraction()
+                                onToggleNotInLibrary()
+                            }
                         )
                     }
                 }
@@ -354,29 +425,60 @@ private fun DropdownFilterPill(
     baseLabel: String,
     selectedLabel: String?,
     options: List<String>,
-    onSelect: (String?) -> Unit
+    onSelect: (String?) -> Unit,
+    excludedOptions: Set<String> = emptySet(),
+    onToggleExclude: ((String) -> Unit)? = null,
+    onExpandedChanged: (Boolean) -> Unit = {}
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val isActive = selectedLabel != null
+
+    fun setExpanded(next: Boolean) {
+        if (expanded != next) {
+            expanded = next
+            onExpandedChanged(next)
+        }
+    }
+
+    val hasInclude = selectedLabel != null
+    val excludedCount = excludedOptions.size
+    val hasExclude = excludedCount > 0
     val colorSpec = remember { tween<Color>(durationMillis = 200, easing = FastOutSlowInEasing) }
+
     val bgColor by animateColorAsState(
-        targetValue = if (isActive) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.surfaceContainer,
+        targetValue = when {
+            hasInclude -> MaterialTheme.colorScheme.primaryContainer
+            hasExclude -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+            else -> MaterialTheme.colorScheme.surfaceContainer
+        },
         animationSpec = colorSpec,
         label = "pillBg"
     )
     val borderColor by animateColorAsState(
-        targetValue = if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-        else MaterialTheme.colorScheme.outlineVariant,
+        targetValue = when {
+            hasExclude && !hasInclude -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+            hasInclude && hasExclude -> MaterialTheme.colorScheme.error.copy(alpha = 0.65f)
+            hasInclude -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            else -> MaterialTheme.colorScheme.outlineVariant
+        },
         animationSpec = colorSpec,
         label = "pillBorder"
     )
     val contentColor by animateColorAsState(
-        targetValue = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer
-        else MaterialTheme.colorScheme.onSurfaceVariant,
+        targetValue = when {
+            hasInclude -> MaterialTheme.colorScheme.onPrimaryContainer
+            hasExclude -> MaterialTheme.colorScheme.error
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        },
         animationSpec = colorSpec,
         label = "pillContent"
     )
+
+    val chipLabel = when {
+        hasInclude && hasExclude -> "$selectedLabel · −$excludedCount"
+        hasInclude -> selectedLabel!!
+        hasExclude -> "$baseLabel −$excludedCount"
+        else -> baseLabel
+    }
 
     val pillShape = RoundedCornerShape(8.dp)
     Box {
@@ -386,14 +488,14 @@ private fun DropdownFilterPill(
             border = BorderStroke(width = 1.dp, color = borderColor),
             modifier = Modifier
                 .clip(pillShape)
-                .clickable { expanded = true }
+                .clickable { setExpanded(true) }
         ) {
             Row(
                 modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = selectedLabel ?: baseLabel,
+                    text = chipLabel,
                     style = MaterialTheme.typography.labelMedium,
                     color = contentColor
                 )
@@ -410,16 +512,23 @@ private fun DropdownFilterPill(
         // Constrained height so dropdown always opens as a compact scrollable menu directly below its pill
         DropdownMenu(
             expanded = expanded,
-            onDismissRequest = { expanded = false },
-            modifier = Modifier.heightIn(max = 320.dp),
+            onDismissRequest = { setExpanded(false) },
+            modifier = Modifier
+                .widthIn(min = 196.dp)
+                .heightIn(max = 320.dp),
             shape = RoundedCornerShape(12.dp),
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
         ) {
             DropdownMenuItem(
-                text = { Text("Усі ($baseLabel)") },
+                text = {
+                    Text(
+                        text = "Усі ($baseLabel)",
+                        fontWeight = if (!hasInclude && !hasExclude) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                },
                 onClick = {
                     onSelect(null)
-                    expanded = false
+                    setExpanded(false)
                 }
             )
             if (options.isEmpty()) {
@@ -435,13 +544,74 @@ private fun DropdownFilterPill(
                 )
             } else {
                 options.forEach { option ->
-                    DropdownMenuItem(
-                        text = { Text(option) },
-                        onClick = {
-                            onSelect(option)
-                            expanded = false
+                    val isExcluded = excludedOptions.any { it.equals(option, ignoreCase = true) }
+                    val isSelected = selectedLabel?.equals(option, ignoreCase = true) == true
+                    val rowBg = when {
+                        isExcluded -> MaterialTheme.colorScheme.error.copy(alpha = 0.18f)
+                        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                        else -> Color.Transparent
+                    }
+                    val rowTextColor = when {
+                        isExcluded -> MaterialTheme.colorScheme.error
+                        isSelected -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(rowBg)
+                            .clickable {
+                                onSelect(option)
+                                setExpanded(false)
+                            }
+                            .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = option,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (isExcluded || isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = rowTextColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        if (onToggleExclude != null) {
+                            Spacer(Modifier.width(8.dp))
+                            val excludeShape = RoundedCornerShape(7.dp)
+                            Surface(
+                                shape = excludeShape,
+                                color = if (isExcluded) {
+                                    MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
+                                } else {
+                                    Color.Transparent
+                                },
+                                modifier = Modifier
+                                    .clip(excludeShape)
+                                    .clickable { onToggleExclude(option) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Block,
+                                        contentDescription = if (isExcluded) "Скасувати виключення" else "Виключити",
+                                        tint = if (isExcluded) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f)
+                                        },
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
                         }
-                    )
+                    }
                 }
             }
         }

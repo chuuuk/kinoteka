@@ -63,6 +63,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -137,7 +138,9 @@ import ua.kinoteka.app.ui.components.AdminUserManagementSheet
 import ua.kinoteka.app.ui.components.CustomFirebaseDialog
 import ua.kinoteka.app.ui.components.KinotekaDynamicLogo
 import ua.kinoteka.app.ui.components.LoginDialog
+import ua.kinoteka.app.ui.components.TabDeleteConfirmDialog
 import ua.kinoteka.app.ui.components.UniversalConfigDialog
+import ua.kinoteka.app.ui.viewmodel.LibraryTab
 import ua.kinoteka.app.ui.viewmodel.MainViewModel
 import ua.kinoteka.app.util.BackupManager
 import ua.kinoteka.app.util.Formatters
@@ -175,6 +178,7 @@ fun SettingsScreen(
     val prefs by viewModel.preferences.collectAsState() // Live preview state
     val auth by viewModel.authState.collectAsState()
     val customLists by viewModel.orderedCustomLists.collectAsState()
+    val allTabs by viewModel.orderedTabs.collectAsState()
     val otherUsers by viewModel.otherRegisteredUsers.collectAsState()
     val allUsers by viewModel.registeredUsers.collectAsState()
     val adminManagedUsers by viewModel.adminManagedUsers.collectAsState()
@@ -313,10 +317,11 @@ fun SettingsScreen(
     var showManageListsDialog by remember { mutableStateOf(false) }
     var showCustomColorDialog by remember { mutableStateOf(false) }
     var showClearLibraryDialog by remember { mutableStateOf(false) }
+    var showResetAllSettingsDialog by remember { mutableStateOf(false) }
     var isClearingLibrary by remember { mutableStateOf(false) }
     var shareTargetList by remember { mutableStateOf<CustomListEntity?>(null) }
     var renameTargetList by remember { mutableStateOf<String?>(null) }
-    var deleteTargetList by remember { mutableStateOf<String?>(null) }
+    var deleteTargetTab by remember { mutableStateOf<LibraryTab?>(null) }
     var helpTooltipInfo by remember { mutableStateOf<Pair<String, String>?>(null) }
     var apiKeyGuideInfo by remember { mutableStateOf<ApiKeyGuideInfo?>(null) }
     var showAppDescriptionSheet by remember { mutableStateOf(false) }
@@ -1007,13 +1012,43 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. Бібліотека та списки
+            // 4. Джерела (колишня «Бібліотека та списки»)
             SettingsAccordionCard(
-                title = "Бібліотека та списки",
-                subtitle = "Імпорт · Власні списки (${customLists.size})",
+                title = "Джерела",
+                subtitle = "Пошук · Вкладки (${allTabs.size}) · Імпорт та бекап",
                 expanded = libraryExpanded,
                 onToggle = { libraryExpanded = !libraryExpanded }
             ) {
+                // Persisted «Кнопка «Де подивитись»» toggle (OFF by default)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Кнопка «Де подивитись»",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Показувати пошук в онлайн-кінотеатрах на картках фільмів і серіалів",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = savedPrefs.showWhereToWatchButton,
+                        onCheckedChange = { viewModel.setShowWhereToWatchButton(it) }
+                    )
+                }
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.padding(vertical = 2.dp)
+                )
+
                 OutlinedButton(
                     onClick = onOpenBulkImport,
                     shape = RoundedCornerShape(12.dp),
@@ -1041,7 +1076,7 @@ fun SettingsScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text("Керування списками")
+                    Text("Керування вкладками та списками")
                 }
 
                 HorizontalDivider(
@@ -1221,34 +1256,22 @@ fun SettingsScreen(
                 }
             }
 
-            // Conditional «↺ Скинути налаштування» button (preserves API keys & Firebase config)
-            AnimatedVisibility(
-                visible = showResetAppearanceButton,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
+            // Unified global «↺ Скинути налаштування» button (with confirmation dialog; preserves Firestore library, custom lists & API keys)
+            OutlinedButton(
+                onClick = { showResetAllSettingsDialog = true },
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
             ) {
-                OutlinedButton(
-                    onClick = {
-                        viewModel.resetAppearanceToDefaults {
-                            scope.launch {
-                                snackbarHostState.showSnackbar("Налаштування вигляду скинуто до стандартних")
-                            }
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.RestartAlt,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("Скинути налаштування")
-                }
+                Icon(
+                    imageVector = Icons.Rounded.RestartAlt,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("Скинути налаштування")
             }
 
             // Manual OTA update check button right above the footer
@@ -1435,17 +1458,26 @@ fun SettingsScreen(
     }
 
     if (showManageListsDialog) {
+        val customMap = remember(customLists) { customLists.associateBy { it.name } }
         ManageListsSettingsDialog(
-            lists = customLists,
+            tabs = allTabs,
             onDismiss = { showManageListsDialog = false },
             onCreateList = { name, onDone ->
                 viewModel.createCustomList(name, isShared = false, onDone = onDone)
             },
-            onOpenShareDialog = { item -> shareTargetList = item },
-            onMoveUp = { idx -> if (idx > 0) viewModel.reorderCustomLists(idx, idx - 1) },
-            onMoveDown = { idx -> if (idx < customLists.lastIndex) viewModel.reorderCustomLists(idx, idx + 1) },
-            onRename = { renameTargetList = it },
-            onDelete = { deleteTargetList = it }
+            onSetMainTab = { tab ->
+                viewModel.setMainTab(tab.id)
+                scope.launch {
+                    snackbarHostState.showSnackbar("Головна вкладка: «${tab.title}»")
+                }
+            },
+            onOpenShareDialog = { tab ->
+                customMap[tab.id]?.let { shareTargetList = it }
+            },
+            onMoveUp = { idx -> if (idx > 0) viewModel.moveTabAndCommit(idx, idx - 1) },
+            onMoveDown = { idx -> if (idx < allTabs.lastIndex) viewModel.moveTabAndCommit(idx, idx + 1) },
+            onRename = { tab -> renameTargetList = tab.id },
+            onDelete = { tab -> deleteTargetTab = tab }
         )
     }
 
@@ -1478,27 +1510,49 @@ fun SettingsScreen(
         )
     }
 
-    deleteTargetList?.let { target ->
+    deleteTargetTab?.let { target ->
+        val remaining = allTabs.filter { it.id != target.id }
+        TabDeleteConfirmDialog(
+            tab = target,
+            remainingTabs = remaining,
+            onDismiss = { deleteTargetTab = null },
+            onConfirmDelete = { replacementMainId ->
+                viewModel.deleteTab(target, replacementMainId)
+                deleteTargetTab = null
+                scope.launch {
+                    snackbarHostState.showSnackbar("Вкладку «${target.title}» видалено")
+                }
+            }
+        )
+    }
+
+    if (showResetAllSettingsDialog) {
         AlertDialog(
-            onDismissRequest = { deleteTargetList = null },
+            onDismissRequest = { showResetAllSettingsDialog = false },
             shape = RoundedCornerShape(16.dp),
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            title = { Text("Видалити список «$target»?") },
+            title = { Text("Скинути налаштування?") },
             text = {
-                Text("Буде видалено лише вкладку списку. Усі фільми та серіали залишаться у вашій бібліотеці.")
+                Text(
+                    "Усі локальні налаштування (тема, вигляд, перемикач «Де подивитись», порядок і головна вкладка, видалені системні вкладки та фільтри) буде повернуто до стандартних.\n\nФільми, власні списки в хмарі та API-ключі збережуться."
+                )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.deleteCustomList(target)
-                        deleteTargetList = null
+                        showResetAllSettingsDialog = false
+                        viewModel.resetAllLocalSettingsToDefaults {
+                            scope.launch {
+                                snackbarHostState.showSnackbar("Усі налаштування скинуто до стандартних")
+                            }
+                        }
                     }
                 ) {
-                    Text("Видалити", color = MaterialTheme.colorScheme.error)
+                    Text("Скинути", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deleteTargetList = null }) {
+                TextButton(onClick = { showResetAllSettingsDialog = false }) {
                     Text("Скасувати")
                 }
             }
@@ -2061,14 +2115,15 @@ private fun CustomColorPickerDialog(
 
 @Composable
 private fun ManageListsSettingsDialog(
-    lists: List<CustomListEntity>,
+    tabs: List<LibraryTab>,
     onDismiss: () -> Unit,
     onCreateList: (String, (Result<Unit>) -> Unit) -> Unit,
-    onOpenShareDialog: (CustomListEntity) -> Unit,
+    onSetMainTab: (LibraryTab) -> Unit,
+    onOpenShareDialog: (LibraryTab) -> Unit,
     onMoveUp: (Int) -> Unit,
     onMoveDown: (Int) -> Unit,
-    onRename: (String) -> Unit,
-    onDelete: (String) -> Unit
+    onRename: (LibraryTab) -> Unit,
+    onDelete: (LibraryTab) -> Unit
 ) {
     var newListName by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
@@ -2087,11 +2142,11 @@ private fun ManageListsSettingsDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Керування списками",
+                    text = "Керування вкладками",
                     style = MaterialTheme.typography.titleLarge
                 )
                 Text(
-                    text = "Змінюйте порядок власних списків, перейменовуйте або обирайте користувачів для спільного доступу. Порядок усіх вкладок також можна змінювати перетягуванням на головному екрані.",
+                    text = "Змінюйте порядок усіх вкладок, обирайте головну вкладку (іконка будиночка) або видаляйте непотрібні. Повернути системні вкладки можна через «Скинути налаштування».",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -2143,48 +2198,94 @@ private fun ManageListsSettingsDialog(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                if (lists.isEmpty()) {
-                    Text(
-                        text = "Власних списків ще немає",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        lists.forEachIndexed { idx, item ->
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    tabs.forEachIndexed { idx, tab ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (tab.isMain) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            if (item.isShared) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Group,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                                Spacer(Modifier.width(5.dp))
-                                            }
+                                    if (tab.isShared) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Group,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = tab.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (tab.isMain) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer
+                                        ) {
                                             Text(
-                                                text = item.name,
-                                                style = MaterialTheme.typography.bodyMedium,
+                                                text = "Головна",
+                                                style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Medium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    } else if (tab.isBuiltIn) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerHighest
+                                        ) {
+                                            Text(
+                                                text = "Системна",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                             )
                                         }
                                     }
+                                }
 
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    IconButton(
+                                        onClick = { onSetMainTab(tab) },
+                                        enabled = !tab.isMain,
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Home,
+                                            contentDescription = "Зробити головною",
+                                            tint = if (tab.isMain) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                     IconButton(
                                         onClick = { onMoveUp(idx) },
                                         enabled = idx > 0,
@@ -2198,7 +2299,7 @@ private fun ManageListsSettingsDialog(
                                     }
                                     IconButton(
                                         onClick = { onMoveDown(idx) },
-                                        enabled = idx < lists.lastIndex,
+                                        enabled = idx < tabs.lastIndex,
                                         modifier = Modifier.size(32.dp)
                                     ) {
                                         Icon(
@@ -2207,36 +2308,40 @@ private fun ManageListsSettingsDialog(
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
-                                    IconButton(
-                                        onClick = { onOpenShareDialog(item) },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Group,
-                                            contentDescription = "Спільний доступ",
-                                            tint = if (item.isShared) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                    if (!tab.isBuiltIn) {
+                                        IconButton(
+                                            onClick = { onOpenShareDialog(tab) },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Group,
+                                                contentDescription = "Спільний доступ",
+                                                tint = if (tab.isShared) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onRename(tab) },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Edit,
+                                                contentDescription = "Перейменувати",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                     IconButton(
-                                        onClick = { onRename(item.name) },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Edit,
-                                            contentDescription = "Перейменувати",
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { onDelete(item.name) },
+                                        onClick = { onDelete(tab) },
+                                        enabled = tabs.size > 1,
                                         modifier = Modifier.size(32.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.Delete,
                                             contentDescription = "Видалити",
-                                            tint = MaterialTheme.colorScheme.error,
+                                            tint = if (tabs.size > 1) MaterialTheme.colorScheme.error
+                                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
