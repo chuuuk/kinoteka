@@ -45,6 +45,7 @@ import ua.kinoteka.app.util.AutoBackupInfo
 import ua.kinoteka.app.util.BackupRestoreSummary
 import ua.kinoteka.app.util.BulkImportParser
 import ua.kinoteka.app.util.Formatters
+import ua.kinoteka.app.util.InstallLaunchOutcome
 import ua.kinoteka.app.util.OtaReleaseInfo
 import ua.kinoteka.app.util.OtaUpdateManager
 import ua.kinoteka.app.util.UniversalConfigImport
@@ -1152,24 +1153,42 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         val release = _otaState.value.availableRelease ?: return
         if (_otaState.value.isDownloading) return
         viewModelScope.launch {
-            _otaState.update { it.copy(isDownloading = true, downloadProgress = 0, error = null) }
-            val dlRes = repository.downloadOtaApk(release) { pct ->
-                _otaState.update { it.copy(downloadProgress = pct) }
+            val cachedApk = OtaUpdateManager.getCachedApkIfValid(context, release)
+            val dlRes = if (cachedApk != null) {
+                Result.success(cachedApk)
+            } else {
+                _otaState.update { it.copy(isDownloading = true, downloadProgress = 0, error = null) }
+                repository.downloadOtaApk(release) { pct ->
+                    _otaState.update { it.copy(downloadProgress = pct) }
+                }
             }
             dlRes.fold(
                 onSuccess = { apkFile ->
                     _otaState.update { it.copy(isDownloading = false, downloadProgress = 100) }
                     val installRes = OtaUpdateManager.launchPackageInstaller(context, apkFile)
-                    if (installRes.isFailure) {
-                        _otaState.update {
-                            it.copy(
-                                error = installRes.exceptionOrNull()?.message
-                                    ?: "Не вдалося відкрити інсталятор APK"
-                            )
+                    installRes.fold(
+                        onSuccess = { outcome ->
+                            when (outcome) {
+                                InstallLaunchOutcome.LAUNCHED -> {
+                                    _otaState.update { it.copy(availableRelease = null, error = null) }
+                                }
+                                InstallLaunchOutcome.PERMISSION_SETTINGS_OPENED -> {
+                                    _otaState.update {
+                                        it.copy(
+                                            error = "Дозвольте встановлення з цього джерела в системних налаштуваннях, поверніться та натисніть «Оновити» ще раз."
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        onFailure = { err ->
+                            _otaState.update {
+                                it.copy(
+                                    error = err.message ?: "Не вдалося відкрити інсталятор APK"
+                                )
+                            }
                         }
-                    } else {
-                        _otaState.update { it.copy(availableRelease = null) }
-                    }
+                    )
                 },
                 onFailure = { err ->
                     _otaState.update {

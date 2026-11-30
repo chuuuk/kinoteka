@@ -17,8 +17,20 @@ val localProps = Properties().apply {
     }
 }
 
+val signingProps = Properties().apply {
+    listOf("keystore.properties", "signing.properties", "local.properties").forEach { name ->
+        val file = rootProject.file(name)
+        if (file.exists()) {
+            file.inputStream().use { load(it) }
+        }
+    }
+}
+
 fun localProp(key: String, default: String = ""): String =
     (localProps.getProperty(key) ?: System.getenv(key) ?: default).replace("\"", "\\\"")
+
+fun signingProp(key: String): String =
+    (signingProps.getProperty(key) ?: System.getenv(key) ?: "").trim()
 
 android {
     namespace = "ua.kinoteka.app"
@@ -37,12 +49,24 @@ android {
         buildConfigField("String", "APP_VERSION_NAME", "\"$versionName\"")
     }
 
+    val releaseKeystorePath = signingProp("KEYSTORE_FILE").ifBlank { "kinoteka-release.jks" }
+    val releaseKeystoreFile = file(releaseKeystorePath)
+    val releaseStorePassword = signingProp("KEYSTORE_PASSWORD")
+    val releaseKeyAlias = signingProp("KEY_ALIAS")
+    val releaseKeyPassword = signingProp("KEY_PASSWORD")
+    val hasReleaseSigning = releaseKeystoreFile.exists() &&
+        releaseStorePassword.isNotBlank() &&
+        releaseKeyAlias.isNotBlank() &&
+        releaseKeyPassword.isNotBlank()
+
     signingConfigs {
-        create("release") {
-            storeFile = file("kinoteka-release.jks")
-            storePassword = localProp("KEYSTORE_PASSWORD", "kinoteka2026")
-            keyAlias = localProp("KEY_ALIAS", "kinoteka")
-            keyPassword = localProp("KEY_PASSWORD", "kinoteka2026")
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = releaseKeystoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
         }
     }
 
@@ -51,7 +75,9 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             isDebuggable = false
-            signingConfig = signingConfigs.getByName("release")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
