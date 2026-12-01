@@ -653,7 +653,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 1.5. Admin-only «Керування користувачами» card (visible exclusively to the.fanet@gmail.com)
+            // 1.5. Admin-only «Керування користувачами» card (visible exclusively to configured ADMIN_EMAIL)
             if (isCurrentUserAdmin) {
                 val adminCardShape = RoundedCornerShape(16.dp)
                 Surface(

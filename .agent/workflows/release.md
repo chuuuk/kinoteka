@@ -51,7 +51,7 @@ git push origin main
 
 ```powershell
 gh release create "v<versionName>" "apk/kinoteka-<versionName>.apk" `
-  --repo chuuuk/kinoteka-releases `
+  --repo chuuuk/kinoteka `
   --title "Кінотека v<versionName>" `
   --notes @"
 ## ✨ Нове
@@ -68,5 +68,5 @@ gh release create "v<versionName>" "apk/kinoteka-<versionName>.apk" `
 *(За потреби синхронізації резервного OTA-маніфесту на Firebase Hosting додатково виконайте `.\scripts\deploy_ota.ps1`.)*
 
 ## 7. Післярелізна перевірка
-1. Переконайтеся, що `GET https://api.github.com/repos/chuuuk/kinoteka-releases/releases/latest` повертає `tag_name: "v<versionName>"` та активний `.apk` асет.
+1. Переконайтеся, що `GET https://api.github.com/repos/chuuuk/kinoteka/releases/latest` повертає `tag_name: "v<versionName>"` та активний `.apk` асет.
 2. Перевірте кнопку **«Перевірити оновлення»** у Налаштуваннях попередньої версії застосунку на Android-пристрої.

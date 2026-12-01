@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.tasks.await
+import ua.kinoteka.app.BuildConfig
 import ua.kinoteka.app.data.local.CustomListEntity
 import ua.kinoteka.app.data.local.FilmEntity
 import ua.kinoteka.app.data.model.AppUser
@@ -47,7 +48,7 @@ data class SharedApiKeys(
 class FirebaseManager(private val context: Context) {
 
     companion object {
-        const val ADMIN_EMAIL = "the.fanet@gmail.com"
+        val ADMIN_EMAIL: String get() = BuildConfig.ADMIN_EMAIL.trim()
         const val LEGACY_COLLECTION_FILMS = "films_db"
         const val COLLECTION_USERS = "users"
         const val SUBCOLLECTION_FILMS = "films"
@@ -60,7 +61,7 @@ class FirebaseManager(private val context: Context) {
         private const val CUSTOM_APP_PREFIX = "kinoteka_custom_"
 
         fun isAdminEmail(email: String?): Boolean =
-            email?.trim().equals(ADMIN_EMAIL, ignoreCase = true)
+            ADMIN_EMAIL.isNotBlank() && email?.trim().equals(ADMIN_EMAIL, ignoreCase = true)
 
         fun pendingDocId(email: String): String {
             val normalized = email.trim().lowercase().replace(Regex("[^a-z0-9._-]"), "_")
@@ -274,7 +275,7 @@ class FirebaseManager(private val context: Context) {
 
     /**
      * Synchronizes the signed-in user's profile in `users/{uid}`, automatically sets `isAdmin = true`
-     * for the designated Admin account (`the.fanet@gmail.com`), and auto-merges any pre-added
+     * for the designated Admin account (configured via `ADMIN_EMAIL` in `local.properties`), and auto-merges any pre-added
      * pending document (`users/pending_{normalizedEmail}`) including its `allowedContacts` and
      * any `shared_lists` references before deleting the temporary pending document.
      */
@@ -1414,7 +1415,7 @@ class FirebaseManager(private val context: Context) {
         val docId = pendingDocId(normEmail)
         val cleanName = displayName.trim().ifBlank { normEmail.substringBefore("@") }
         val now = System.currentTimeMillis()
-        val defaultContacts = listOf(ADMIN_EMAIL)
+        val defaultContacts = listOfNotNull(ADMIN_EMAIL.takeIf { it.isNotBlank() })
 
         return try {
             val existingDoc = runCatching {

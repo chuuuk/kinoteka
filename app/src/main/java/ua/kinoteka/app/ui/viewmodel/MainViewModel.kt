@@ -209,9 +209,9 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
 
     /**
      * Visibility-filtered user list for list sharing & in-app recommendations:
-     * - Admin (`the.fanet@gmail.com`) sees all users.
+     * - Admin (configured via `ADMIN_EMAIL` in `local.properties`) sees all users.
      * - Non-admin users only see users in their `allowedContacts`.
-     * - Legacy accounts with uninitialized (`null`) `allowedContacts` default to seeing Admin (`the.fanet@gmail.com`).
+     * - Legacy accounts with uninitialized (`null`) `allowedContacts` default to seeing Admin.
      */
     val otherRegisteredUsers: StateFlow<List<AppUser>> = combine(
         registeredUsers,

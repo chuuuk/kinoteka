@@ -1,143 +1,182 @@
 <div align="center">
 
-<img src="docs/images/logo.png" width="112" alt="Логотип Кінотека" />
+# <img src="docs/images/logo.png" alt="Кінотека" width="44" height="44" align="absmiddle" /> Кінотека (Kinoteka)
 
-# Кінотека
+**Android-застосунок для особистого та спільного обліку фільмів, серіалів і мультфільмів із хмарною синхронізацією, пошуком українських онлайн-кінотеатрів, ШІ-імпортом та вбудованими OTA-оновленнями**
 
-**Сучасний Android-застосунок для особистого та спільного обліку фільмів і серіалів із хмарною синхронізацією, гнучким керуванням вкладками, нагадуваннями про релізи та вбудованими OTA-оновленнями.**
+[![Версія](https://img.shields.io/badge/%D0%92%D0%B5%D1%80%D1%81%D1%96%D1%8F-v1.1.8-1B64D8?style=for-the-badge)](https://github.com/chuuuk/kinoteka/releases/latest)
+[![GitHub Release](https://img.shields.io/github/v/release/chuuuk/kinoteka?style=for-the-badge&label=GitHub%20Releases&color=1E1B3A)](https://github.com/chuuuk/kinoteka/releases/latest)
+[![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026%2B)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](#-встановлення-apk)
+[![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](#-технологічний-стек-та-архітектура)
 
-[![Версія релізу](https://img.shields.io/badge/release-v1.1.8-1B64D8?style=flat-square&logo=github)](https://github.com/chuuuk/kinoteka-releases/releases/latest)
-[![Платформа](https://img.shields.io/badge/Android-8.0%2B%20(API%2026%2B)-3DDC84?style=flat-square&logo=android&logoColor=white)](#встановлення-apk)
-[![Стек](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](#технологічний-стек)
+<br />
 
-[Завантажити останній APK](https://github.com/chuuuk/kinoteka-releases/releases/latest) · [Усі релізи](https://github.com/chuuuk/kinoteka-releases/releases) · [Налаштування розробки](#налаштування-та-конфігурація)
+<a href="https://github.com/chuuuk/kinoteka/releases/latest">
+  <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_%D0%97%D0%B0%D0%B2%D0%B0%D0%BD%D1%82%D0%B0%D0%B6%D0%B8%D1%82%D0%B8_%D0%BE%D1%81%D1%82%D0%B0%D0%BD%D0%BD%D1%96%D0%B9_APK-1B64D8?style=for-the-badge&logo=github&logoColor=white" alt="Завантажити останній APK із GitHub Releases" />
+</a>
+
+[Ключові можливості](#-ключові-можливості) •
+[Галерея екранів](#-галерея-екранів) •
+[Встановлення APK](#-встановлення-apk) •
+[Стек та архітектура](#-технологічний-стек-та-архітектура) •
+[Налаштування та збірка](#-налаштування-та-локальна-збірка)
 
 </div>
 
 ---
 
-## Основні можливості
+## ✨ Ключові можливості
 
-- **Особиста та спільна бібліотека (Cloud Firestore):**
-  - Повне керування всіма вкладками (системними та власними): вільна зміна порядку, вибір головної вкладки при запуску, створення спільних добірок із вибірковим доступом і єдине скидання локальних налаштувань.
-  - **Керування видимістю користувачів для адміністратора:** панель «Керування користувачами» дозволяє попередньо додавати користувачів за email та індивідуально налаштовувати, кого кожен акаунт бачить і з ким може ділитися списками (`allowedContacts`).
-  - Перегляд у режимах **«Список»** (із налаштуванням щільності, кнопкою «Бажане» 🔥 та плавним прокручуванням довгих назв) і **«Полиця»** (2–4 колонки), швидкий перегляд за довгим натисканням, швидкий скрол, режим редагування вкладки (перейменування + пакетні дії) та стеки франшиз із хронологічним сортуванням.
-- **Єдиний пошук, розумні фільтри та метадані:**
-  - Миттєвий пошук у власній бібліотеці з автоматичним дозавантаженням результатів (постери, рейтинги IMDb, жанри, тривалість, сезони, трейлери, переклад описів).
-  - Фільтрація за **«Бажане» (🔥)**, категорією, жанром, країною, роком, рейтингом IMDb (включно з **режимом виключення** жанрів/країн/років із червоною підсвіткою та автозгортанням панелі при прокрутці), режим «Не в бібліотеці» й масовий імпорт із тексту, посилань і скриншотів через Gemini з миттєвою позначкою «Бажане».
-- **Пошук українських онлайн-кінотеатрів («Де подивитись»):**
-  - Опційний перемикач у розділі **Налаштування → Джерела** (вимкнений за замовчуванням).
-  - Паралельний пошук стрічок і серіалів на **UASerials**, **Eneyida**, **UAKino** та **Kinoukr** із прямими посиланнями або резервним переходом на пошук сайту.
-- **Сповіщення та нагадування про релізи:**
-  - Рекомендації фільмів між користувачами, система подяк, режим «Не турбувати» з розкладом і тихими сповіщеннями.
-  - Автоматичне відстеження світових та цифрових прем'єр для стрічок у вкладці «Подивитись».
-- **Вбудовані OTA-оновлення:**
-  - Автоматична перевірка нових версій через GitHub Releases API (із семантичним порівнянням версій та резервним маніфестом), ручна кнопка **«Перевірити оновлення»** в Налаштуваннях, завантаження APK із прогресом та коректний запуск системного інсталятора через `FileProvider`.
-
----
-
-## Встановлення APK
-
-1. Відкрийте сторінку [останнього релізу на GitHub Releases](https://github.com/chuuuk/kinoteka-releases/releases/latest).
-2. Завантажте файл `kinoteka-<версія>.apk` на свій Android-пристрій (Android 8.0 / API 26 або новіший).
-3. Відкрийте завантажений `.apk` та за потреби дозвольте встановлення застосунків із цього джерела в системних налаштуваннях Android.
-4. Після встановлення нові версії можна отримувати автоматично всередині застосунку або через **Налаштування → Перевірити оновлення**.
-
-> Знімки екрана та візуальні матеріали зберігаються у теці [`docs/images/`](docs/images/).
+- 🎬 **Інтеграція з TMDB та рейтингами IMDb:**
+  - Єдиний пошук по власній бібліотеці та базі **TMDB / IMDb** прямо з головного екрана: постери високої роздільної здатності, українські описи, офіційні рейтинги IMDb, жанри, тривалість, кількість сезонів, трейлери на YouTube і повноекранний переглядач постерів із pinch-to-zoom.
+  - Автоматичне групування частин кіносерій у хронологічні **стеки франшиз** (`Серія · N` у списку та бейдж `×N` із рейтингом і роком першої стрічки на «Полиці»).
+- 🔥 **Обране «Бажане», режими «Список» / «Полиця» та гнучкі фільтри:**
+  - Позначка **«Бажане»** (вогник) у режимах «Список» і «Полиця», на детальній картці, у пошуку IMDb, у шторці імпорту та у спливаючому банері підтвердження додавання.
+  - Потужна панель **«Сортування та фільтри»**: фільтр «Бажане», категорії (фільми, серіали, мультфільми), **режим виключення** жанрів/країн/років (`−N`), мінімальний рейтинг IMDb та режим **«Не в бібліотеці»** (TMDB Discover).
+- 🗂️ **Повне керування вкладками та ізольована синхронізація Firebase:**
+  - Сувора ізоляція даних по акаунтах у **Cloud Firestore** (`users/{uid}/films`, `users/{uid}/lists`) та спільні добірки з друзями (`shared_lists`) із вибірковим доступом і матрицею контактів адміністратора.
+  - Вільне перетягування всіх вкладок (включно з системними), вибір головної вкладки при запуску, перейменування вкладок і режим масового редагування (**«Редагувати»**).
+- 🇺🇦 **Пошук українських онлайн-кінотеатрів («Де подивитись»):**
+  - Опційний перемикач у **Налаштування → Джерела** (вимкнений за замовчуванням).
+  - Паралельний пошук стрічок і серіалів на **UASerials**, **Eneyida**, **UAKino** та **Kinoukr** із прямими посиланнями або коректним резервним переходом на пошук сайту.
+- 🤖 **ШІ-імпорт та Помічник Gemini:**
+  - Імпорт фільмів і серіалів через системне меню Android **«Поділитися»** зі скриншоту, тексту чи посилання з розпізнаванням списку назв і вибором «Бажане» перед збереженням.
+  - Вбудований **Помічник Gemini** для наповнення списків за текстовим запитом, автосортування бібліотеки по вкладках та перекладу англомовних описів українською.
+- 🔔 **Сповіщення, прем'єри та OTA-оновлення:**
+  - Рекомендації фільмів між користувачами, система подяк, відстеження світових і цифрових прем'єр, розклад **«Не турбувати»** та тихі сповіщення.
+  - Вбудована перевірка оновлень через **GitHub Releases API** (`chuuuk/kinoteka`) із семантичним порівнянням версій, завантаженням APK із прогресом та прямим встановленням через `FileProvider`.
 
 ---
 
-## Технологічний стек
+## 📸 Галерея екранів
 
-- **Мова та UI:** Kotlin, Jetpack Compose, Material 3
-- **Локальне сховище та налаштування:** Room, DataStore Preferences
-- **Хмара та синхронізація:** Firebase Authentication, Cloud Firestore, Firebase Hosting (резервний OTA-маніфест)
-- **Мережа та парсинг:** OkHttp, Jsoup, Coil (зображення)
-- **Фонові завдання:** WorkManager, AlarmManager
+<p align="center">
+  <img src="assets/screenshots/01_home.png" alt="Головний екран Кінотеки у режимі «Список» із постерами, рейтингами IMDb, стеком серії та позначками «Бажане»" width="260" />
+  <img src="assets/screenshots/02_details.png" alt="Детальна картка фільму з постером, рейтингом IMDb, жанрами, описом та кнопкою «Де подивитись»" width="260" />
+  <img src="assets/screenshots/03_shelf.png" alt="Режим «Полиця» із сіткою постерів, стеком серії ×2 та індикаторами перегляду й «Бажане»" width="260" />
+</p>
+
+<p align="center">
+  <img src="assets/screenshots/04_filters.png" alt="Панель «Сортування та фільтри» з чіпом «Бажане», категоріями, випадаючими фільтрами та пошуком «Не в бібліотеці»" width="260" />
+  <img src="assets/screenshots/05_settings.png" alt="Екран налаштувань із вибором 7 тем оформлення (включно з Темною та AMOLED), власного кольору та параметрів відображення" width="260" />
+</p>
 
 ---
 
-## Налаштування та конфігурація
+## 📲 Встановлення APK
 
-### 1. API-ключі метаданих фільмів та ШІ
+1. Перейдіть на сторінку **[GitHub Releases](https://github.com/chuuuk/kinoteka/releases/latest)** та завантажте останній файл **`kinoteka-*.apk`**.
+2. Відкрийте завантажений `.apk` на Android-пристрої (**Android 8.0 / API 26** або новіше).
+3. Якщо система запитає дозвіл — увімкніть **«Встановлення невідомих застосунків»** для браузера або файлового менеджера та підтвердіть встановлення.
+4. Увійдіть у свій акаунт Firebase (або імпортуйте конфіг прямо з екрана входу) — ваша бібліотека й списки синхронізуються автоматично.
 
-У `app/build.gradle.kts` застосунок зчитує ключі з файлу `local.properties` (або зі змінних середовища) у `BuildConfig`:
+> [!TIP]
+> **Подальші оновлення** працюють прямо всередині застосунку: під час запуску або через **Налаштування → Перевірити оновлення** Кінотека перевіряє останній реліз у GitHub Releases (`chuuuk/kinoteka`) та встановлює новий APK в один дотик.
 
-| Властивість у `local.properties` | Константа `BuildConfig` | Призначення | Де отримати безкоштовний ключ |
-| --- | --- | --- | --- |
-| `TMDB_API_KEY` | `DEFAULT_TMDB_API_KEY` | Пошук фільмів і серіалів, постери, описи українською, колекції, дати релізів, трейлери | [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api) (API Key v3 або Read Access Token) |
-| `OMDB_API_KEY` | `DEFAULT_OMDB_API_KEY` | Офіційні рейтинги IMDb | [omdbapi.com/apikey.aspx](https://www.omdbapi.com/apikey.aspx) (тариф `FREE`) |
-| `GEMINI_API_KEY` | `DEFAULT_GEMINI_API_KEY` | Імпорт зі скриншотів/тексту/посилань, переклад описів, Помічник Gemini | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
+---
 
-Створіть або доповніть `local.properties` у корені проєкту (файл виключено в `.gitignore`):
+## 🏗️ Технологічний стек та архітектура
+
+Застосунок побудовано на **Kotlin** та **Jetpack Compose (Material 3)** із реактивним потоком даних `StateFlow` / `Flow` та offline-first кешуванням у **Room**:
+
+- **UI та навігація:** Jetpack Compose, Material 3, Navigation Compose, `HorizontalPager`, Coil (кешування постерів).
+- **Локальне сховище:** Room (`AppDatabase` з інкрементальними міграціями), DataStore Preferences (`UserPreferences`).
+- **Хмара та синхронізація:** Firebase Authentication (Email/Password), Cloud Firestore (реалтайм-слухачі особистої бібліотеки, спільних списків і сповіщень), Firebase Hosting (резервний OTA-маніфест).
+- **Мережа та ШІ:** OkHttp, Jsoup (пошук українських онлайн-кінотеатрів), TMDB API v3, OMDb API, Google Gemini API.
+- **Фонові задачі:** WorkManager (`NotificationPollWorker`, `ReleaseCheckWorker`), AlarmManager (`NotificationAlarmScheduler`).
+
+```text
+app/src/main/java/ua/kinoteka/app/
+├── data/
+│   ├── local/        # Room Entity, DAO, AppDatabase та міграції
+│   ├── model/        # Доменні моделі (TMDB, сповіщення, теми, категорії)
+│   ├── preferences/  # DataStore UserPreferences & PreferencesRepository
+│   ├── remote/       # FirebaseManager, TmdbApi, OmdbApi, GeminiApi, WhereToWatch
+│   └── repository/   # Єдиний KinotekaRepository (merge Room + Firestore)
+├── ui/
+│   ├── components/   # Картки, фільтри, вкладки, банери дій, стеки серій, шторки
+│   ├── screens/      # MainLibrary, FilmDetailPager, Genre, TmdbSearch, Settings, Engineering
+│   ├── theme/        # 7 тем + динамічний власний акцентний колір
+│   └── viewmodel/    # MainViewModel
+├── util/             # OtaUpdateManager, NotificationHelper, BackupManager, Formatters
+└── worker/           # Фонові воркери та планувальник сповіщень/релізів
+```
+
+---
+
+## 🛠️ Налаштування та локальна збірка
+
+Для локальної збірки потрібні **JDK 17** та **Android SDK** (`compileSdk 35`, `minSdk 26`).
+
+### 1. Конфігурація `local.properties`
+
+Створіть або доповніть файл `local.properties` у корені проєкту (файл виключено з Git у `.gitignore`). Gradle автоматично зчитує ці властивості (або однойменні змінні середовища) у `BuildConfig`:
 
 ```properties
 sdk.dir=C\:\\Users\\YOUR_USER\\AppData\\Local\\Android\\Sdk
 
-TMDB_API_KEY=YOUR_TMDB_API_KEY_HERE
-OMDB_API_KEY=YOUR_OMDB_API_KEY_HERE
-GEMINI_API_KEY=YOUR_GEMINI_API_KEY_HERE
+# Обов'язково для пошуку фільмів/серіалів (https://www.themoviedb.org/settings/api)
+TMDB_API_KEY=YOUR_TMDB_API_KEY
+
+# Опційно: офіційні рейтинги IMDb (https://www.omdbapi.com/apikey.aspx)
+OMDB_API_KEY=YOUR_OMDB_API_KEY
+
+# Опційно: розпізнавання скриншотів/тексту, переклад і Помічник Gemini (https://aistudio.google.com/apikey)
+GEMINI_API_KEY=YOUR_GEMINI_API_KEY
+
+# Опційно: email адміністратора для панелі «Керування користувачами»
+ADMIN_EMAIL=admin@example.com
 ```
 
-Для підпису релізної збірки створіть локальний файл `keystore.properties` (також у `.gitignore`):
+> [!NOTE]
+> Усі API-ключі також можна задати або перевизначити безпосередньо всередині застосунку в **Налаштування → API-ключі** (або імпортувати єдиним файлом конфігурації).
+
+### 2. Налаштування Firebase (`google-services.json`)
+
+1. Створіть проєкт у [Firebase Console](https://console.firebase.google.com/) та додайте Android-застосунок з `applicationId`:
+   ```text
+   ua.kinoteka.app
+   ```
+2. Завантажте `google-services.json` і збережіть його у `app/google-services.json` (ігнорується Git).
+3. Увімкніть сервіси Firebase, які використовує застосунок:
+   - **Firebase Authentication** — провайдер *Email/Password*;
+   - **Cloud Firestore** — бази колекцій `users/{uid}/films`, `users/{uid}/lists`, `shared_lists`, `notifications`, `app_config`.
+
+*(За потреби до іншого проєкту Firebase можна підключитися прямо в застосунку через **Вхід → Власний Firebase** або універсальний імпорт конфігу.)*
+
+### 3. Команди збірки
+
+**Windows (PowerShell):**
+```powershell
+$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
+.\gradlew.bat assembleDebug
+```
+
+**macOS / Linux:**
+```bash
+./gradlew assembleDebug
+```
+
+### 4. Підписана релізна збірка (`assembleRelease`)
+
+Створіть локальний файл `keystore.properties` у корені проєкту (ігнорується Git) або передайте відповідні змінні середовища:
 
 ```properties
 KEYSTORE_FILE=kinoteka-release.jks
 KEYSTORE_PASSWORD=YOUR_KEYSTORE_PASSWORD
-KEY_ALIAS=YOUR_KEY_ALIAS
+KEY_ALIAS=kinoteka
 KEY_PASSWORD=YOUR_KEY_PASSWORD
 ```
 
-> Ключі API також можна задати безпосередньо в застосунку в розділі **Налаштування → API-ключі**.
-
-### 2. Налаштування Firebase
-
-1. Створіть новий проєкт у [Firebase Console](https://console.firebase.google.com/).
-2. Додайте Android-застосунок із фактичним `applicationId`:
-   ```text
-   ua.kinoteka.app
-   ```
-3. Завантажте `google-services.json` та покладіть його в `app/google-services.json`.
-   - Також застосунок підтримує підключення до будь-якого власного Firebase-проєкту на льоту через **Налаштування → Акаунт → Імпортувати конфіг (.txt / .json)** або **Свій Firebase**.
-4. Увімкніть лише ті сервіси Firebase, які реально використовуються в кодовій базі:
-   - **Firebase Authentication** — вхід користувачів.
-   - **Cloud Firestore** — зберігання бібліотек (`users/{uid}/films`, `users/{uid}/lists`), спільних списків (`shared_lists`), сповіщень (`notifications`) та спільних ключів (`app_config`).
-   - **Firebase Hosting** *(необов'язково)* — роздача резервного `version.json` для OTA.
-5. У **Firestore Database → Rules** налаштуйте базові правила безпеки для автентифікованих користувачів:
-   ```javascript
-   rules_version = '2';
-   service cloud.firestore {
-     match /databases/{database}/documents {
-       match /{document=**} {
-         allow read, write: if request.auth != null;
-       }
-     }
-   }
-   ```
-
-### 3. Налаштування автентифікації (входу)
-
-Застосунок використовує виключно провайдер **Email/Password** (`signInWithEmailAndPassword`). Google Sign-In та анонімний вхід не використовуються, тому налаштування SHA-1 не потрібне.
-
-1. У Firebase Console перейдіть до **Authentication → Sign-in method**.
-2. Увімкніть провайдер **Email/Password** (без Email link).
-3. Створіть облікові записи у **Authentication → Users** (або попередньо додайте їх через панель адміністратора в застосунку).
-
-### 4. Безпека та `.gitignore`
-
-У `.gitignore` проєкту виключено всі чутливі файли та збіркові артефакти:
-- `/apk/`, `local.properties`, `app/google-services.json`, `google-services.json`
-- усі файли ключів підпису (`*.jks`, `*.keystore`, `*.p12`, `*.pem`, `*.pk8`, `*.key`)
-- файли секретів (`keystore.properties`, `signing.properties`, `secrets.properties`, `.env*`)
-
-> **Важливо:** ніколи не комітьте реальні API-ключі, токени доступу, keystore-файли, паролі або `google-services.json` до репозиторію.
+Після цього виконайте:
+```bash
+./gradlew assembleRelease
+```
+Зібраний APK автоматично експортується у `apk/kinoteka-<версія>.apk`.
 
 ---
 
-## Релізний процес та OTA
+## 📄 Дані та відмова від відповідальності
 
-Стандартизований покроковий процес випуску нової версії описано у [`.agent/workflows/release.md`](.agent/workflows/release.md):
-1. Оновлення `versionCode` та `versionName` у `app/build.gradle.kts` та історії змін у `EngineeringScreen.kt`.
-2. Прогін тестів (`./gradlew testDebugUnitTest`) та збірка підписаного APK (`./gradlew assembleRelease` → `apk/kinoteka-<versionName>.apk`).
-3. Оновлення бейджа версії у `README.md`, коміт і пуш у `origin/main`.
-4. Публікація релізу з прикріпленим APK у GitHub Releases (`gh release create` або `.\scripts\deploy_ota.ps1`) зі структурованим описом змін українською.
+- Метадані, постери та інформація про релізи надаються **TMDB** та **OMDb** (цей продукт використовує TMDB API, але не схвалений і не сертифікований TMDB).
+- Файли локальних ключів (`local.properties`, `google-services.json`, `keystore.properties`, `.env*`, `*.jks`) ніколи не включаються у репозиторій.

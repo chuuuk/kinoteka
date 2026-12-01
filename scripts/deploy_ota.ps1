@@ -2,7 +2,7 @@
     [string]$VersionName = "",
     [int]$VersionCode = 0,
     [string]$Changelog = "",
-    [string]$ReleasesRepo = "kinoteka-releases",
+    [string]$ReleasesRepo = "kinoteka",
     [switch]$PrepareOnly
 )
 

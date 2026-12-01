@@ -46,6 +46,7 @@ android {
         buildConfigField("String", "DEFAULT_TMDB_API_KEY", "\"${localProp("TMDB_API_KEY")}\"")
         buildConfigField("String", "DEFAULT_OMDB_API_KEY", "\"${localProp("OMDB_API_KEY")}\"")
         buildConfigField("String", "DEFAULT_GEMINI_API_KEY", "\"${localProp("GEMINI_API_KEY")}\"")
+        buildConfigField("String", "ADMIN_EMAIL", "\"${localProp("ADMIN_EMAIL")}\"")
         buildConfigField("String", "APP_VERSION_NAME", "\"$versionName\"")
     }
 

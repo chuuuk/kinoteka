@@ -30,8 +30,6 @@ enum class InstallLaunchOutcome {
 
 object OtaUpdateManager {
     const val GITHUB_RELEASES_API_URL =
-        "https://api.github.com/repos/chuuuk/kinoteka-releases/releases/latest"
-    const val ORIGIN_RELEASES_API_URL =
         "https://api.github.com/repos/chuuuk/kinoteka/releases/latest"
     const val VERSION_JSON_URL = "https://kinoteka-5e471.web.app/version.json"
 
@@ -64,8 +62,8 @@ object OtaUpdateManager {
     }
 
     /**
-     * Checks GitHub Releases API (public releases repo first, then origin repo) using SemVer
-     * comparison against [BuildConfig.VERSION_NAME], falling back to Firebase Hosting `version.json`
+     * Checks GitHub Releases API (`chuuuk/kinoteka`) using SemVer comparison against
+     * [BuildConfig.VERSION_NAME], falling back to Firebase Hosting `version.json`
      * if GitHub API is unreachable or rate-limited.
      */
     suspend fun checkForUpdate(baseClient: OkHttpClient): Result<OtaReleaseInfo?> =
@@ -78,7 +76,6 @@ object OtaUpdateManager {
                     .build()
 
                 val ghRelease = fetchLatestFromGitHub(client, GITHUB_RELEASES_API_URL)
-                    ?: fetchLatestFromGitHub(client, ORIGIN_RELEASES_API_URL)
 
                 val candidate = ghRelease ?: fetchFromVersionJson(client)
                     ?: error("Не вдалося отримати інформацію про оновлення")
