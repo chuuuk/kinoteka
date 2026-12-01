@@ -18,9 +18,17 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import ua.kinoteka.app.MainActivity
 import ua.kinoteka.app.R
+import ua.kinoteka.app.data.local.FilmEntity
 import ua.kinoteka.app.data.model.FilmNotification
 import ua.kinoteka.app.data.preferences.UserPreferences
 import java.util.Calendar
+
+enum class TestNotificationType(val labelUk: String) {
+    RECOMMENDED("Порекомендували фільм"),
+    THANKED("Подякували"),
+    THEATRICAL_RELEASE("Вийшов у прокат"),
+    DIGITAL_RELEASE("Вийшов цифровий реліз")
+}
 
 data class DndScheduleConfig(
     val enabled: Boolean = false,
@@ -34,6 +42,9 @@ data class DndScheduleConfig(
 object NotificationHelper {
     const val CHANNEL_ID_LOUD = "kinoteka_recommendations_loud"
     const val CHANNEL_ID_SILENT = "kinoteka_recommendations_silent"
+    const val CHANNEL_ID_SOCIAL = "kinoteka_social"
+    const val CHANNEL_ID_RELEASE_THEATRICAL = "kinoteka_release_theatrical"
+    const val CHANNEL_ID_RELEASE_DIGITAL = "kinoteka_release_digital"
     const val EXTRA_NOTIFICATION_ID = "extra_kinoteka_notification_id"
 
     private const val PREFS_NOTIFIED = "kinoteka_notified_recs"
@@ -70,8 +81,38 @@ object NotificationHelper {
             enableVibration(false)
         }
 
+        val socialChannel = NotificationChannel(
+            CHANNEL_ID_SOCIAL,
+            "Рекомендації та подяки",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Сповіщення про рекомендовані фільми та подяки від друзів"
+            enableVibration(true)
+        }
+
+        val theatricalChannel = NotificationChannel(
+            CHANNEL_ID_RELEASE_THEATRICAL,
+            "Прем'єри в кіно",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Нагадування про вихід фільмів у кінопрокат"
+            enableVibration(true)
+        }
+
+        val digitalChannel = NotificationChannel(
+            CHANNEL_ID_RELEASE_DIGITAL,
+            "Цифрові релізи",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Нагадування про появу фільмів у цифровому релізі"
+            enableVibration(true)
+        }
+
         manager.createNotificationChannel(loudChannel)
         manager.createNotificationChannel(silentChannel)
+        manager.createNotificationChannel(socialChannel)
+        manager.createNotificationChannel(theatricalChannel)
+        manager.createNotificationChannel(digitalChannel)
     }
 
     fun saveDndConfig(context: Context, prefs: UserPreferences) {
@@ -313,6 +354,90 @@ object NotificationHelper {
                 LogSource.APP,
                 "Сповіщення (${if (useSilentChannel) "тихе" else "зі звуком"}): ${item.senderName} — ${item.titleUk}"
             )
+        }
+    }
+
+    fun sendTestNotification(
+        context: Context,
+        type: TestNotificationType,
+        sampleFilm: FilmEntity? = null
+    ): Boolean {
+        if (!areNotificationsEffectivelyEnabled(context)) {
+            AppLogger.warn(LogSource.APP, "Тестове сповіщення [${type.labelUk}] заблоковано: немає системного дозволу")
+            return false
+        }
+
+        ensureChannels(context)
+
+        val fallbackTitle = when (type) {
+            TestNotificationType.RECOMMENDED -> "Дюна: Частина друга"
+            TestNotificationType.THANKED -> "Інтерстеллар"
+            TestNotificationType.THEATRICAL_RELEASE -> "Гаррі Поттер (2026)"
+            TestNotificationType.DIGITAL_RELEASE -> "Дюна: Частина друга"
+        }
+        val filmTitle = sampleFilm?.titleUk?.takeIf { it.isNotBlank() } ?: fallbackTitle
+
+        val (channelId, notifTitle, notifBody) = when (type) {
+            TestNotificationType.RECOMMENDED -> Triple(
+                CHANNEL_ID_SOCIAL,
+                "Нова рекомендація",
+                "Вам порекомендували фільм «$filmTitle»"
+            )
+            TestNotificationType.THANKED -> Triple(
+                CHANNEL_ID_SOCIAL,
+                "Подяка за рекомендацію",
+                "Вашу рекомендацію фільму «$filmTitle» оцінили та подякували"
+            )
+            TestNotificationType.THEATRICAL_RELEASE -> Triple(
+                CHANNEL_ID_RELEASE_THEATRICAL,
+                "Прем'єра в кіно",
+                "Фільм «$filmTitle» вийшов у прокат"
+            )
+            TestNotificationType.DIGITAL_RELEASE -> Triple(
+                CHANNEL_ID_RELEASE_DIGITAL,
+                "Цифровий реліз",
+                "Фільм «$filmTitle» вже доступний у цифровому релізі"
+            )
+        }
+
+        val intent = if (sampleFilm != null) {
+            val typeSeg = if (sampleFilm.mediaType.equals("tv", ignoreCase = true)) "tv" else "movie"
+            Intent(Intent.ACTION_VIEW, Uri.parse("kinoteka://$typeSeg/${sampleFilm.tmdbId}"), context, MainActivity::class.java)
+        } else {
+            Intent(context, MainActivity::class.java)
+        }.apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+
+        val uniqueId = ((System.currentTimeMillis() % 100_000L).toInt() * 10) + 9000 + type.ordinal
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            uniqueId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.drawable.ic_notification_k)
+            .setContentTitle(notifTitle)
+            .setContentText(notifBody)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(notifBody))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        return runCatching {
+            NotificationManagerCompat.from(context).notify(uniqueId, notification)
+            AppLogger.info(
+                LogSource.APP,
+                "Тестове сповіщення [${type.labelUk}]: $notifTitle — $notifBody"
+            )
+            true
+        }.getOrElse { err ->
+            AppLogger.error(LogSource.APP, "Помилка тестового сповіщення [${type.labelUk}]: ${err.message}")
+            false
         }
     }
 }

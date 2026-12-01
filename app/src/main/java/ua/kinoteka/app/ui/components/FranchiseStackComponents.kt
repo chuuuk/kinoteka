@@ -93,6 +93,7 @@ fun LibraryListStackCard(
     onToggleWatched: (film: FilmEntity) -> Unit,
     onGenreClick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onToggleFavorite: (film: FilmEntity) -> Unit = {},
     isEditMode: Boolean = false,
     selectedFilmIds: Set<String> = emptySet(),
     onToggleSelectFilm: (FilmEntity) -> Unit = {}
@@ -289,6 +290,7 @@ fun LibraryListStackCard(
                         },
                         onLongClick = { onFilmLongClick(film) },
                         onToggleWatched = { onToggleWatched(film) },
+                        onToggleFavorite = { onToggleFavorite(film) },
                         onGenreClick = onGenreClick
                     )
                 }

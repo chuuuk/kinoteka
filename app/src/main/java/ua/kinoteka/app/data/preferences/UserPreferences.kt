@@ -23,6 +23,7 @@ data class UserPreferences(
     val tabOrder: List<String> = BuiltInTabs.defaultOrder,
     val mainTabId: String = BuiltInTabs.WATCHLIST_ID,
     val hiddenBuiltInTabs: Set<String> = emptySet(),
+    val builtInTabTitles: Map<String, String> = emptyMap(),
     val showWhereToWatchButton: Boolean = false,
     val dndEnabled: Boolean = false,
     val dndStartHour: Int = DEFAULT_DND_START_HOUR,
@@ -46,6 +47,7 @@ data class UserPreferences(
             showWhereToWatchButton ||
             mainTabId != BuiltInTabs.WATCHLIST_ID ||
             hiddenBuiltInTabs.isNotEmpty() ||
+            builtInTabTitles.isNotEmpty() ||
             tabOrder != BuiltInTabs.defaultOrder ||
             dndEnabled ||
             !releaseNotificationsEnabled ||

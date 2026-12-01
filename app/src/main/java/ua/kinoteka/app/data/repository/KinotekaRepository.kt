@@ -1027,9 +1027,70 @@ class KinotekaRepository(
             isRewatch = if (newWatched) film.isRewatch else false,
             updatedAt = System.currentTimeMillis()
         )
+        if (updated.isPersonal) {
+            syncMergeMutex.withLock {
+                personalFilmsCache = personalFilmsCache + (updated.id to updated)
+            }
+        }
         filmDao.upsert(updated)
         syncFilmToCloudDestinations(updated)
         return updated
+    }
+
+    suspend fun toggleFavorite(film: FilmEntity): FilmEntity {
+        val updated = film.copy(
+            isFavorite = !film.isFavorite,
+            updatedAt = System.currentTimeMillis()
+        )
+        if (updated.isPersonal) {
+            syncMergeMutex.withLock {
+                personalFilmsCache = personalFilmsCache + (updated.id to updated)
+            }
+        }
+        filmDao.upsert(updated)
+        syncFilmToCloudDestinations(updated)
+        return updated
+    }
+
+    suspend fun setFilmsWatchedBatch(films: List<FilmEntity>, watched: Boolean) {
+        if (films.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val updatedList = films.map { film ->
+            film.copy(
+                isWatched = watched,
+                isRewatch = if (watched) film.isRewatch else false,
+                updatedAt = now
+            )
+        }
+        val sharedNames = customListDao.getAllListsOnce().filter { it.isShared }.map { it.name }.toSet()
+        syncMergeMutex.withLock {
+            val personalUpdates = updatedList.filter { it.isPersonal }.associateBy { it.id }
+            if (personalUpdates.isNotEmpty()) {
+                personalFilmsCache = personalFilmsCache + personalUpdates
+            }
+        }
+        filmDao.upsertAll(updatedList)
+        firebaseManager.pushFilmsBatch(updatedList, sharedNames)
+    }
+
+    suspend fun addFilmsToListBatch(films: List<FilmEntity>, listName: String) {
+        val trimmed = listName.trim()
+        if (films.isEmpty() || trimmed.isBlank()) return
+        ensureCustomListExists(trimmed)
+        val now = System.currentTimeMillis()
+        val updatedList = films.map { film ->
+            val merged = (film.customLists + trimmed).distinct()
+            film.copy(customLists = merged, updatedAt = now)
+        }
+        val sharedNames = customListDao.getAllListsOnce().filter { it.isShared }.map { it.name }.toSet()
+        syncMergeMutex.withLock {
+            val personalUpdates = updatedList.filter { it.isPersonal }.associateBy { it.id }
+            if (personalUpdates.isNotEmpty()) {
+                personalFilmsCache = personalFilmsCache + personalUpdates
+            }
+        }
+        filmDao.upsertAll(updatedList)
+        firebaseManager.pushFilmsBatch(updatedList, sharedNames)
     }
 
     suspend fun restoreFilm(film: FilmEntity) {

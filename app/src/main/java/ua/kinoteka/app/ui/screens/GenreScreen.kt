@@ -183,6 +183,7 @@ fun GenreScreen(
                                 onClick = { onOpenFilmDetail(index, false) },
                                 onLongClick = { quickPreviewFilmId = film.id },
                                 onToggleWatched = { handleToggleWatched(film) },
+                                onToggleFavorite = { viewModel.toggleFavorite(film.id) },
                                 onGenreClick = { tapped ->
                                     if (!tapped.equals(genreName, ignoreCase = true)) {
                                         onOpenGenre(tapped)
@@ -216,6 +217,7 @@ fun GenreScreen(
                                 onClick = { onOpenFilmDetail(index, false) },
                                 onLongClick = { quickPreviewFilmId = film.id },
                                 onToggleWatched = { handleToggleWatched(film) },
+                                onToggleFavorite = { viewModel.toggleFavorite(film.id) },
                                 modifier = Modifier.animateItem(
                                     fadeInSpec = itemFadeInSpec,
                                     fadeOutSpec = itemFadeOutSpec,

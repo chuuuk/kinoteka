@@ -1,7 +1,11 @@
 package ua.kinoteka.app.ui.screens
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
@@ -30,7 +34,9 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -68,15 +74,20 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ua.kinoteka.app.BuildConfig
+import ua.kinoteka.app.data.local.FilmEntity
 import ua.kinoteka.app.data.remote.StreamingSearchResult
 import ua.kinoteka.app.util.AppLogger
 import ua.kinoteka.app.util.LogLevel
+import ua.kinoteka.app.util.NotificationHelper
+import ua.kinoteka.app.util.TestNotificationType
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EngineeringScreen(
+    libraryFilms: List<FilmEntity> = emptyList(),
     onBack: () -> Unit,
     onTestGemini: suspend () -> Result<String>,
     onSearchStreaming: suspend (titleUk: String, originalTitle: String?, year: Int?) -> List<StreamingSearchResult>
@@ -102,6 +113,27 @@ fun EngineeringScreen(
     var testYear by remember { mutableStateOf("2021") }
     var isSearchingStreaming by remember { mutableStateOf(false) }
     var streamingResults by remember { mutableStateOf<List<StreamingSearchResult>>(emptyList()) }
+
+    // Multi-type test notifications generator state
+    var showTestNotificationsDialog by remember { mutableStateOf(false) }
+    var isSendingAllNotifications by remember { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            showTestNotificationsDialog = true
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar("Дозвіл на сповіщення не надано — увімкніть його в налаштуваннях Android")
+            }
+        }
+    }
+
+    fun pickSampleFilmFor(index: Int): FilmEntity? {
+        if (libraryFilms.isEmpty()) return null
+        return libraryFilms[index % libraryFilms.size]
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -144,7 +176,13 @@ fun EngineeringScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "v1.1.6\n" +
+                    text = "v1.1.7\n" +
+                        "• Додано кнопку «Бажане» (вогник) у єдиному пласкому Material 3 стилі на картках «Полиці», «Списку» (ліворуч від ока з плавним загасанням та періодичним прокручуванням довгих назв) та на екрані деталей фільму з миттєвою синхронізацією у Firebase.\n" +
+                        "• Повернуто швидкий перегляд картки за довгим натисканням на фільм; режим масового виділення перенесено в пункт «Редагувати» меню вкладки з кнопкою «Перейменувати» прямо в активній панелі та пакетними діями (переглянуто / у список / видалити).\n" +
+                        "• Усунуто блимання вкладок під час перемикання: стабілізовано підсвітку активної вкладки при програмному скролі HorizontalPager і прибрано зайве перезапускання прокрутки при зміні лічильників.\n" +
+                        "• Додано центровані посилання автора (LinkedIn та GitHub із векторними логотипами) у розділі «Про застосунок».\n" +
+                        "• Додано генератор тестових системних сповіщень («Тест сповіщень») в Інженерному меню для всіх 4 сценаріїв + пакетний запуск «Усі по черзі».\n\n" +
+                        "v1.1.6\n" +
                         "• Виправлено конфлікт жестів вкладок: довгий тап по вкладці більше ніколи не вмикає режим групового вибору фільмів — він запускає перетягування вкладки або відкриває меню дій вкладки, а режим вибору фільмів активується виключно довгим тапом по картці фільму.\n" +
                         "• Повністю перероблено перетягування вкладок: блокування скролу LazyRow під час перетягування, плавне підняття вкладки (scale 1.04x, zIndex), точна компенсація зміщення при обміні місцями, плавний автоскрол біля лівого/правого краю (з урахуванням кнопок «+» та Gemini) і миттєве збереження порядку без відкату.\n" +
                         "• Оновлено OTA-перевірку на GitHub Releases API із семантичним порівнянням версій та коректним запитом дозволу встановлення пакетів (REQUEST_INSTALL_PACKAGES).\n\n" +
@@ -548,6 +586,67 @@ fun EngineeringScreen(
                         )
                     }
                 }
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+
+                Text(
+                    text = "Тест сповіщень",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Надсилає реальні системні сповіщення Android для перевірки рекомендацій, подяк та релізів.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedButton(
+                    onClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            !NotificationHelper.hasNotificationPermission(context)
+                        ) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else if (!NotificationHelper.areNotificationsEffectivelyEnabled(context)) {
+                            scope.launch {
+                                snackbarHostState.showSnackbar("Сповіщення вимкнено в системних налаштуваннях Android")
+                            }
+                            NotificationHelper.openNotificationSettings(context)
+                        } else {
+                            showTestNotificationsDialog = true
+                        }
+                    },
+                    enabled = !isSendingAllNotifications,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isSendingAllNotifications) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Надсилання сповіщень...")
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsActive,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Тест сповіщень",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
             }
 
             // 3. Логи (collapsed by default)
@@ -625,6 +724,114 @@ fun EngineeringScreen(
                 }
             }
         }
+    }
+
+    if (showTestNotificationsDialog) {
+        AlertDialog(
+            onDismissRequest = { showTestNotificationsDialog = false },
+            shape = RoundedCornerShape(18.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = {
+                Text(
+                    text = "Тест сповіщень",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Оберіть тип сповіщення для перевірки у шторці Android:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TestNotificationType.entries.forEachIndexed { idx, type ->
+                        val itemShape = RoundedCornerShape(12.dp)
+                        Surface(
+                            shape = itemShape,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(itemShape)
+                                .clickable {
+                                    showTestNotificationsDialog = false
+                                    val sent = NotificationHelper.sendTestNotification(
+                                        context = context,
+                                        type = type,
+                                        sampleFilm = pickSampleFilmFor(idx)
+                                    )
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            if (sent) "Надіслано: ${type.labelUk}"
+                                            else "Не вдалося надіслати сповіщення"
+                                        )
+                                    }
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = type.labelUk,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showTestNotificationsDialog = false
+                        if (isSendingAllNotifications) return@Button
+                        isSendingAllNotifications = true
+                        scope.launch {
+                            var sentCount = 0
+                            TestNotificationType.entries.forEachIndexed { idx, type ->
+                                if (NotificationHelper.sendTestNotification(
+                                        context = context,
+                                        type = type,
+                                        sampleFilm = pickSampleFilmFor(idx)
+                                    )
+                                ) {
+                                    sentCount++
+                                }
+                                if (idx < TestNotificationType.entries.lastIndex) {
+                                    delay(700L)
+                                }
+                            }
+                            isSendingAllNotifications = false
+                            snackbarHostState.showSnackbar("Надіслано тестових сповіщень: $sentCount")
+                        }
+                    },
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Усі по черзі")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTestNotificationsDialog = false }) {
+                    Text("Закрити")
+                }
+            }
+        )
     }
 }
 

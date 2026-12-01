@@ -341,7 +341,8 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
             val entity = customByName[tabId]
             LibraryTab(
                 id = tabId,
-                title = BuiltInTabs.labelFor(tabId),
+                title = prefs.builtInTabTitles[tabId]?.takeIf { it.isNotBlank() }
+                    ?: BuiltInTabs.labelFor(tabId),
                 isBuiltIn = BuiltInTabs.isBuiltIn(tabId),
                 isShared = entity?.isShared ?: false,
                 sharedWithUids = entity?.sharedWithUids.orEmpty(),
@@ -349,7 +350,9 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                 isMain = tabId == resolvedMainTabId
             )
         }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val orderedCustomLists: StateFlow<List<CustomListEntity>> = combine(
         preferences,
@@ -1075,6 +1078,38 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         }
     }
 
+    fun toggleFavorite(filmId: String) {
+        val target = allFilms.value.firstOrNull { it.id == filmId }
+            ?: _transientFilm.value?.takeIf { it.id == filmId }
+            ?: return
+        toggleFavorite(target)
+    }
+
+    fun toggleFavorite(film: FilmEntity) {
+        val transient = _transientFilm.value
+        if (transient != null && transient.id == film.id) {
+            _transientFilm.value = transient.copy(isFavorite = !transient.isFavorite)
+            return
+        }
+        viewModelScope.launch {
+            repository.toggleFavorite(film)
+        }
+    }
+
+    fun setFilmsWatchedBatch(films: List<FilmEntity>, watched: Boolean) {
+        if (films.isEmpty()) return
+        viewModelScope.launch {
+            repository.setFilmsWatchedBatch(films, watched)
+        }
+    }
+
+    fun addFilmsToListBatch(films: List<FilmEntity>, listName: String) {
+        if (films.isEmpty() || listName.isBlank()) return
+        viewModelScope.launch {
+            repository.addFilmsToListBatch(films, listName)
+        }
+    }
+
     fun restoreFilm(film: FilmEntity) {
         viewModelScope.launch {
             repository.restoreFilm(film)
@@ -1339,6 +1374,22 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         }
     }
 
+    fun renameTab(tab: LibraryTab, newName: String, onDone: (Result<Unit>) -> Unit = {}) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) {
+            onDone(Result.failure(IllegalArgumentException("Введіть назву вкладки")))
+            return
+        }
+        if (tab.isBuiltIn) {
+            viewModelScope.launch {
+                repository.preferencesRepository.setBuiltInTabTitle(tab.id, trimmed)
+                onDone(Result.success(Unit))
+            }
+        } else {
+            renameCustomList(tab.id, trimmed, onDone)
+        }
+    }
+
     fun renameCustomList(oldName: String, newName: String, onDone: (Result<Unit>) -> Unit = {}) {
         viewModelScope.launch {
             val res = repository.renameCustomList(oldName, newName)
@@ -1456,6 +1507,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                     tabOrder = BuiltInTabs.defaultOrder,
                     mainTabId = BuiltInTabs.WATCHLIST_ID,
                     hiddenBuiltInTabs = emptySet(),
+                    builtInTabTitles = emptyMap(),
                     showWhereToWatchButton = false,
                     dndEnabled = false,
                     releaseNotificationsEnabled = true,

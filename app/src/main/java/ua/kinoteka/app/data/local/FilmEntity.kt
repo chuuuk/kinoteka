@@ -28,6 +28,7 @@ data class FilmEntity(
     val trailerKey: String?,
     val isWatched: Boolean,
     val isRewatch: Boolean,
+    val isFavorite: Boolean = false,
     val customLists: List<String>,
     val addedBy: String,
     val addedByUid: String = "",

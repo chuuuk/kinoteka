@@ -575,6 +575,7 @@ class FirebaseManager(private val context: Context) {
             trailerKey = doc.getString("trailerKey"),
             isWatched = doc.getBoolean("isWatched") ?: false,
             isRewatch = doc.getBoolean("isRewatch") ?: false,
+            isFavorite = doc.getBoolean("isFavorite") ?: false,
             customLists = customLists,
             addedBy = doc.getString("addedByName")?.takeIf { it.isNotBlank() }
                 ?: doc.getString("addedBy")
@@ -611,6 +612,7 @@ class FirebaseManager(private val context: Context) {
         "trailerKey" to film.trailerKey,
         "isWatched" to film.isWatched,
         "isRewatch" to film.isRewatch,
+        "isFavorite" to film.isFavorite,
         "customLists" to film.customLists,
         "addedBy" to film.addedBy,
         "addedByName" to film.addedBy,

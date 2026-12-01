@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -244,6 +245,89 @@ fun EyeToggleButton(
         Icon(
             imageVector = if (isWatched) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
             contentDescription = if (isWatched) "Переглянуто" else "Подивитись",
+            tint = contentColor,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+val FavoriteFlameAccent = Color(0xFFF97316)
+
+/**
+ * «Бажане» (Favorite / Flame) circular toggle button matching [EyeToggleButton]'s flat Material 3 style.
+ */
+@Composable
+fun FavoriteFlameButton(
+    isFavorite: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    overlayStyle: Boolean = false
+) {
+    val haptics = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.92f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "flamePressScale"
+    )
+    val colorSpec = remember { tween<Color>(durationMillis = 200, easing = FastOutSlowInEasing) }
+
+    val containerColor by animateColorAsState(
+        targetValue = when {
+            overlayStyle && isFavorite -> Color(0xD81C1917)
+            overlayStyle -> Color.Black.copy(alpha = 0.56f)
+            isFavorite -> FavoriteFlameAccent.copy(alpha = 0.16f)
+            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        animationSpec = colorSpec,
+        label = "flameBg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = when {
+            isFavorite -> FavoriteFlameAccent
+            overlayStyle -> Color.White.copy(alpha = 0.72f)
+            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+        },
+        animationSpec = colorSpec,
+        label = "flameTint"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            overlayStyle && isFavorite -> FavoriteFlameAccent.copy(alpha = 0.65f)
+            isFavorite -> FavoriteFlameAccent.copy(alpha = 0.42f)
+            else -> MaterialTheme.colorScheme.outlineVariant
+        },
+        animationSpec = colorSpec,
+        label = "flameBorder"
+    )
+
+    Box(
+        modifier = modifier
+            .size(34.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clip(CircleShape)
+            .background(containerColor)
+            .then(
+                if (!overlayStyle || isFavorite) {
+                    Modifier.border(1.dp, borderColor, CircleShape)
+                } else Modifier
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current
+            ) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                onToggle()
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.LocalFireDepartment,
+            contentDescription = if (isFavorite) "У бажаному" else "Додати до бажаного",
             tint = contentColor,
             modifier = Modifier.size(18.dp)
         )

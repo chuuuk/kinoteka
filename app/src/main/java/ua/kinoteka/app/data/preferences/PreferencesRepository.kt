@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
+import org.json.JSONObject
 import ua.kinoteka.app.data.model.BuiltInTabs
 import ua.kinoteka.app.data.model.ColorPalette
 import ua.kinoteka.app.data.model.FirebaseCustomConfig
@@ -40,6 +41,7 @@ class PreferencesRepository(private val context: Context) {
         val TAB_ORDER = stringPreferencesKey("tab_order_json")
         val MAIN_TAB_ID = stringPreferencesKey("main_tab_id")
         val HIDDEN_BUILTIN_TABS = stringPreferencesKey("hidden_builtin_tabs_json")
+        val BUILTIN_TAB_TITLES = stringPreferencesKey("builtin_tab_titles_json")
         val SHOW_WHERE_TO_WATCH = booleanPreferencesKey("show_where_to_watch_button")
         val DND_ENABLED = booleanPreferencesKey("dnd_enabled")
         val DND_START_HOUR = intPreferencesKey("dnd_start_hour")
@@ -80,6 +82,25 @@ class PreferencesRepository(private val context: Context) {
             emptySet()
         }
 
+        val builtInTitlesRaw = prefs[Keys.BUILTIN_TAB_TITLES]
+        val builtInTabTitles = if (!builtInTitlesRaw.isNullOrBlank()) {
+            runCatching {
+                val obj = JSONObject(builtInTitlesRaw)
+                val map = linkedMapOf<String, String>()
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optString(k).trim()
+                    if (BuiltInTabs.isBuiltIn(k) && v.isNotBlank()) {
+                        map[k] = v
+                    }
+                }
+                map
+            }.getOrDefault(emptyMap())
+        } else {
+            emptyMap()
+        }
+
         val resolved = UserPreferences(
             displayName = prefs[Keys.DISPLAY_NAME] ?: "",
             themeMode = ThemeMode.fromKey(prefs[Keys.THEME_MODE]),
@@ -95,6 +116,7 @@ class PreferencesRepository(private val context: Context) {
             tabOrder = tabOrder,
             mainTabId = prefs[Keys.MAIN_TAB_ID]?.takeIf { it.isNotBlank() } ?: BuiltInTabs.WATCHLIST_ID,
             hiddenBuiltInTabs = hiddenBuiltInTabs,
+            builtInTabTitles = builtInTabTitles,
             showWhereToWatchButton = prefs[Keys.SHOW_WHERE_TO_WATCH] ?: false,
             dndEnabled = prefs[Keys.DND_ENABLED] ?: false,
             dndStartHour = (prefs[Keys.DND_START_HOUR] ?: UserPreferences.DEFAULT_DND_START_HOUR).coerceIn(0, 23),
@@ -155,6 +177,22 @@ class PreferencesRepository(private val context: Context) {
         val arr = JSONArray()
         hidden.filter { BuiltInTabs.isBuiltIn(it) }.forEach { arr.put(it) }
         context.dataStore.edit { it[Keys.HIDDEN_BUILTIN_TABS] = arr.toString() }
+    }
+
+    suspend fun setBuiltInTabTitle(tabId: String, newTitle: String) {
+        if (!BuiltInTabs.isBuiltIn(tabId)) return
+        val trimmed = newTitle.trim()
+        context.dataStore.edit { prefs ->
+            val currentObj = runCatching {
+                JSONObject(prefs[Keys.BUILTIN_TAB_TITLES] ?: "{}")
+            }.getOrDefault(JSONObject())
+            if (trimmed.isBlank() || trimmed == BuiltInTabs.labelFor(tabId)) {
+                currentObj.remove(tabId)
+            } else {
+                currentObj.put(tabId, trimmed)
+            }
+            prefs[Keys.BUILTIN_TAB_TITLES] = currentObj.toString()
+        }
     }
 
     suspend fun setShowWhereToWatchButton(enabled: Boolean) {
@@ -230,6 +268,7 @@ class PreferencesRepository(private val context: Context) {
             it[Keys.TAB_ORDER] = defaultTabArr.toString()
             it[Keys.MAIN_TAB_ID] = BuiltInTabs.WATCHLIST_ID
             it[Keys.HIDDEN_BUILTIN_TABS] = "[]"
+            it[Keys.BUILTIN_TAB_TITLES] = "{}"
             it[Keys.SHOW_WHERE_TO_WATCH] = false
             it[Keys.DND_ENABLED] = false
             it[Keys.DND_START_HOUR] = UserPreferences.DEFAULT_DND_START_HOUR

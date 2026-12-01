@@ -379,7 +379,9 @@ private fun KinotekaNavHost(
             }
 
             composable(Routes.ENGINEERING) {
+                val libraryFilms by viewModel.allFilms.collectAsState()
                 EngineeringScreen(
+                    libraryFilms = libraryFilms,
                     onBack = { navController.popBackStack() },
                     onTestGemini = { viewModel.testGeminiConnection() },
                     onSearchStreaming = { titleUk, originalTitle, year ->

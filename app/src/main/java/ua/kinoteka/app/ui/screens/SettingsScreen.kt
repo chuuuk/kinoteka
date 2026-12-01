@@ -111,13 +111,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -238,6 +243,7 @@ fun SettingsScreen(
     var notificationsExpanded by remember { mutableStateOf(false) }
     var libraryExpanded by remember { mutableStateOf(false) }
     var apiKeysExpanded by remember { mutableStateOf(false) }
+    var aboutExpanded by remember { mutableStateOf(false) }
 
     var editingDndTimeTarget by remember { mutableStateOf<String?>(null) } // "start" or "end"
     var isBackupBusy by remember { mutableStateOf(false) }
@@ -1256,6 +1262,21 @@ fun SettingsScreen(
                 }
             }
 
+            // Collapsible «Про застосунок» section with concise overview and centered author links
+            SettingsAccordionCard(
+                title = "Про застосунок",
+                subtitle = "Кінотека • Версія ${BuildConfig.APP_VERSION_NAME}",
+                expanded = aboutExpanded,
+                onToggle = { aboutExpanded = !aboutExpanded }
+            ) {
+                Text(
+                    text = "Кінотека — персональна бібліотека фільмів, серіалів та мультфільмів із хмарною синхронізацією Firebase, спільними добірками з друзями, стеками франшиз та нагадуваннями про прем'єри.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                AuthorLinksRow()
+            }
+
             // Unified global «↺ Скинути налаштування» button (with confirmation dialog; preserves Firestore library, custom lists & API keys)
             OutlinedButton(
                 onClick = { showResetAllSettingsDialog = true },
@@ -1788,6 +1809,166 @@ private fun AppDescriptionBottomSheet(
                 text = "Шукайте стрічки в IMDb прямо з головного екрана, діліться скриншотами чи посиланнями для швидкого розпізнавання, а також користуйтеся ШІ-помічником Gemini для наповнення та автосортування списків.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            AuthorLinksRow()
+        }
+    }
+}
+
+private val LinkedInBadgeIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "LinkedInBadge",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            fill = SolidColor(Color.Black),
+            pathFillType = PathFillType.EvenOdd
+        ) {
+            // Outer rounded LinkedIn square
+            moveTo(19f, 3f)
+            curveTo(20.1f, 3f, 21f, 3.9f, 21f, 5f)
+            verticalLineTo(19f)
+            curveTo(21f, 20.1f, 20.1f, 21f, 19f, 21f)
+            horizontalLineTo(5f)
+            curveTo(3.9f, 21f, 3f, 20.1f, 3f, 19f)
+            verticalLineTo(5f)
+            curveTo(3f, 3.9f, 3.9f, 3f, 5f, 3f)
+            close()
+            // "i" dot cutout
+            moveTo(7.75f, 6.9f)
+            curveTo(7.0f, 6.9f, 6.45f, 7.45f, 6.45f, 8.15f)
+            curveTo(6.45f, 8.85f, 7.0f, 9.4f, 7.75f, 9.4f)
+            curveTo(8.5f, 9.4f, 9.05f, 8.85f, 9.05f, 8.15f)
+            curveTo(9.05f, 7.45f, 8.5f, 6.9f, 7.75f, 6.9f)
+            close()
+            // "i" stem cutout
+            moveTo(6.6f, 10.5f)
+            horizontalLineTo(8.9f)
+            verticalLineTo(17.5f)
+            horizontalLineTo(6.6f)
+            close()
+            // "n" glyph cutout
+            moveTo(10.7f, 10.5f)
+            horizontalLineTo(12.9f)
+            verticalLineTo(11.5f)
+            curveTo(13.35f, 10.8f, 14.2f, 10.3f, 15.35f, 10.3f)
+            curveTo(17.15f, 10.3f, 18.1f, 11.4f, 18.1f, 13.45f)
+            verticalLineTo(17.5f)
+            horizontalLineTo(15.8f)
+            verticalLineTo(13.9f)
+            curveTo(15.8f, 12.8f, 15.35f, 12.2f, 14.4f, 12.2f)
+            curveTo(13.45f, 12.2f, 13.0f, 12.85f, 13.0f, 13.9f)
+            verticalLineTo(17.5f)
+            horizontalLineTo(10.7f)
+            close()
+        }
+    }.build()
+}
+
+private val GitHubMarkIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "GitHubMark",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(12f, 2f)
+            curveTo(6.48f, 2f, 2f, 6.58f, 2f, 12.26f)
+            curveTo(2f, 16.79f, 4.87f, 20.63f, 8.84f, 21.99f)
+            curveTo(9.34f, 22.08f, 9.52f, 21.77f, 9.52f, 21.5f)
+            curveTo(9.52f, 21.26f, 9.51f, 20.61f, 9.51f, 19.76f)
+            curveTo(6.73f, 20.37f, 6.14f, 18.39f, 6.14f, 18.39f)
+            curveTo(5.68f, 17.21f, 5.03f, 16.9f, 5.03f, 16.9f)
+            curveTo(4.12f, 16.27f, 5.1f, 16.28f, 5.1f, 16.28f)
+            curveTo(6.1f, 16.35f, 6.63f, 17.34f, 6.63f, 17.34f)
+            curveTo(7.52f, 18.91f, 8.97f, 18.46f, 9.54f, 18.2f)
+            curveTo(9.63f, 17.54f, 9.89f, 17.09f, 10.17f, 16.84f)
+            curveTo(7.95f, 16.58f, 5.62f, 15.7f, 5.62f, 11.78f)
+            curveTo(5.62f, 10.66f, 6.01f, 9.75f, 6.65f, 9.03f)
+            curveTo(6.55f, 8.77f, 6.2f, 7.72f, 6.75f, 6.31f)
+            curveTo(6.75f, 6.31f, 7.59f, 6.03f, 9.5f, 7.36f)
+            curveTo(10.3f, 7.13f, 11.15f, 7.02f, 12f, 7.02f)
+            curveTo(12.85f, 7.02f, 13.7f, 7.13f, 14.5f, 7.36f)
+            curveTo(16.41f, 6.03f, 17.25f, 6.31f, 17.25f, 6.31f)
+            curveTo(17.8f, 7.72f, 17.45f, 8.77f, 17.35f, 9.03f)
+            curveTo(17.99f, 9.75f, 18.38f, 10.66f, 18.38f, 11.78f)
+            curveTo(18.38f, 15.71f, 16.04f, 16.58f, 13.82f, 16.83f)
+            curveTo(14.18f, 17.15f, 14.5f, 17.78f, 14.5f, 18.75f)
+            curveTo(14.5f, 20.13f, 14.49f, 21.24f, 14.49f, 21.5f)
+            curveTo(14.49f, 21.77f, 14.67f, 22.09f, 15.18f, 21.99f)
+            curveTo(19.14f, 20.63f, 22f, 16.79f, 22f, 12.26f)
+            curveTo(22f, 6.58f, 17.52f, 2f, 12f, 2f)
+            close()
+        }
+    }.build()
+}
+
+@Composable
+private fun AuthorLinksRow(modifier: Modifier = Modifier) {
+    val uriHandler = LocalUriHandler.current
+    val linkShape = RoundedCornerShape(8.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(linkShape)
+                .clickable {
+                    runCatching { uriHandler.openUri("https://www.linkedin.com/in/overchuk") }
+                }
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = LinkedInBadgeIcon,
+                contentDescription = "LinkedIn",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = "LinkedIn",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        Text(
+            text = "  •  ",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+        )
+        Row(
+            modifier = Modifier
+                .clip(linkShape)
+                .clickable {
+                    runCatching { uriHandler.openUri("https://github.com/chuuuk") }
+                }
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = GitHubMarkIcon,
+                contentDescription = "GitHub",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = "GitHub",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.primary
             )
         }
     }

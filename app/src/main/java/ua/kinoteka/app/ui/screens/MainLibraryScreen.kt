@@ -64,9 +64,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DriveFileMove
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
@@ -74,6 +78,7 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -266,13 +271,6 @@ fun MainLibraryScreen(
         selectedFilmIds = emptySet()
     }
 
-    fun enterMultiSelectWithFilm(filmId: String) {
-        focusManager.clearFocus()
-        keyboardController?.hide()
-        isEditMode = true
-        selectedFilmIds = selectedFilmIds + filmId
-    }
-
     fun toggleFilmSelection(filmId: String) {
         selectedFilmIds = if (selectedFilmIds.contains(filmId)) {
             selectedFilmIds - filmId
@@ -285,10 +283,15 @@ fun MainLibraryScreen(
         exitEditMode()
     }
 
-    // Single source of truth for active tab pill highlight: directly tracks pagerState.targetPage
-    // (falling back to currentPage) to eliminate any 1-frame gray flicker mid-swipe.
+    // Single source of truth for active tab pill highlight:
+    // During programmatic tab switches, lock highlight immediately to programmaticTargetTabId
+    // so intermediate pages never flash during HorizontalPager.animateScrollToPage.
     val activeTabIdForHighlight by remember(tabs, pagerState) {
         derivedStateOf {
+            val programmatic = programmaticTargetTabId
+            if (programmatic != null && tabs.any { it.id == programmatic }) {
+                return@derivedStateOf programmatic
+            }
             val targetIdx = pagerState.targetPage.takeIf { it in tabs.indices }
                 ?: pagerState.currentPage.takeIf { it in tabs.indices }
                 ?: 0
@@ -333,12 +336,14 @@ fun MainLibraryScreen(
             }
     }
 
-    // Two-way sync: External selectedTabId / tab list changes (created, renamed, deleted, reordered) -> Pager
-    LaunchedEffect(selectedTabId, tabs, isDraggingTab) {
-        if (tabs.isEmpty() || isDraggingTab) return@LaunchedEffect
-        val targetIdx = tabs.indexOfFirst { it.id == selectedTabId }
+    val tabIdsKey = remember(tabs) { tabs.map { it.id } }
+
+    // Two-way sync: External selectedTabId / tab structure changes (created, renamed, deleted, reordered) -> Pager
+    LaunchedEffect(selectedTabId, tabIdsKey, isDraggingTab) {
+        if (latestTabs.isEmpty() || isDraggingTab) return@LaunchedEffect
+        val targetIdx = latestTabs.indexOfFirst { it.id == selectedTabId }
         if (targetIdx < 0) {
-            val fallbackTab = tabs.first()
+            val fallbackTab = latestTabs.first()
             programmaticTargetTabId = fallbackTab.id
             viewModel.selectTab(fallbackTab.id)
             try {
@@ -399,7 +404,8 @@ fun MainLibraryScreen(
     var showQuickCreateListDialog by remember { mutableStateOf(false) }
     var showGeminiAssistantSheet by remember { mutableStateOf(false) }
     var shareTargetTab by remember { mutableStateOf<LibraryTab?>(null) }
-    var renameTargetList by remember { mutableStateOf<String?>(null) }
+    var renameTargetTab by remember { mutableStateOf<LibraryTab?>(null) }
+    var showBatchMoveDialog by remember { mutableStateOf(false) }
     var deleteTargetTab by remember { mutableStateOf<LibraryTab?>(null) }
     var showRefreshListConfirm by remember { mutableStateOf(false) }
     var quickPreviewFilmId by remember { mutableStateOf<String?>(null) }
@@ -548,17 +554,22 @@ fun MainLibraryScreen(
                         label = "headerEditModeMorph"
                     ) { editing ->
                         if (editing) {
+                            val activeTab = tabs.firstOrNull { it.id == selectedTabId }
                             val currentTabFilmIds = remember(films) { films.map { it.id }.toSet() }
+                            val selectedFilms = remember(films, selectedFilmIds) {
+                                films.filter { selectedFilmIds.contains(it.id) }.distinctBy { it.id }
+                            }
                             val allSelected = currentTabFilmIds.isNotEmpty() &&
                                 currentTabFilmIds.all { selectedFilmIds.contains(it) }
-                            val selectedCount = selectedFilmIds.count { currentTabFilmIds.contains(it) }
+                            val selectedCount = selectedFilms.size
+                            val allSelectedWatched = selectedFilms.isNotEmpty() && selectedFilms.all { it.isWatched }
 
                             TopAppBar(
                                 navigationIcon = {
                                     IconButton(onClick = { exitEditMode() }) {
                                         Icon(
                                             imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Вийти з режиму редагування"
+                                            contentDescription = "Готово"
                                         )
                                     }
                                 },
@@ -584,34 +595,93 @@ fun MainLibraryScreen(
                                     scrolledContainerColor = Color.Transparent
                                 ),
                                 actions = {
-                                    TextButton(
-                                        onClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            selectedFilmIds = if (allSelected) emptySet() else currentTabFilmIds
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                                    ) {
-                                        Text(
-                                            text = if (allSelected) "Зняти виділення" else "Вибрати всі",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-
-                                    AnimatedVisibility(
-                                        visible = selectedCount > 0,
-                                        enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
-                                            scaleIn(initialScale = 0.85f, animationSpec = tween(220, easing = FastOutSlowInEasing)),
-                                        exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
-                                            scaleOut(targetScale = 0.85f, animationSpec = tween(180, easing = FastOutSlowInEasing))
-                                    ) {
+                                    if (selectedCount == 0) {
+                                        if (activeTab != null) {
+                                            TextButton(
+                                                onClick = { renameTargetTab = activeTab },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Edit,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    text = "Перейменувати",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
                                         TextButton(
                                             onClick = {
-                                                val toDelete = films
-                                                    .filter { selectedFilmIds.contains(it.id) }
-                                                    .distinctBy { it.id }
-                                                if (toDelete.isNotEmpty()) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                selectedFilmIds = if (allSelected) emptySet() else currentTabFilmIds
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = "Вибрати всі",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    } else {
+                                        if (activeTab != null) {
+                                            IconButton(onClick = { renameTargetTab = activeTab }) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Edit,
+                                                    contentDescription = "Перейменувати",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                val targetWatched = !allSelectedWatched
+                                                viewModel.setFilmsWatchedBatch(selectedFilms, targetWatched)
+                                                activeBanner = ActionBannerModel.Info(
+                                                    if (targetWatched) "Позначено переглянутими: ${selectedFilms.size}"
+                                                    else "Позначено непереглянутими: ${selectedFilms.size}"
+                                                )
+                                                exitEditMode()
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = if (allSelectedWatched) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                                contentDescription = if (allSelectedWatched) "Позначити непереглянутими" else "Позначити переглянутими",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (customLists.isNotEmpty()) {
+                                            IconButton(onClick = { showBatchMoveDialog = true }) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.DriveFileMove,
+                                                    contentDescription = "Додати у список",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                selectedFilmIds = if (allSelected) emptySet() else currentTabFilmIds
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.SelectAll,
+                                                contentDescription = if (allSelected) "Зняти виділення" else "Вибрати всі",
+                                                tint = if (allSelected) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                if (selectedFilms.isNotEmpty()) {
                                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                                     val savedIndex = if (prefs.viewMode == ViewMode.LIST) {
                                                         activeListState.firstVisibleItemIndex
@@ -624,10 +694,10 @@ fun MainLibraryScreen(
                                                         activeGridState.firstVisibleItemScrollOffset
                                                     }
                                                     lastDeletedScrollAnchor = savedIndex to savedOffset
-                                                    val remainingCount = (films.size - toDelete.size).coerceAtLeast(0)
-                                                    viewModel.deleteFilms(toDelete)
+                                                    val remainingCount = (films.size - selectedFilms.size).coerceAtLeast(0)
+                                                    viewModel.deleteFilms(selectedFilms)
                                                     exitEditMode()
-                                                    activeBanner = ActionBannerModel.Deleted(toDelete)
+                                                    activeBanner = ActionBannerModel.Deleted(selectedFilms)
                                                     scope.launch {
                                                         delay(40L)
                                                         if (remainingCount > 0) {
@@ -641,23 +711,12 @@ fun MainLibraryScreen(
                                                         }
                                                     }
                                                 }
-                                            },
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                            }
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Outlined.Delete,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(
-                                                text = "Видалити",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.error,
-                                                maxLines = 1,
-                                                softWrap = false
+                                                contentDescription = "Видалити",
+                                                tint = MaterialTheme.colorScheme.error
                                             )
                                         }
                                     }
@@ -954,7 +1013,19 @@ fun MainLibraryScreen(
                             viewModel.setMainTab(tab.id)
                             activeBanner = ActionBannerModel.Info("Головна вкладка: «${tab.title}»")
                         },
-                        onRenameCustomTab = { tab -> renameTargetList = tab.id },
+                        onEditTab = { tab ->
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                            closeNotificationsPopover()
+                            if (tab.id == selectedTabId) {
+                                isEditMode = true
+                                selectedFilmIds = emptySet()
+                            } else {
+                                pendingEditTabId = tab.id
+                                scrollToTabById(tab.id)
+                            }
+                        },
+                        onRenameTab = { tab -> renameTargetTab = tab },
                         onShareCustomTab = { tab -> shareTargetTab = tab },
                         onDeleteTab = { tab -> deleteTargetTab = tab },
                         onAddTabClick = { showQuickCreateListDialog = true },
@@ -1184,14 +1255,15 @@ fun MainLibraryScreen(
                                             when (displayItem) {
                                                 is LibraryDisplayItem.Single -> {
                                                     val filmItem = displayItem.film
+                                                    val pageInEdit = isEditMode && pageTab.id == selectedTabId
                                                     FilmListCard(
                                                         film = filmItem,
                                                         density = prefs.listDensity,
                                                         muted = pageIsCustomTab && filmItem.isWatched,
-                                                        isEditMode = isEditMode && pageTab.id == selectedTabId,
+                                                        isEditMode = pageInEdit,
                                                         isSelected = selectedFilmIds.contains(filmItem.id),
                                                         onClick = {
-                                                            if (isEditMode && pageTab.id == selectedTabId) {
+                                                            if (pageInEdit) {
                                                                 toggleFilmSelection(filmItem.id)
                                                             } else {
                                                                 onOpenFilmDetail(pageFilmIds, displayItem.flatIndex, false)
@@ -1199,9 +1271,14 @@ fun MainLibraryScreen(
                                                         },
                                                         onLongClick = {
                                                             closeNotificationsPopover()
-                                                            enterMultiSelectWithFilm(filmItem.id)
+                                                            if (pageInEdit) {
+                                                                toggleFilmSelection(filmItem.id)
+                                                            } else {
+                                                                quickPreviewFilmId = filmItem.id
+                                                            }
                                                         },
                                                         onToggleWatched = { handleToggleWatched(filmItem) },
+                                                        onToggleFavorite = { viewModel.toggleFavorite(filmItem.id) },
                                                         onGenreClick = onOpenGenre,
                                                         modifier = Modifier.animateItem(
                                                             fadeInSpec = itemFadeInSpec,
@@ -1226,9 +1303,14 @@ fun MainLibraryScreen(
                                                         },
                                                         onFilmLongClick = { f ->
                                                             closeNotificationsPopover()
-                                                            enterMultiSelectWithFilm(f.id)
+                                                            if (pageInEdit) {
+                                                                toggleFilmSelection(f.id)
+                                                            } else {
+                                                                quickPreviewFilmId = f.id
+                                                            }
                                                         },
                                                         onToggleWatched = { f -> handleToggleWatched(f) },
+                                                        onToggleFavorite = { f -> viewModel.toggleFavorite(f.id) },
                                                         onGenreClick = onOpenGenre,
                                                         isEditMode = pageInEdit,
                                                         selectedFilmIds = selectedFilmIds,
@@ -1389,9 +1471,14 @@ fun MainLibraryScreen(
                                                         },
                                                         onLongClick = {
                                                             closeNotificationsPopover()
-                                                            enterMultiSelectWithFilm(filmItem.id)
+                                                            if (pageInEdit) {
+                                                                toggleFilmSelection(filmItem.id)
+                                                            } else {
+                                                                quickPreviewFilmId = filmItem.id
+                                                            }
                                                         },
                                                         onToggleWatched = { handleToggleWatched(filmItem) },
+                                                        onToggleFavorite = { viewModel.toggleFavorite(filmItem.id) },
                                                         modifier = Modifier.animateItem(
                                                             fadeInSpec = itemFadeInSpec,
                                                             fadeOutSpec = itemFadeOutSpec,
@@ -2105,17 +2192,72 @@ fun MainLibraryScreen(
         )
     }
 
-    // Rename Custom List Dialog
-    renameTargetList?.let { oldName ->
+    // Rename Tab Dialog (supports both built-in tabs and custom lists)
+    renameTargetTab?.let { targetTab ->
         RenameListDialog(
-            oldName = oldName,
-            onDismiss = { renameTargetList = null },
+            oldName = targetTab.title,
+            onDismiss = { renameTargetTab = null },
             onConfirm = { newName, onError ->
-                viewModel.renameCustomList(oldName, newName) { res ->
+                viewModel.renameTab(targetTab, newName) { res ->
                     res.fold(
-                        onSuccess = { renameTargetList = null },
+                        onSuccess = {
+                            renameTargetTab = null
+                            activeBanner = ActionBannerModel.Info("Вкладку перейменовано: «${newName.trim()}»")
+                        },
                         onFailure = { onError(it.message ?: "Помилка") }
                     )
+                }
+            }
+        )
+    }
+
+    // Batch Move to Custom List Dialog (from Tab Edit Mode)
+    if (showBatchMoveDialog) {
+        val batchFilms = remember(films, selectedFilmIds) {
+            films.filter { selectedFilmIds.contains(it.id) }.distinctBy { it.id }
+        }
+        AlertDialog(
+            onDismissRequest = { showBatchMoveDialog = false },
+            title = { Text("Додати у список (${batchFilms.size})") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    customLists.forEach { listItem ->
+                        val rowShape = RoundedCornerShape(12.dp)
+                        Surface(
+                            shape = rowShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(rowShape)
+                                .clickable {
+                                    viewModel.addFilmsToListBatch(batchFilms, listItem.name)
+                                    showBatchMoveDialog = false
+                                    exitEditMode()
+                                    activeBanner = ActionBannerModel.Info(
+                                        "Додано у список «${listItem.name}»: ${batchFilms.size}"
+                                    )
+                                }
+                        ) {
+                            Text(
+                                text = listItem.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showBatchMoveDialog = false }) {
+                    Text("Скасувати")
                 }
             }
         )

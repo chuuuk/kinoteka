@@ -18,6 +18,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -82,7 +83,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -164,6 +171,7 @@ fun FilmListCard(
     onToggleWatched: () -> Unit,
     onGenreClick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onToggleFavorite: () -> Unit = {},
     density: ListDensity = ListDensity.NORMAL,
     muted: Boolean = false,
     isEditMode: Boolean = false,
@@ -191,7 +199,7 @@ fun FilmListCard(
         label = "listSelectionSlotWidth"
     )
     val eyeSlotWidth by animateDpAsState(
-        targetValue = if (isEditMode) 0.dp else 42.dp,
+        targetValue = if (isEditMode) 0.dp else 76.dp,
         animationSpec = tween(220, easing = FastOutSlowInEasing),
         label = "listEyeSlotWidth"
     )
@@ -288,47 +296,83 @@ fun FilmListCard(
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Top
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 4.dp)
+                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                            .drawWithContent {
+                                drawContent()
+                                val fadeWidthPx = 20.dp.toPx()
+                                val startX = (size.width - fadeWidthPx).coerceAtLeast(0f)
+                                drawRect(
+                                    brush = Brush.horizontalGradient(
+                                        colors = listOf(Color.Black, Color.Transparent),
+                                        startX = startX,
+                                        endX = size.width
+                                    ),
+                                    topLeft = Offset(startX, 0f),
+                                    size = Size(size.width - startX, size.height),
+                                    blendMode = BlendMode.DstIn
+                                )
+                            }
+                    ) {
                         Text(
                             text = film.titleUk,
                             style = if (isMini) MaterialTheme.typography.titleSmall
                             else MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = if (isMini) 1 else 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (!isMini &&
-                            film.originalTitle.isNotBlank() &&
-                            !film.originalTitle.equals(film.titleUk, ignoreCase = true)
-                        ) {
-                            Text(
-                                text = film.originalTitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(
+                                iterations = Int.MAX_VALUE,
+                                repeatDelayMillis = 7000,
+                                initialDelayMillis = 3500,
+                                velocity = 28.dp
                             )
-                        }
+                        )
                     }
 
                     Box(
                         modifier = Modifier.width(eyeSlotWidth),
-                        contentAlignment = Alignment.TopEnd
+                        contentAlignment = Alignment.CenterEnd
                     ) {
                         androidx.compose.animation.AnimatedVisibility(
                             visible = !isEditMode,
                             enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.8f, animationSpec = tween(200)),
                             exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.8f, animationSpec = tween(160))
                         ) {
-                            EyeToggleButton(
-                                isWatched = film.isWatched,
-                                onToggle = onToggleWatched
-                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FavoriteFlameButton(
+                                    isFavorite = film.isFavorite,
+                                    onToggle = onToggleFavorite
+                                )
+                                EyeToggleButton(
+                                    isWatched = film.isWatched,
+                                    onToggle = onToggleWatched
+                                )
+                            }
                         }
                     }
+                }
+
+                if (!isMini &&
+                    film.originalTitle.isNotBlank() &&
+                    !film.originalTitle.equals(film.titleUk, ignoreCase = true)
+                ) {
+                    Text(
+                        text = film.originalTitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 Spacer(Modifier.height(if (isMini) 2.dp else 4.dp))
@@ -414,6 +458,7 @@ fun FilmShelfCard(
     onLongClick: () -> Unit,
     onToggleWatched: () -> Unit,
     modifier: Modifier = Modifier,
+    onToggleFavorite: () -> Unit = {},
     muted: Boolean = false,
     isEditMode: Boolean = false,
     isSelected: Boolean = false
@@ -497,6 +542,21 @@ fun FilmShelfCard(
                 EyeToggleButton(
                     isWatched = film.isWatched,
                     onToggle = onToggleWatched,
+                    overlayStyle = true
+                )
+            }
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !isEditMode,
+                enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.78f, animationSpec = tween(200)),
+                exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.78f, animationSpec = tween(160)),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp)
+            ) {
+                FavoriteFlameButton(
+                    isFavorite = film.isFavorite,
+                    onToggle = onToggleFavorite,
                     overlayStyle = true
                 )
             }

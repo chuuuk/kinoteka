@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material3.DropdownMenu
@@ -102,7 +103,8 @@ fun ReorderableTabRow(
     onTabDragEnd: (draggedTabId: String, finalIndex: Int, didReorder: Boolean) -> Unit,
     onTabDragCancel: (didReorder: Boolean) -> Unit,
     onSetMainTab: (LibraryTab) -> Unit,
-    onRenameCustomTab: (LibraryTab) -> Unit,
+    onEditTab: (LibraryTab) -> Unit,
+    onRenameTab: (LibraryTab) -> Unit,
     onShareCustomTab: (LibraryTab) -> Unit,
     onDeleteTab: (LibraryTab) -> Unit,
     onAddTabClick: () -> Unit,
@@ -237,10 +239,12 @@ fun ReorderableTabRow(
         }
     }
 
+    val tabIdsKey = remember(tabs) { tabs.map { it.id } }
+
     // Smoothly keep active folder pill comfortably visible when swiping or switching folders
-    LaunchedEffect(selectedTabId, tabs, draggedTabId) {
+    LaunchedEffect(selectedTabId, tabIdsKey, draggedTabId != null) {
         if (draggedTabId != null) return@LaunchedEffect
-        val targetIndex = tabs.indexOfFirst { it.id == selectedTabId }
+        val targetIndex = latestTabs.indexOfFirst { it.id == selectedTabId }
         if (targetIndex >= 0) {
             scrollTabComfortablyIntoView(targetIndex, centerIt = false)
         }
@@ -319,10 +323,10 @@ fun ReorderableTabRow(
                 Box(
                     modifier = Modifier
                         .zIndex(if (isDragging) 1f else 0f)
-                        .then(
-                            if (isDragging) Modifier else Modifier.animateItem(
-                                placementSpec = itemPlacementSpec
-                            )
+                        .animateItem(
+                            fadeInSpec = null,
+                            fadeOutSpec = null,
+                            placementSpec = if (isDragging) null else itemPlacementSpec
                         )
                 ) {
                     Surface(
@@ -459,7 +463,7 @@ fun ReorderableTabRow(
                         }
                     }
 
-                    // Anchored rounded popup bubble (20dp corners) on stationary long-press — ONLY tab actions
+                    // Anchored rounded popup bubble (20dp corners) on stationary long-press
                     DropdownMenu(
                         expanded = menuOpenTabId == tab.id,
                         onDismissRequest = { menuOpenTabId = null },
@@ -467,6 +471,28 @@ fun ReorderableTabRow(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         shadowElevation = 6.dp
                     ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Редагувати",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                            onClick = {
+                                menuOpenTabId = null
+                                onEditTab(tab)
+                            }
+                        )
                         DropdownMenuItem(
                             text = {
                                 Text(
@@ -492,27 +518,27 @@ fun ReorderableTabRow(
                                 onSetMainTab(tab)
                             }
                         )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Перейменувати",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                            onClick = {
+                                menuOpenTabId = null
+                                onRenameTab(tab)
+                            }
+                        )
                         if (!tab.isBuiltIn) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "Перейменувати",
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Edit,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                                onClick = {
-                                    menuOpenTabId = null
-                                    onRenameCustomTab(tab)
-                                }
-                            )
                             DropdownMenuItem(
                                 text = {
                                     Text(

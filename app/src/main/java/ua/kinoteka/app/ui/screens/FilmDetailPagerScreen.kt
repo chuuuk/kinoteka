@@ -90,6 +90,7 @@ import ua.kinoteka.app.data.model.TmdbCollectionDetails
 import ua.kinoteka.app.data.model.TmdbSearchResult
 import ua.kinoteka.app.data.remote.StreamingSearchResult
 import ua.kinoteka.app.ui.components.ActionBannerModel
+import ua.kinoteka.app.ui.components.FavoriteFlameButton
 import ua.kinoteka.app.ui.components.FilmListsBottomSheet
 import ua.kinoteka.app.ui.components.FullscreenPosterViewer
 import ua.kinoteka.app.ui.components.GenreTagChip
@@ -220,6 +221,7 @@ fun FilmDetailPagerScreen(
                         }
                     }
                 },
+                onToggleFavorite = { viewModel.toggleFavorite(film.id) },
                 onToggleRewatch = { viewModel.toggleRewatch(film) },
                 onSaveCustomLists = { newLists -> viewModel.updateFilmLists(film, newLists) },
                 onCreateCustomList = { name -> viewModel.createCustomList(name) },
@@ -319,6 +321,7 @@ private fun FilmDetailPage(
     addingPartIds: Set<String>,
     onSaveToLibrary: (List<String>) -> Unit,
     onToggleWatched: () -> Unit,
+    onToggleFavorite: () -> Unit,
     onToggleRewatch: () -> Unit,
     onSaveCustomLists: (List<String>) -> Unit,
     onCreateCustomList: (String) -> Unit,
@@ -386,12 +389,25 @@ private fun FilmDetailPage(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Text(
-                    text = film.titleUk,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    if (isInLibrary) {
+                        FavoriteFlameButton(
+                            isFavorite = film.isFavorite,
+                            onToggle = onToggleFavorite
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(
+                        text = film.titleUk,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
 
                 if (film.originalTitle.isNotBlank() &&
                     !film.originalTitle.equals(film.titleUk, ignoreCase = true)
