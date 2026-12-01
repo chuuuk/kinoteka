@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,17 +27,28 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -56,14 +68,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import ua.kinoteka.app.data.local.FilmEntity
 import ua.kinoteka.app.data.model.BuiltInTabs
+import ua.kinoteka.app.data.model.GeminiRecommendationItem
+import ua.kinoteka.app.data.model.RecommendationSourceMode
 import ua.kinoteka.app.ui.viewmodel.GeminiAssistantUiState
+import ua.kinoteka.app.ui.viewmodel.GeminiRecommendationsUiState
+import ua.kinoteka.app.util.RecommendationChipProvider
 
-private enum class GeminiAssistantMode {
+enum class GeminiAssistantMode {
     FILL_LIST,
     AUTO_SORT
 }
@@ -75,6 +92,7 @@ fun GeminiAssistantBottomSheet(
     customListNames: List<String>,
     personalFilms: List<FilmEntity>,
     state: GeminiAssistantUiState,
+    initialMode: GeminiAssistantMode? = null,
     onDismiss: () -> Unit,
     onRunFillList: (prompt: String, targetFolder: String?) -> Unit,
     onRunAutoSort: () -> Unit,
@@ -84,9 +102,9 @@ fun GeminiAssistantBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isActiveCustom = !BuiltInTabs.isBuiltIn(activeTabId)
 
-    var mode by remember(activeTabId) {
+    var mode by remember(activeTabId, initialMode) {
         mutableStateOf(
-            if (isActiveCustom) GeminiAssistantMode.FILL_LIST else GeminiAssistantMode.AUTO_SORT
+            initialMode ?: if (isActiveCustom) GeminiAssistantMode.FILL_LIST else GeminiAssistantMode.AUTO_SORT
         )
     }
     var promptText by remember { mutableStateOf("") }
@@ -618,5 +636,561 @@ private fun TargetFolderPill(
             else MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
         )
+    }
+}
+
+/**
+ * Flat Material 3 Gemini AI Recommendations ModalBottomSheet with:
+ * - Zero-token dynamic 4-layer contextual quick chips + instant shuffle (🔄)
+ * - Two source mode pills («Моя бібліотека» vs «Бібліотека + Інтернет» with Google Search grounding)
+ * - Free-text prompt input with clear & send buttons
+ * - Flat Material 3 result cards with cached posters, tab/flame badges, episode pills, and 1-tap '+' add
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun GeminiRecommendationsBottomSheet(
+    personalFilms: List<FilmEntity>,
+    state: GeminiRecommendationsUiState,
+    onDismiss: () -> Unit,
+    onSourceModeChange: (RecommendationSourceMode) -> Unit,
+    onRunQuery: (prompt: String, sourceMode: RecommendationSourceMode) -> Unit,
+    onOpenLibraryFilm: (FilmEntity) -> Unit,
+    onAddExternalRecommendation: (GeminiRecommendationItem) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var promptText by remember { mutableStateOf(state.query) }
+    var chips by remember { mutableStateOf(RecommendationChipProvider.generateChips()) }
+    val filmsById = remember(personalFilms) { personalFilms.associateBy { it.id } }
+
+    fun submitQuery(raw: String) {
+        val clean = raw.trim()
+        if (clean.isBlank() || state.isLoading) return
+        promptText = clean
+        onRunQuery(clean, state.sourceMode)
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = { if (!state.isLoading) onDismiss() },
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 0.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 18.dp, end = 18.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Header
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Text(
+                    text = "Рекомендації Gemini",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            // Two compact source mode pills
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                RecommendationSourcePill(
+                    label = "Моя бібліотека",
+                    icon = Icons.Rounded.VideoLibrary,
+                    selected = state.sourceMode == RecommendationSourceMode.LIBRARY_ONLY,
+                    enabled = !state.isLoading,
+                    onClick = { onSourceModeChange(RecommendationSourceMode.LIBRARY_ONLY) },
+                    modifier = Modifier.weight(1f)
+                )
+                RecommendationSourcePill(
+                    label = "Бібліотека + Інтернет",
+                    icon = Icons.Rounded.Public,
+                    selected = state.sourceMode == RecommendationSourceMode.LIBRARY_AND_WEB,
+                    enabled = !state.isLoading,
+                    onClick = { onSourceModeChange(RecommendationSourceMode.LIBRARY_AND_WEB) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            // Dynamic context-aware quick chips + shuffle button (0 API tokens)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Швидкі ідеї",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    val shuffleShape = RoundedCornerShape(10.dp)
+                    Surface(
+                        shape = shuffleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp,
+                        modifier = Modifier
+                            .clip(shuffleShape)
+                            .clickable(enabled = !state.isLoading) {
+                                chips = RecommendationChipProvider.generateChips(previousChips = chips)
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Оновити ідеї",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Інші ідеї",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    chips.forEach { chip ->
+                        val chipShape = RoundedCornerShape(12.dp)
+                        Surface(
+                            shape = chipShape,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp,
+                            modifier = Modifier
+                                .clip(chipShape)
+                                .clickable(enabled = !state.isLoading) {
+                                    submitQuery(chip)
+                                }
+                        ) {
+                            Text(
+                                text = chip,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Free-text input with clear and send buttons
+            OutlinedTextField(
+                value = promptText,
+                onValueChange = { promptText = it },
+                enabled = !state.isLoading,
+                placeholder = {
+                    Text(
+                        text = "Що хочете подивитись зараз?...",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                },
+                minLines = 1,
+                maxLines = 3,
+                shape = RoundedCornerShape(14.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { submitQuery(promptText) }),
+                trailingIcon = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(end = 4.dp)
+                    ) {
+                        if (promptText.isNotEmpty() && !state.isLoading) {
+                            IconButton(
+                                onClick = { promptText = "" },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Очистити",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { submitQuery(promptText) },
+                            enabled = !state.isLoading && promptText.isNotBlank(),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            if (state.isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                                    contentDescription = "Надіслати",
+                                    tint = if (promptText.isNotBlank()) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            // Loading state card
+            AnimatedVisibility(visible = state.isLoading) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (state.sourceMode == RecommendationSourceMode.LIBRARY_AND_WEB) {
+                                "Gemini аналізує бібліотеку та шукає в інтернеті..."
+                            } else {
+                                "Gemini підбирає найкраще з вашої бібліотеки..."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+
+            // Error state card
+            AnimatedVisibility(visible = state.error != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = state.error.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
+            // Results list
+            if (state.results.isNotEmpty()) {
+                Text(
+                    text = "Підібрано для вас (${state.results.size})",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    state.results.forEach { item ->
+                        val resolvedId = item.libraryId ?: state.addedFilmIdsByKey[item.stableKey]
+                        val matchedFilm = resolvedId?.let { filmsById[it] }
+                        val isAdding = state.addingKeys.contains(item.stableKey)
+
+                        RecommendationResultCard(
+                            item = item,
+                            matchedFilm = matchedFilm,
+                            isAdding = isAdding,
+                            onOpenLibraryFilm = onOpenLibraryFilm,
+                            onAddExternal = { onAddExternalRecommendation(item) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecommendationSourcePill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(12.dp)
+    val bg by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainer,
+        animationSpec = tween(180, easing = FastOutSlowInEasing),
+        label = "recSourceBg"
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(180, easing = FastOutSlowInEasing),
+        label = "recSourceFg"
+    )
+    Surface(
+        shape = shape,
+        color = bg,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        modifier = modifier
+            .clip(shape)
+            .clickable(enabled = enabled, onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = fg,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun RecommendationResultCard(
+    item: GeminiRecommendationItem,
+    matchedFilm: FilmEntity?,
+    isAdding: Boolean,
+    onOpenLibraryFilm: (FilmEntity) -> Unit,
+    onAddExternal: () -> Unit
+) {
+    val cardShape = RoundedCornerShape(16.dp)
+    Surface(
+        shape = cardShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .then(
+                if (matchedFilm != null) {
+                    Modifier.clickable { onOpenLibraryFilm(matchedFilm) }
+                } else {
+                    Modifier
+                }
+            )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (matchedFilm != null) {
+                PosterImage(
+                    posterUrl = matchedFilm.posterUrl,
+                    title = matchedFilm.titleUk,
+                    cornerRadius = 10.dp,
+                    modifier = Modifier.width(54.dp)
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                // Title + year
+                val displayTitle = matchedFilm?.titleUk ?: item.title
+                val displayYear = matchedFilm?.year ?: item.year
+                Text(
+                    text = if (displayYear != null) "$displayTitle ($displayYear)" else displayTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                // Badges row (Library tab badge + favorite flame OR external media badge)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (matchedFilm != null) {
+                        val tabLabel = matchedFilm.customLists.firstOrNull()
+                            ?: when {
+                                !matchedFilm.isWatched -> BuiltInTabs.labelFor(BuiltInTabs.WATCHLIST_ID)
+                                matchedFilm.isRewatch -> BuiltInTabs.labelFor(BuiltInTabs.REWATCH_ID)
+                                else -> BuiltInTabs.labelFor(BuiltInTabs.WATCHED_ID)
+                            }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp
+                        ) {
+                            Text(
+                                text = tabLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (matchedFilm.isFavorite) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocalFireDepartment,
+                                contentDescription = "Бажане",
+                                tint = FavoriteFlameAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp
+                        ) {
+                            Text(
+                                text = if (item.mediaType.equals("tv", ignoreCase = true)) "Серіал · Інтернет" else "Фільм · Інтернет",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Ukrainian recommendation reason
+                if (item.reason.isNotBlank()) {
+                    Text(
+                        text = item.reason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Highlighted special/holiday episodes pill
+                if (!item.episodes.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tv,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = item.episodes,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            // One-tap '+' add button for external recommendations not yet in library
+            if (matchedFilm == null) {
+                val addShape = RoundedCornerShape(10.dp)
+                Surface(
+                    shape = addShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(addShape)
+                        .clickable(enabled = !isAdding, onClick = onAddExternal)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (isAdding) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Додати в бібліотеку",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

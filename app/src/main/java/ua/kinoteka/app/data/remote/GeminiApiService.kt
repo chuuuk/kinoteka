@@ -17,7 +17,10 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import ua.kinoteka.app.data.local.FilmEntity
+import ua.kinoteka.app.data.model.BuiltInTabs
 import ua.kinoteka.app.data.model.GeminiExtractionResult
+import ua.kinoteka.app.data.model.GeminiRecommendationItem
+import ua.kinoteka.app.data.model.RecommendationSourceMode
 import ua.kinoteka.app.util.AppLogger
 import ua.kinoteka.app.util.LogSource
 import java.io.ByteArrayOutputStream
@@ -636,6 +639,295 @@ class GeminiApiService(
                 err
             )
         }
+    }
+
+    /**
+     * Mode 3 (Рекомендації): recommends 5–8 titles from the user's library (LIBRARY_ONLY)
+     * or hybrid library + Google Search grounding (LIBRARY_AND_WEB) using a compact
+     * pipe-delimited library index and live temporal context.
+     */
+    suspend fun generateRecommendations(
+        userPrompt: String,
+        films: List<FilmEntity>,
+        sourceMode: RecommendationSourceMode,
+        temporalContext: String,
+        apiKey: String
+    ): Result<List<GeminiRecommendationItem>> = withContext(Dispatchers.IO) {
+        val totalStartMs = SystemClock.elapsedRealtime()
+        runCatching {
+            val cleanKey = apiKey.trim()
+            require(cleanKey.isNotBlank()) {
+                "Gemini API-ключ не задано. Додайте його в Налаштуваннях -> API-ключі."
+            }
+            val trimmedPrompt = userPrompt.trim().take(1500)
+            require(trimmedPrompt.isNotBlank()) { "Опишіть, що хочете подивитись" }
+
+            if (sourceMode == RecommendationSourceMode.LIBRARY_ONLY) {
+                require(films.isNotEmpty()) {
+                    "Ваша бібліотека поки порожня. Додайте фільми або перемкніться на «Бібліотека + Інтернет»."
+                }
+            }
+
+            // Narrow to TV series when the prompt specifically asks about TV episodes/specials to save tokens
+            val lowerPrompt = trimmedPrompt.lowercase()
+            val episodeKeywords = listOf("серії", "серія", "серій", "епізод", "спешл", "шоу", "серіал")
+            val isEpisodeSpecific = episodeKeywords.any { lowerPrompt.contains(it) }
+            val tvFilms = films.filter { it.mediaType.equals("tv", ignoreCase = true) }
+            val sourcePool = if (isEpisodeSpecific && tvFilms.isNotEmpty()) tvFilms else films
+
+            // Prioritize wishlisted («Бажане») and unwatched titles, capped to stay comfortably under ~4.5k input tokens
+            val orderedFilms = sourcePool
+                .sortedWith(
+                    compareByDescending<FilmEntity> { it.isFavorite }
+                        .thenBy { it.isWatched }
+                        .thenByDescending { it.displayRating ?: 0.0 }
+                )
+                .take(380)
+
+            val libraryIndex = buildString {
+                appendLine("id|title (year)|mediaType|genres|rating|tabName|isFavorite")
+                orderedFilms.forEach { f ->
+                    val yearPart = f.year?.let { " ($it)" }.orEmpty()
+                    val cleanTitle = f.titleUk.replace("|", " ").replace("\n", " ").trim()
+                    val cleanGenres = f.genres.take(3).joinToString(",").replace("|", " ")
+                    val ratingStr = f.displayRating?.let { String.format(Locale.US, "%.1f", it) } ?: "-"
+                    val tabName = when {
+                        f.customLists.isNotEmpty() -> f.customLists.take(2).joinToString(",")
+                        !f.isWatched -> BuiltInTabs.labelFor(BuiltInTabs.WATCHLIST_ID)
+                        f.isRewatch -> BuiltInTabs.labelFor(BuiltInTabs.REWATCH_ID)
+                        else -> BuiltInTabs.labelFor(BuiltInTabs.WATCHED_ID)
+                    }.replace("|", " ")
+                    val favFlag = if (f.isFavorite) "1" else "0"
+                    append(f.id).append('|')
+                        .append(cleanTitle).append(yearPart).append('|')
+                        .append(f.mediaType).append('|')
+                        .append(cleanGenres).append('|')
+                        .append(ratingStr).append('|')
+                        .append(tabName).append('|')
+                        .append(favFlag).append('\n')
+                }
+            }
+
+            val useWebGrounding = sourceMode == RecommendationSourceMode.LIBRARY_AND_WEB
+            AppLogger.info(
+                LogSource.GEMINI,
+                "Помічник (Рекомендації, mode=$sourceMode, items=${orderedFilms.size}, web=$useWebGrounding): \"${trimmedPrompt.take(100)}\""
+            )
+
+            val modeRules = if (useWebGrounding) {
+                """
+                MODE: LIBRARY + INTERNET (Google Search grounding enabled).
+                - Analyze BOTH the user's library index AND search the web when helpful (for example: exact Christmas/Halloween/holiday or special episode numbers & titles for TV shows in the user's library, OR strong external movie/series recommendations not yet in the library).
+                - When recommending a title that exists in the library index, set "libraryId" to its exact id from the index.
+                - When recommending an external title NOT in the library index, set "libraryId" to null and provide an accurate "originalTitle" (English/original) and "year" so the app can find it on TMDB.
+                - When specific episodes are relevant (e.g. holiday/themed episodes of a show), fill "episodes" with a concise Ukrainian list like "Сезон 2 Серія 11, Сезон 5 Серія 9"; otherwise set "episodes" to null.
+                """.trimIndent()
+            } else {
+                """
+                MODE: MY LIBRARY ONLY.
+                - Recommend 5 to 8 titles STRICTLY from the user's library index below (never invent titles outside the index).
+                - Every object MUST have "libraryId" set to the EXACT "id" column value from the index.
+                - Prioritize unwatched tabs (like "Подивитись") and wishlisted items (isFavorite=1) unless the user asks about watched shows, rewatches, or specific episodes of their shows.
+                - When recommending specific episodes of a show from the index, fill "episodes" concisely in Ukrainian; otherwise set "episodes" to null.
+                """.trimIndent()
+            }
+
+            val systemInstructionText = """
+                You are Кінотека's personal Ukrainian cinema & TV recommendation assistant.
+                $temporalContext
+                Use the current date, day of week, time of day, and season/holiday context naturally whenever the user's request is open-ended or seasonal.
+                Always write "reason" (and "episodes" if present) in natural, concise Ukrainian (1-2 short sentences max for "reason", using "застосунок" if needed, zero Russianisms).
+                $modeRules
+
+                OUTPUT FORMAT (STRICT):
+                Return ONLY a raw JSON array of 5 to 8 objects (no markdown fences, no commentary before or after):
+                [
+                  {
+                    "libraryId": "movie_123",
+                    "title": "Українська назва",
+                    "originalTitle": "Original Title",
+                    "year": 2022,
+                    "mediaType": "movie",
+                    "reason": "Коротке пояснення українською, чому саме це підійде зараз.",
+                    "episodes": null
+                  }
+                ]
+            """.trimIndent()
+
+            val userMessageText = buildString {
+                appendLine("Запит користувача: $trimmedPrompt")
+                appendLine()
+                appendLine("Бібліотека користувача (pipe-delimited):")
+                append(libraryIndex)
+            }
+
+            fun buildRecommendationPayload(
+                includeThinkingConfig: Boolean,
+                includeSearchTool: Boolean
+            ): JSONObject = JSONObject().apply {
+                put(
+                    "systemInstruction",
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", systemInstructionText))
+                    )
+                )
+                put(
+                    "contents",
+                    JSONArray().put(
+                        JSONObject().put(
+                            "parts",
+                            JSONArray().put(JSONObject().put("text", userMessageText))
+                        )
+                    )
+                )
+                if (includeSearchTool) {
+                    put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+                }
+                val genConfig = JSONObject()
+                    .put("temperature", 0.45)
+                    .put("maxOutputTokens", 1800)
+                // Gemini REST API can reject responseMimeType=application/json combined with google_search tool
+                if (!includeSearchTool) {
+                    genConfig.put("responseMimeType", "application/json")
+                }
+                if (includeThinkingConfig) {
+                    genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                }
+                put("generationConfig", genConfig)
+            }
+
+            val callResult = try {
+                executeWithFallback(
+                    apiKey = cleanKey,
+                    payloadBuilder = { includeThinking ->
+                        buildRecommendationPayload(
+                            includeThinkingConfig = includeThinking,
+                            includeSearchTool = useWebGrounding
+                        )
+                    }
+                )
+            } catch (err: Exception) {
+                if (useWebGrounding && err.message?.contains("400") == true) {
+                    AppLogger.warn(
+                        LogSource.GEMINI,
+                        "google_search grounding відхилено (HTTP 400) — повторний запит у стандартному режимі"
+                    )
+                    executeWithFallback(
+                        apiKey = cleanKey,
+                        payloadBuilder = { includeThinking ->
+                            buildRecommendationPayload(
+                                includeThinkingConfig = includeThinking,
+                                includeSearchTool = false
+                            )
+                        }
+                    )
+                } else {
+                    throw err
+                }
+            }
+
+            val rawText = extractCandidateText(callResult.body)
+            val parsed = parseRecommendationArray(rawText, films, strictLibraryOnly = !useWebGrounding)
+            val totalMs = SystemClock.elapsedRealtime() - totalStartMs
+            AppLogger.info(
+                LogSource.GEMINI,
+                "Помічник (Рекомендації) за $totalMs мс (${callResult.model}): ${parsed.size} рекомендацій"
+            )
+            require(parsed.isNotEmpty()) {
+                "Gemini не повернув жодної рекомендації за цим запитом. Спробуйте переформулювати."
+            }
+            parsed
+        }.onFailure { err ->
+            val totalMs = SystemClock.elapsedRealtime() - totalStartMs
+            AppLogger.error(
+                LogSource.GEMINI,
+                "Помилка помічника (Рекомендації) за $totalMs мс: ${err.message}",
+                err
+            )
+        }
+    }
+
+    private fun parseRecommendationArray(
+        rawText: String,
+        libraryFilms: List<FilmEntity>,
+        strictLibraryOnly: Boolean
+    ): List<GeminiRecommendationItem> {
+        val cleaned = stripMarkdownCodeFence(rawText)
+        val arrStart = cleaned.indexOf('[')
+        val arrEnd = cleaned.lastIndexOf(']')
+
+        val jsonArr: JSONArray? = when {
+            arrStart >= 0 && arrEnd > arrStart ->
+                runCatching { JSONArray(cleaned.substring(arrStart, arrEnd + 1)) }.getOrNull()
+            else -> {
+                val objStart = cleaned.indexOf('{')
+                val objEnd = cleaned.lastIndexOf('}')
+                if (objStart >= 0 && objEnd > objStart) {
+                    runCatching {
+                        val root = JSONObject(cleaned.substring(objStart, objEnd + 1))
+                        root.optJSONArray("recommendations")
+                            ?: root.optJSONArray("items")
+                            ?: root.optJSONArray("results")
+                    }.getOrNull()
+                } else null
+            }
+        }
+        if (jsonArr == null) return emptyList()
+
+        val filmsById = libraryFilms.associateBy { it.id }
+        val filmsByNormTitle = libraryFilms.associateBy { it.titleUk.trim().lowercase() }
+        val filmsByNormOrig = libraryFilms
+            .filter { it.originalTitle.isNotBlank() }
+            .associateBy { it.originalTitle.trim().lowercase() }
+
+        val out = mutableListOf<GeminiRecommendationItem>()
+        val seenKeys = mutableSetOf<String>()
+
+        for (i in 0 until jsonArr.length()) {
+            val obj = jsonArr.optJSONObject(i) ?: continue
+            val rawLibId = obj.optString("libraryId", "").trim()
+                .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+            val rawTitle = obj.optString("title", "").trim()
+            val rawOrig = obj.optString("originalTitle", "").trim()
+                .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+            val rawYear = if (obj.has("year") && !obj.isNull("year")) {
+                when (val y = obj.opt("year")) {
+                    is Number -> y.toInt().takeIf { it in 1880..2100 }
+                    is String -> y.trim().toIntOrNull()?.takeIf { it in 1880..2100 }
+                    else -> null
+                }
+            } else null
+            val rawMediaType = obj.optString("mediaType", "").trim().lowercase()
+                .takeIf { it == "movie" || it == "tv" }
+            val reason = obj.optString("reason", "").trim()
+            val episodes = obj.optString("episodes", "").trim()
+                .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+
+            // Resolve library film match by exact libraryId or normalized title/originalTitle fallback
+            val matchedFilm = rawLibId?.let { filmsById[it] }
+                ?: rawTitle.takeIf { it.isNotBlank() }?.let { filmsByNormTitle[it.lowercase()] }
+                ?: rawOrig?.let { filmsByNormOrig[it.lowercase()] }
+
+            if (strictLibraryOnly && matchedFilm == null) continue
+
+            val finalTitle = matchedFilm?.titleUk ?: rawTitle.ifBlank { rawOrig.orEmpty() }
+            if (finalTitle.isBlank()) continue
+
+            val item = GeminiRecommendationItem(
+                libraryId = matchedFilm?.id,
+                title = finalTitle,
+                originalTitle = matchedFilm?.originalTitle?.takeIf { it.isNotBlank() } ?: rawOrig,
+                year = matchedFilm?.year ?: rawYear,
+                mediaType = matchedFilm?.mediaType ?: rawMediaType ?: "movie",
+                reason = reason,
+                episodes = episodes
+            )
+            if (seenKeys.add(item.stableKey)) {
+                out.add(item)
+            }
+        }
+        return out.take(8)
     }
 
     /**

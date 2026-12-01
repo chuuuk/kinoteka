@@ -42,9 +42,11 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -110,7 +112,9 @@ fun ReorderableTabRow(
     onDeleteTab: (LibraryTab) -> Unit,
     onAddTabClick: () -> Unit,
     showGeminiButton: Boolean = false,
-    onGeminiClick: () -> Unit = {},
+    onGeminiFillClick: () -> Unit = {},
+    onGeminiAutoSortClick: () -> Unit = {},
+    onGeminiRecommendationsClick: () -> Unit = {},
     rowState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
@@ -672,31 +676,111 @@ fun ReorderableTabRow(
                     exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
                         scaleOut(targetScale = 0.8f, animationSpec = tween(160, easing = FastOutSlowInEasing))
                 ) {
-                    Surface(
-                        shape = tabShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .graphicsLayer {
-                                scaleX = geminiScale
-                                scaleY = geminiScale
-                            }
-                            .clip(tabShape)
-                            .clickable(
-                                interactionSource = geminiInteractionSource,
-                                indication = LocalIndication.current,
-                                onClick = onGeminiClick
-                            )
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            contentAlignment = Alignment.Center
+                    var geminiMenuExpanded by remember { mutableStateOf(false) }
+                    Box {
+                        Surface(
+                            shape = tabShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .graphicsLayer {
+                                    scaleX = geminiScale
+                                    scaleY = geminiScale
+                                }
+                                .clip(tabShape)
+                                .clickable(
+                                    interactionSource = geminiInteractionSource,
+                                    indication = LocalIndication.current,
+                                    onClick = { geminiMenuExpanded = true }
+                                )
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = "Помічник Gemini",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
+                            Box(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = "Помічник Gemini",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = geminiMenuExpanded,
+                            onDismissRequest = { geminiMenuExpanded = false },
+                            shape = RoundedCornerShape(16.dp),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Наповнити",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                                onClick = {
+                                    geminiMenuExpanded = false
+                                    onGeminiFillClick()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Автосортування",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoFixHigh,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                                onClick = {
+                                    geminiMenuExpanded = false
+                                    onGeminiAutoSortClick()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Рекомендації",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                                onClick = {
+                                    geminiMenuExpanded = false
+                                    onGeminiRecommendationsClick()
+                                }
                             )
                         }
                     }

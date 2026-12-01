@@ -153,3 +153,22 @@ data class GeminiFillSummary(
     val updatedExistingTitles: List<String>,
     val notFoundTitles: List<String>
 )
+
+enum class RecommendationSourceMode {
+    LIBRARY_ONLY,
+    LIBRARY_AND_WEB
+}
+
+data class GeminiRecommendationItem(
+    val libraryId: String? = null,
+    val title: String,
+    val originalTitle: String? = null,
+    val year: Int? = null,
+    val mediaType: String = "movie", // "movie" or "tv"
+    val reason: String = "",
+    val episodes: String? = null
+) {
+    val stableKey: String
+        get() = libraryId?.takeIf { it.isNotBlank() }
+            ?: "${mediaType}_${title.trim().lowercase()}_${year ?: 0}"
+}

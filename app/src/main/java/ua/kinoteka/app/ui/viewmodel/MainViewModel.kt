@@ -30,7 +30,9 @@ import ua.kinoteka.app.data.model.BulkImportSummary
 import ua.kinoteka.app.data.model.FilmNotification
 import ua.kinoteka.app.data.model.FirebaseCustomConfig
 import ua.kinoteka.app.data.model.GeminiFillSummary
+import ua.kinoteka.app.data.model.GeminiRecommendationItem
 import ua.kinoteka.app.data.model.MediaCategory
+import ua.kinoteka.app.data.model.RecommendationSourceMode
 import ua.kinoteka.app.data.model.SearchQueryParser
 import ua.kinoteka.app.data.model.SortDirection
 import ua.kinoteka.app.data.model.SortField
@@ -151,6 +153,16 @@ data class GeminiAssistantUiState(
     val progressText: String = "",
     val fillSummary: GeminiFillSummary? = null,
     val autoSortSuggestions: Map<String, List<String>>? = null,
+    val error: String? = null
+)
+
+data class GeminiRecommendationsUiState(
+    val query: String = "",
+    val sourceMode: RecommendationSourceMode = RecommendationSourceMode.LIBRARY_ONLY,
+    val isLoading: Boolean = false,
+    val results: List<GeminiRecommendationItem> = emptyList(),
+    val addingKeys: Set<String> = emptySet(),
+    val addedFilmIdsByKey: Map<String, String> = emptyMap(),
     val error: String? = null
 )
 
@@ -485,9 +497,12 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     private val _bulkImportState = MutableStateFlow(BulkImportUiState())
     val bulkImportState: StateFlow<BulkImportUiState> = _bulkImportState.asStateFlow()
 
-    // --- Gemini List Assistant ---
+    // --- Gemini List Assistant & AI Recommendations ---
     private val _geminiAssistantState = MutableStateFlow(GeminiAssistantUiState())
     val geminiAssistantState: StateFlow<GeminiAssistantUiState> = _geminiAssistantState.asStateFlow()
+
+    private val _recommendationsState = MutableStateFlow(GeminiRecommendationsUiState())
+    val recommendationsState: StateFlow<GeminiRecommendationsUiState> = _recommendationsState.asStateFlow()
 
     // --- OTA Updates ---
     private val _otaState = MutableStateFlow(OtaUpdateUiState())
@@ -1901,6 +1916,86 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
             val count = repository.applyAutoSortAssignments(selectedAssignments)
             _geminiAssistantState.update { it.copy(autoSortSuggestions = null) }
             onDone(count)
+        }
+    }
+
+    // --- Gemini AI Recommendations ---
+
+    fun resetRecommendationsState() {
+        _recommendationsState.value = GeminiRecommendationsUiState()
+    }
+
+    fun setRecommendationSourceMode(mode: RecommendationSourceMode) {
+        _recommendationsState.update { it.copy(sourceMode = mode, error = null) }
+    }
+
+    fun runGeminiRecommendations(
+        prompt: String,
+        sourceMode: RecommendationSourceMode = _recommendationsState.value.sourceMode
+    ) {
+        val clean = prompt.trim()
+        if (clean.isBlank()) return
+        viewModelScope.launch {
+            val films = allFilms.value.filter { it.isPersonal }
+            _recommendationsState.update {
+                it.copy(
+                    query = clean,
+                    sourceMode = sourceMode,
+                    isLoading = true,
+                    error = null
+                )
+            }
+            val res = repository.getGeminiRecommendations(
+                userPrompt = clean,
+                films = films,
+                sourceMode = sourceMode
+            )
+            res.fold(
+                onSuccess = { items ->
+                    _recommendationsState.update {
+                        it.copy(
+                            isLoading = false,
+                            results = items,
+                            error = null
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _recommendationsState.update {
+                        it.copy(
+                            isLoading = false,
+                            error = err.message ?: "Помилка отримання рекомендацій Gemini"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun addRecommendationToLibrary(
+        item: GeminiRecommendationItem,
+        customLists: List<String> = emptyList(),
+        onResult: (Result<FilmEntity>) -> Unit = {}
+    ) {
+        val key = item.stableKey
+        if (_recommendationsState.value.addingKeys.contains(key)) return
+        viewModelScope.launch {
+            _recommendationsState.update { it.copy(addingKeys = it.addingKeys + key) }
+            val res = repository.addRecommendedItemFromTmdb(item, customLists)
+            res.fold(
+                onSuccess = { added ->
+                    _recommendationsState.update {
+                        it.copy(
+                            addingKeys = it.addingKeys - key,
+                            addedFilmIdsByKey = it.addedFilmIdsByKey + (key to added.id)
+                        )
+                    }
+                },
+                onFailure = {
+                    _recommendationsState.update { it.copy(addingKeys = it.addingKeys - key) }
+                }
+            )
+            onResult(res)
         }
     }
 

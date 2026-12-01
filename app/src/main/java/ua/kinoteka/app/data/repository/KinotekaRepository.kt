@@ -30,7 +30,9 @@ import ua.kinoteka.app.data.model.FilmNotification
 import ua.kinoteka.app.data.model.FirebaseCustomConfig
 import ua.kinoteka.app.data.model.GeminiExtractionResult
 import ua.kinoteka.app.data.model.GeminiFillSummary
+import ua.kinoteka.app.data.model.GeminiRecommendationItem
 import ua.kinoteka.app.data.model.MediaCategory
+import ua.kinoteka.app.data.model.RecommendationSourceMode
 import ua.kinoteka.app.data.model.TmdbCollectionDetails
 import ua.kinoteka.app.data.model.TmdbCollectionSearchResult
 import ua.kinoteka.app.data.model.TmdbDetailedItem
@@ -57,6 +59,7 @@ import ua.kinoteka.app.util.LogSource
 import ua.kinoteka.app.util.NotificationHelper
 import ua.kinoteka.app.util.OtaReleaseInfo
 import ua.kinoteka.app.util.OtaUpdateManager
+import ua.kinoteka.app.util.RecommendationChipProvider
 import ua.kinoteka.app.util.UniversalConfigImport
 import ua.kinoteka.app.worker.NotificationAlarmScheduler
 import ua.kinoteka.app.worker.NotificationPollWorker
@@ -1746,6 +1749,63 @@ class KinotekaRepository(
             }
         }
         return updatedCount
+    }
+
+    /**
+     * Gemini AI Recommendations — Mode 3 (Рекомендації):
+     * Recommends 5–8 items from the user's library (LIBRARY_ONLY) or hybrid library + Google Search
+     * (LIBRARY_AND_WEB) with live temporal context.
+     */
+    suspend fun getGeminiRecommendations(
+        userPrompt: String,
+        films: List<FilmEntity>,
+        sourceMode: RecommendationSourceMode
+    ): Result<List<GeminiRecommendationItem>> {
+        val temporalContext = RecommendationChipProvider.buildTemporalContext()
+        return geminiApi.generateRecommendations(
+            userPrompt = userPrompt,
+            films = films,
+            sourceMode = sourceMode,
+            temporalContext = temporalContext,
+            apiKey = effectiveGeminiKey()
+        )
+    }
+
+    /**
+     * Resolves an external Gemini recommendation on TMDB (preferring originalTitle + year + mediaType)
+     * and adds it to the user's library in one tap.
+     */
+    suspend fun addRecommendedItemFromTmdb(
+        item: GeminiRecommendationItem,
+        customLists: List<String> = emptyList()
+    ): Result<FilmEntity> = runCatching {
+        val tmdbKey = effectiveTmdbKey()
+        val searchQuery = item.originalTitle?.takeIf { it.isNotBlank() } ?: item.title
+        val matches = runCatching {
+            val typed = tmdbApi.searchTyped(searchQuery, item.mediaType, item.year, tmdbKey)
+            typed.ifEmpty { tmdbApi.searchMulti(searchQuery, tmdbKey, yearHint = item.year) }
+        }.getOrDefault(emptyList()).ifEmpty {
+            tmdbApi.searchMulti(item.title, tmdbKey, yearHint = item.year)
+        }
+
+        val best = matches.firstOrNull {
+            it.mediaType.equals(item.mediaType, ignoreCase = true) && (item.year == null || it.year == item.year)
+        } ?: matches.firstOrNull { item.year != null && it.year == item.year }
+            ?: matches.firstOrNull()
+            ?: throw IllegalStateException("Не вдалося знайти «${item.title}» в IMDb")
+
+        val existing = filmDao.getById(best.compositeId)
+        if (existing != null && existing.isPersonal) {
+            existing
+        } else {
+            addFilmFromTmdb(
+                tmdbId = best.tmdbId,
+                mediaType = best.mediaType,
+                isWatched = false,
+                isRewatch = false,
+                customLists = customLists
+            ).getOrThrow()
+        }
     }
 
     suspend fun analyzeSharedScreenshot(

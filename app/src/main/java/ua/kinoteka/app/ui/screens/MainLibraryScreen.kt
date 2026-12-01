@@ -169,6 +169,8 @@ import ua.kinoteka.app.ui.components.FilmListsBottomSheet
 import ua.kinoteka.app.ui.components.FilmQuickPreviewSheet
 import ua.kinoteka.app.ui.components.FilmShelfCard
 import ua.kinoteka.app.ui.components.GeminiAssistantBottomSheet
+import ua.kinoteka.app.ui.components.GeminiAssistantMode
+import ua.kinoteka.app.ui.components.GeminiRecommendationsBottomSheet
 import ua.kinoteka.app.ui.components.GridFastScrollBar
 import ua.kinoteka.app.ui.components.ImdbRatingInline
 import ua.kinoteka.app.ui.components.InlineFilterPanel
@@ -226,6 +228,7 @@ fun MainLibraryScreen(
     val discoverResults by viewModel.discoverResults.collectAsState()
     val hasGeminiKey by viewModel.hasGeminiKey.collectAsState()
     val geminiAssistantState by viewModel.geminiAssistantState.collectAsState()
+    val recommendationsState by viewModel.recommendationsState.collectAsState()
 
     // Silent OTA update check once per app session when main screen opens
     LaunchedEffect(Unit) {
@@ -415,6 +418,9 @@ fun MainLibraryScreen(
     }
     var showQuickCreateListDialog by remember { mutableStateOf(false) }
     var showGeminiAssistantSheet by remember { mutableStateOf(false) }
+    var geminiAssistantInitialMode by remember { mutableStateOf<GeminiAssistantMode?>(null) }
+    var showGeminiRecommendationsSheet by remember { mutableStateOf(false) }
+    var showGeminiKeyRequiredDialog by remember { mutableStateOf(false) }
     var shareTargetTab by remember { mutableStateOf<LibraryTab?>(null) }
     var renameTargetTab by remember { mutableStateOf<LibraryTab?>(null) }
     var showBatchMoveDialog by remember { mutableStateOf(false) }
@@ -1056,12 +1062,38 @@ fun MainLibraryScreen(
                         onShareCustomTab = { tab -> shareTargetTab = tab },
                         onDeleteTab = { tab -> deleteTargetTab = tab },
                         onAddTabClick = { showQuickCreateListDialog = true },
-                        showGeminiButton = hasGeminiKey && prefs.showGeminiTabButton,
-                        onGeminiClick = {
+                        showGeminiButton = prefs.showGeminiTabButton,
+                        onGeminiFillClick = {
                             focusManager.clearFocus()
                             keyboardController?.hide()
-                            viewModel.resetGeminiAssistantState()
-                            showGeminiAssistantSheet = true
+                            if (!hasGeminiKey) {
+                                showGeminiKeyRequiredDialog = true
+                            } else {
+                                viewModel.resetGeminiAssistantState()
+                                geminiAssistantInitialMode = GeminiAssistantMode.FILL_LIST
+                                showGeminiAssistantSheet = true
+                            }
+                        },
+                        onGeminiAutoSortClick = {
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                            if (!hasGeminiKey) {
+                                showGeminiKeyRequiredDialog = true
+                            } else {
+                                viewModel.resetGeminiAssistantState()
+                                geminiAssistantInitialMode = GeminiAssistantMode.AUTO_SORT
+                                showGeminiAssistantSheet = true
+                            }
+                        },
+                        onGeminiRecommendationsClick = {
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                            if (!hasGeminiKey) {
+                                showGeminiKeyRequiredDialog = true
+                            } else {
+                                viewModel.resetRecommendationsState()
+                                showGeminiRecommendationsSheet = true
+                            }
                         }
                     )
 
@@ -2269,13 +2301,14 @@ fun MainLibraryScreen(
         }
     }
 
-    // Gemini List Assistant Bottom Sheet (opened from ✨ button next to '+' in top tab bar)
+    // Gemini List Assistant Bottom Sheet (opened from ✨ menu: «Наповнити» / «Автосортування»)
     if (showGeminiAssistantSheet) {
         GeminiAssistantBottomSheet(
             activeTabId = activeTabIdForHighlight,
             customListNames = customLists.map { it.name },
             personalFilms = allFilms.filter { it.isPersonal },
             state = geminiAssistantState,
+            initialMode = geminiAssistantInitialMode,
             onDismiss = { showGeminiAssistantSheet = false },
             onRunFillList = { prompt, targetFolder ->
                 viewModel.runGeminiFillList(prompt, targetFolder)
@@ -2293,6 +2326,81 @@ fun MainLibraryScreen(
                         if (updatedCount > 0) "Відсортовано фільмів: $updatedCount"
                         else "Змін у списках не було"
                     )
+                }
+            }
+        )
+    }
+
+    // Gemini AI Recommendations Bottom Sheet (opened from ✨ menu: «Рекомендації»)
+    if (showGeminiRecommendationsSheet) {
+        val targetListsForRec = if (isCustomTab) listOf(selectedTabId) else emptyList()
+        GeminiRecommendationsBottomSheet(
+            personalFilms = allFilms.filter { it.isPersonal },
+            state = recommendationsState,
+            onDismiss = { showGeminiRecommendationsSheet = false },
+            onSourceModeChange = { mode -> viewModel.setRecommendationSourceMode(mode) },
+            onRunQuery = { prompt, mode -> viewModel.runGeminiRecommendations(prompt, mode) },
+            onOpenLibraryFilm = { film ->
+                showGeminiRecommendationsSheet = false
+                onOpenFilmDetail(listOf(film.id), 0, false)
+            },
+            onAddExternalRecommendation = { item ->
+                viewModel.addRecommendationToLibrary(
+                    item = item,
+                    customLists = targetListsForRec
+                ) { res ->
+                    res.fold(
+                        onSuccess = { added ->
+                            activeBanner = ActionBannerModel.AddedFromImdb(
+                                addedFilm = added,
+                                folderName = targetListsForRec.firstOrNull()
+                            )
+                        },
+                        onFailure = { err ->
+                            activeBanner = ActionBannerModel.Info(
+                                err.message ?: "Не вдалося додати стрічку"
+                            )
+                        }
+                    )
+                }
+            }
+        )
+    }
+
+    if (showGeminiKeyRequiredDialog) {
+        AlertDialog(
+            onDismissRequest = { showGeminiKeyRequiredDialog = false },
+            shape = RoundedCornerShape(20.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            tonalElevation = 0.dp,
+            title = {
+                Text(
+                    text = "Потрібен API-ключ Gemini",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Text(
+                    text = "Щоб користуватись функціями «Наповнити», «Автосортування» та «Рекомендації», додайте ключ Gemini у Налаштуваннях -> API-ключі.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showGeminiKeyRequiredDialog = false
+                        onOpenSettings()
+                    },
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Налаштування")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showGeminiKeyRequiredDialog = false }) {
+                    Text("Скасувати")
                 }
             }
         )
