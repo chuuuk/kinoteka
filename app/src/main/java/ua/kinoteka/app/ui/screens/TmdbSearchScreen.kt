@@ -451,19 +451,24 @@ private fun TmdbSearchResultCard(
                             text = item.category.labelUk,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                     item.year?.let {
                         Text(
-                            text = it.toString(),
+                            text = "• $it",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
-                    Formatters.formatImdbRating(item.voteAverage)?.let { r ->
-                        ImdbRatingInline(ratingText = r, labelSuffix = "")
-                    }
+                }
+                Formatters.formatImdbRating(item.voteAverage)?.let { r ->
+                    Spacer(Modifier.height(3.dp))
+                    ImdbRatingInline(ratingText = r, labelSuffix = "")
                 }
 
                 if (Formatters.hasUkrainianOverview(item.overview)) {

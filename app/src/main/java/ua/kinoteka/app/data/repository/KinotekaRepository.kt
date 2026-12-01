@@ -616,8 +616,8 @@ class KinotekaRepository(
         }
     }
 
-    suspend fun searchTmdb(query: String): Result<List<TmdbSearchResult>> = runCatching {
-        tmdbApi.searchMulti(query, effectiveTmdbKey())
+    suspend fun searchTmdb(query: String, yearHint: Int? = null): Result<List<TmdbSearchResult>> = runCatching {
+        tmdbApi.searchMulti(query, effectiveTmdbKey(), yearHint = yearHint)
     }
 
     suspend fun searchTmdbCollections(query: String): Result<List<TmdbCollectionSearchResult>> = runCatching {

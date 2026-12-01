@@ -9,11 +9,63 @@ data class TmdbSearchResult(
     val posterPath: String?,
     val year: Int?,
     val voteAverage: Double?,
-    val genreIds: List<Int>
+    val genreIds: List<Int>,
+    val englishTitle: String = "",
+    val popularity: Double = 0.0,
+    val voteCount: Int = 0,
+    val originCountries: List<String> = emptyList()
 ) {
     val compositeId: String get() = "${mediaType}_$tmdbId"
     val posterUrl: String? get() = posterPath?.let { "https://image.tmdb.org/t/p/w500$it" }
     val category: MediaCategory get() = MediaCategory.resolve(mediaType, genreIds)
+}
+
+data class ParsedSearchQuery(
+    val rawQuery: String,
+    val cleanQuery: String,
+    val extractedYear: Int?
+)
+
+object SearchQueryParser {
+    private val standaloneYearRegex = Regex("""(?<!\d)\(?((?:19|20)\d{2})\)?(?!\d)""")
+    private val nonWordRegex = Regex("""[^\p{L}\p{N}\s]+""")
+    private val multiSpaceRegex = Regex("""\s+""")
+
+    /**
+     * Extracts a standalone 4-digit year (1900..2099) from queries like "it 1990", "воно 1990",
+     * or "dune (2021)" while leaving pure year titles like "1917" or "2012" intact.
+     */
+    fun parse(raw: String): ParsedSearchQuery {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) {
+            return ParsedSearchQuery(rawQuery = "", cleanQuery = "", extractedYear = null)
+        }
+        val matches = standaloneYearRegex.findAll(trimmed).toList()
+        if (matches.isEmpty()) {
+            return ParsedSearchQuery(rawQuery = trimmed, cleanQuery = trimmed, extractedYear = null)
+        }
+        // Prefer the last standalone year token (e.g. "Blade Runner 2049 2017" -> year 2017, title "Blade Runner 2049")
+        val lastMatch = matches.last()
+        val yearCandidate = lastMatch.groupValues[1].toIntOrNull()
+        val stripped = trimmed.removeRange(lastMatch.range)
+            .replace(multiSpaceRegex, " ")
+            .trim()
+            .trim(',', '-', ':', '·', '•')
+            .trim()
+        return if (yearCandidate != null && stripped.isNotBlank()) {
+            ParsedSearchQuery(rawQuery = trimmed, cleanQuery = stripped, extractedYear = yearCandidate)
+        } else {
+            ParsedSearchQuery(rawQuery = trimmed, cleanQuery = trimmed, extractedYear = null)
+        }
+    }
+
+    fun normalize(text: String): String =
+        text.lowercase()
+            .replace('’', '\'')
+            .replace('`', '\'')
+            .replace(nonWordRegex, " ")
+            .replace(multiSpaceRegex, " ")
+            .trim()
 }
 
 data class TmdbDetailedItem(
@@ -61,6 +113,7 @@ data class TmdbDiscoverQuery(
     val genreId: Int? = null,
     val year: Int? = null,
     val minRating: Double? = null,
+    val originCountryIso: String? = null,
     val sortField: SortField = SortField.IMDB,
     val sortDirection: SortDirection = SortDirection.DESC
 )

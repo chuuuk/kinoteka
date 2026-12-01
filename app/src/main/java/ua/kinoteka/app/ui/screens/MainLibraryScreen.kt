@@ -1129,15 +1129,9 @@ fun MainLibraryScreen(
                 val showInlineImdbSection = searchQuery.trim().length >= 2 &&
                     (inlineImdbState.isLoading || inlineImdbResults.isNotEmpty() || filteredImdbCollections.isNotEmpty())
 
-                // «Не в бібліотеці» TMDB Discover Mode (works even when search bar is empty)
+                // «Не в бібліотеці» TMDB Search & Discover Mode (works with or without search query)
                 if (filterState.notInLibraryMode) {
                     val targetListsForDiscover = if (isCustomTab) listOf(selectedTabId) else emptyList()
-                    val filteredDiscover = remember(discoverResults, searchQuery) {
-                        val q = searchQuery.trim().lowercase()
-                        if (q.isEmpty()) discoverResults else discoverResults.filter {
-                            it.title.lowercase().contains(q) || it.originalTitle.lowercase().contains(q)
-                        }
-                    }
 
                     LazyColumn(
                         modifier = Modifier
@@ -1155,7 +1149,7 @@ fun MainLibraryScreen(
                             )
                         }
 
-                        if (discoverState.error != null && filteredDiscover.isEmpty()) {
+                        if (discoverState.error != null && discoverResults.isEmpty()) {
                             item(key = "discover_error") {
                                 Text(
                                     text = discoverState.error.orEmpty(),
@@ -1164,10 +1158,14 @@ fun MainLibraryScreen(
                                     modifier = Modifier.padding(vertical = 12.dp)
                                 )
                             }
-                        } else if (!discoverState.isLoading && filteredDiscover.isEmpty()) {
+                        } else if (!discoverState.isLoading && discoverResults.isEmpty()) {
                             item(key = "discover_empty") {
                                 Text(
-                                    text = "За обраними фільтрами нових стрічок не знайдено.",
+                                    text = if (searchQuery.trim().isNotEmpty()) {
+                                        "За запитом «${searchQuery.trim()}» нових стрічок поза бібліотекою не знайдено."
+                                    } else {
+                                        "За обраними фільтрами нових стрічок не знайдено."
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(vertical = 20.dp)
@@ -1175,7 +1173,7 @@ fun MainLibraryScreen(
                             }
                         } else {
                             items(
-                                items = filteredDiscover,
+                                items = discoverResults,
                                 key = { "discover_${it.compositeId}" }
                             ) { extItem ->
                                 val isAdding = inlineImdbState.addingIds.contains(extItem.compositeId)
@@ -2949,24 +2947,23 @@ private fun InlineImdbResultCard(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                         )
                     }
                     Text(
-                        text = item.category.labelUk,
+                        text = if (item.year != null) "${item.category.labelUk} • ${item.year}" else item.category.labelUk,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    item.year?.let {
-                        Text(
-                            text = "· $it",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Formatters.formatImdbRating(item.voteAverage)?.let { r ->
-                        ImdbRatingInline(ratingText = r, labelSuffix = "")
-                    }
+                }
+                Formatters.formatImdbRating(item.voteAverage)?.let { r ->
+                    Spacer(Modifier.height(3.dp))
+                    ImdbRatingInline(ratingText = r, labelSuffix = "")
                 }
             }
             Spacer(Modifier.width(8.dp))

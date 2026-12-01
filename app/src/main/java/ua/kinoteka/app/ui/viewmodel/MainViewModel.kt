@@ -31,6 +31,7 @@ import ua.kinoteka.app.data.model.FilmNotification
 import ua.kinoteka.app.data.model.FirebaseCustomConfig
 import ua.kinoteka.app.data.model.GeminiFillSummary
 import ua.kinoteka.app.data.model.MediaCategory
+import ua.kinoteka.app.data.model.SearchQueryParser
 import ua.kinoteka.app.data.model.SortDirection
 import ua.kinoteka.app.data.model.SortField
 import ua.kinoteka.app.data.model.TmdbCollectionDetails
@@ -420,9 +421,16 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
 
     val inlineImdbResults: StateFlow<List<TmdbSearchResult>> = combine(
         inlineImdbState,
-        allFilmIds
-    ) { state, libIds ->
-        state.results.filterNot { libIds.contains(it.compositeId) }
+        filterState,
+        allFilms,
+        _searchQuery
+    ) { state, filter, films, query ->
+        filterTmdbCandidates(
+            candidates = state.results,
+            filter = filter,
+            allLibraryFilms = films,
+            rawQuery = query
+        )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _collectionDetailsMap = MutableStateFlow<Map<Int, TmdbCollectionDetails>>(emptyMap())
@@ -450,20 +458,22 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     private val _addingCollectionIds = MutableStateFlow<Set<Int>>(emptySet())
     val addingCollectionIds: StateFlow<Set<Int>> = _addingCollectionIds.asStateFlow()
 
-    // --- «Не в бібліотеці» TMDB Discover Mode ---
+    // --- «Не в бібліотеці» TMDB Discover & Search Mode ---
     private val _discoverState = MutableStateFlow(DiscoverUiState())
     val discoverState: StateFlow<DiscoverUiState> = _discoverState.asStateFlow()
 
     val discoverResults: StateFlow<List<TmdbSearchResult>> = combine(
         discoverState,
-        allFilms
-    ) { state, films ->
-        val personalFilms = films.filter { it.isPersonal }
-        val libCompositeIds = personalFilms.map { it.id }.toSet()
-        val libTmdbIds = personalFilms.map { it.tmdbId }.toSet()
-        state.results.filterNot { item ->
-            libCompositeIds.contains(item.compositeId) || libTmdbIds.contains(item.tmdbId)
-        }
+        filterState,
+        allFilms,
+        _searchQuery
+    ) { state, filter, films, query ->
+        filterTmdbCandidates(
+            candidates = state.results,
+            filter = filter,
+            allLibraryFilms = films,
+            rawQuery = query
+        )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     // --- Manual IMDb/TMDB Search ---
@@ -498,21 +508,25 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                 }
         }
 
-        // Unified search bar inline IMDb + parallel TMDB Collections lookup (450ms debounce, >= 2 chars)
+        // Unified search bar inline bilingual IMDb + parallel TMDB Collections lookup (450ms debounce, >= 2 chars)
         viewModelScope.launch {
-            _searchQuery
-                .map { it.trim() }
+            combine(
+                _searchQuery.map { it.trim() },
+                _filterState.map { it.selectedYear }
+            ) { q, yearFilter -> q to yearFilter }
                 .debounce(450L)
                 .distinctUntilChanged()
-                .collect { q ->
+                .collect { (q, yearFilter) ->
                     if (q.length < 2) {
                         _inlineImdbState.value = TmdbSearchUiState()
                         return@collect
                     }
+                    val parsed = SearchQueryParser.parse(q)
+                    val effectiveYear = parsed.extractedYear ?: yearFilter
                     _inlineImdbState.update { it.copy(query = q, isLoading = true, error = null) }
                     val (mediaRes, collectionsRes) = coroutineScope {
-                        val mDeferred = async { repository.searchTmdb(q) }
-                        val cDeferred = async { repository.searchTmdbCollections(q) }
+                        val mDeferred = async { repository.searchTmdb(q, yearHint = effectiveYear) }
+                        val cDeferred = async { repository.searchTmdbCollections(parsed.cleanQuery) }
                         mDeferred.await() to cDeferred.await()
                     }
                     // Discard stale response if user already changed query
@@ -545,28 +559,38 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                 }
         }
 
-        // «Не в бібліотеці» TMDB Discover observer
+        // «Не в бібліотеці» observer: bilingual TMDB search when query is non-blank, TMDB Discover when query is blank
         viewModelScope.launch {
-            _filterState
-                .debounce(250L)
+            combine(
+                _filterState,
+                _searchQuery.map { it.trim() }
+            ) { filter, q -> filter to q }
+                .debounce(300L)
                 .distinctUntilChanged()
-                .collect { filter ->
+                .collect { (filter, q) ->
                     if (!filter.notInLibraryMode) {
                         _discoverState.value = DiscoverUiState()
                         return@collect
                     }
                     _discoverState.update { it.copy(isLoading = true, error = null) }
-                    val genreId = resolveTmdbGenreId(filter.selectedGenre, allFilms.value)
-                    val query = TmdbDiscoverQuery(
-                        categories = filter.selectedCategories,
-                        genreId = genreId,
-                        year = filter.selectedYear,
-                        minRating = filter.minImdb,
-                        sortField = filter.sortField,
-                        sortDirection = filter.sortDirection
-                    )
-                    val res = repository.discoverTmdbMedia(query)
-                    if (!_filterState.value.notInLibraryMode) return@collect
+                    val res = if (q.length >= 2) {
+                        val parsed = SearchQueryParser.parse(q)
+                        repository.searchTmdb(q, yearHint = parsed.extractedYear ?: filter.selectedYear)
+                    } else {
+                        val genreId = resolveTmdbGenreId(filter.selectedGenre, allFilms.value)
+                        val countryIso = resolveCountryIso(filter.selectedCountry)
+                        val query = TmdbDiscoverQuery(
+                            categories = filter.selectedCategories,
+                            genreId = genreId,
+                            year = filter.selectedYear,
+                            minRating = filter.minImdb,
+                            originCountryIso = countryIso,
+                            sortField = filter.sortField,
+                            sortDirection = filter.sortDirection
+                        )
+                        repository.discoverTmdbMedia(query)
+                    }
+                    if (!_filterState.value.notInLibraryMode || _searchQuery.value.trim() != q) return@collect
                     res.fold(
                         onSuccess = { list ->
                             _discoverState.value = DiscoverUiState(results = list, isLoading = false, error = null)
@@ -615,19 +639,140 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         }
     }
 
+    private fun FilmEntity.matchesTmdbResult(candidate: TmdbSearchResult): Boolean =
+        id == candidate.compositeId ||
+            (tmdbId == candidate.tmdbId && mediaType.equals(candidate.mediaType, ignoreCase = true))
+
+    /**
+     * Filters external TMDB candidates using active filter chips (Category, Genre/Excluded Genres,
+     * Year/Excluded Years, Country/Excluded Countries, Min IMDb) and excludes items already in the
+     * user's library using non-inverted matching (`personalFilms.none { ... }`).
+     */
+    private fun filterTmdbCandidates(
+        candidates: List<TmdbSearchResult>,
+        filter: FilterState,
+        allLibraryFilms: List<FilmEntity>,
+        rawQuery: String
+    ): List<TmdbSearchResult> {
+        if (candidates.isEmpty()) return emptyList()
+        val personalFilms = allLibraryFilms.filter { it.isPersonal }
+        val selectedGenreId = resolveTmdbGenreId(filter.selectedGenre, allLibraryFilms)
+        val excludedGenreIds = filter.excludedGenres
+            .mapNotNull { resolveTmdbGenreId(it, allLibraryFilms) }
+            .toSet()
+        val extractedYear = SearchQueryParser.parse(rawQuery).extractedYear
+
+        val filtered = candidates.filter { item ->
+            // Non-inverted library exclusion check
+            if (!personalFilms.none { it.matchesTmdbResult(item) }) return@filter false
+
+            if (filter.selectedCategories.isNotEmpty() &&
+                !filter.selectedCategories.contains(item.category)
+            ) return@filter false
+
+            if (selectedGenreId != null && !item.genreIds.contains(selectedGenreId)) {
+                return@filter false
+            }
+
+            if (excludedGenreIds.isNotEmpty() && item.genreIds.any { excludedGenreIds.contains(it) }) {
+                return@filter false
+            }
+
+            if (filter.selectedCountry != null && item.originCountries.isNotEmpty()) {
+                val matchesCountry = item.originCountries.any {
+                    Formatters.localizeCountry(it).equals(filter.selectedCountry, ignoreCase = true)
+                }
+                if (!matchesCountry) return@filter false
+            }
+
+            if (filter.excludedCountries.isNotEmpty() && item.originCountries.isNotEmpty()) {
+                val isExcluded = item.originCountries.any { code ->
+                    val loc = Formatters.localizeCountry(code)
+                    filter.excludedCountries.any { ex -> loc.equals(ex, ignoreCase = true) }
+                }
+                if (isExcluded) return@filter false
+            }
+
+            if (filter.selectedYear != null && item.year != filter.selectedYear) {
+                return@filter false
+            }
+
+            if (filter.excludedYears.isNotEmpty() && item.year != null && filter.excludedYears.contains(item.year)) {
+                return@filter false
+            }
+
+            if (filter.minImdb != null) {
+                val r = item.voteAverage ?: return@filter false
+                if (r < filter.minImdb) return@filter false
+            }
+
+            true
+        }
+
+        return if (extractedYear != null && filter.selectedYear == null) {
+            val (exactYear, others) = filtered.partition { it.year == extractedYear }
+            exactYear + others
+        } else {
+            filtered
+        }
+    }
+
+    private fun resolveCountryIso(countryUk: String?): String? {
+        val clean = countryUk?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: return null
+        return when {
+            clean == "сша" || clean == "usa" || clean == "us" -> "US"
+            clean.contains("великобрит") || clean.contains("брит") || clean == "uk" -> "GB"
+            clean.contains("україн") -> "UA"
+            clean.contains("франц") -> "FR"
+            clean.contains("німечч") -> "DE"
+            clean.contains("італ") -> "IT"
+            clean.contains("іспан") -> "ES"
+            clean.contains("канад") -> "CA"
+            clean.contains("япон") -> "JP"
+            clean.contains("коре") -> "KR"
+            clean.contains("австрал") -> "AU"
+            clean.contains("польщ") -> "PL"
+            clean.contains("швец") -> "SE"
+            clean.contains("дан") -> "DK"
+            clean.contains("норвег") -> "NO"
+            clean.contains("інд") -> "IN"
+            clean.contains("кита") -> "CN"
+            clean.contains("мексик") -> "MX"
+            clean.contains("бразил") -> "BR"
+            clean.contains("туреч") -> "TR"
+            clean.length == 2 && clean.all { it.isLetter() } -> clean.uppercase(Locale.US)
+            else -> null
+        }
+    }
+
     private fun applySearchFilterAndSort(
         source: List<FilmEntity>,
         query: String,
         filter: FilterState
     ): List<FilmEntity> {
-        val q = query.trim().lowercase()
+        val parsed = SearchQueryParser.parse(query)
+        val rawQ = parsed.rawQuery.lowercase()
+        val normQ = SearchQueryParser.normalize(parsed.cleanQuery)
+        val extractedYear = parsed.extractedYear
+
         val baseFiltered = source.filter { film ->
-            val matchesQuery = if (q.isEmpty()) true else {
-                film.titleUk.lowercase().contains(q) ||
-                    film.originalTitle.lowercase().contains(q) ||
-                    film.overview.lowercase().contains(q) ||
-                    film.genres.any { it.lowercase().contains(q) } ||
-                    (film.year?.toString()?.contains(q) == true)
+            val matchesQuery = if (rawQ.isEmpty()) true else {
+                val normTitle = SearchQueryParser.normalize(film.titleUk)
+                val normOrig = SearchQueryParser.normalize(film.originalTitle)
+                val normOverview = SearchQueryParser.normalize(film.overview)
+                val normOverviewEn = film.overviewEn?.let { SearchQueryParser.normalize(it) }.orEmpty()
+                val textMatched = if (normQ.isEmpty()) true else {
+                    normTitle.contains(normQ) ||
+                        normOrig.contains(normQ) ||
+                        film.titleUk.lowercase().contains(parsed.cleanQuery.lowercase()) ||
+                        film.originalTitle.lowercase().contains(parsed.cleanQuery.lowercase()) ||
+                        normOverview.contains(normQ) ||
+                        normOverviewEn.contains(normQ) ||
+                        film.genres.any { SearchQueryParser.normalize(it).contains(normQ) } ||
+                        (extractedYear == null && film.year?.toString()?.contains(rawQ) == true)
+                }
+                val yearMatched = extractedYear == null || film.year == extractedYear
+                textMatched && yearMatched
             }
             if (!matchesQuery) return@filter false
 

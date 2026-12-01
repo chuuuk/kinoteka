@@ -1,6 +1,8 @@
 package ua.kinoteka.app.data.remote
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -8,6 +10,7 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import ua.kinoteka.app.data.model.MediaCategory
+import ua.kinoteka.app.data.model.SearchQueryParser
 import ua.kinoteka.app.data.model.SortDirection
 import ua.kinoteka.app.data.model.SortField
 import ua.kinoteka.app.data.model.TmdbCollectionDetails
@@ -19,6 +22,7 @@ import ua.kinoteka.app.util.AppLogger
 import ua.kinoteka.app.util.Formatters
 import ua.kinoteka.app.util.LogSource
 import java.util.Locale
+import kotlin.math.ln
 
 class TmdbApiService(private val client: OkHttpClient) {
 
@@ -62,24 +66,235 @@ class TmdbApiService(private val client: OkHttpClient) {
         }
     }
 
-    suspend fun searchMulti(query: String, apiKey: String): List<TmdbSearchResult> =
+    /**
+     * Bilingual (`uk-UA` + `en-US`) parallel search with inline year parsing (e.g. "it 1990", "воно 1990").
+     * Deduplicates by `(mediaType, id)` preferring Ukrainian display fields while preserving English/original
+     * titles for ranking so queries like "the empress" rank Імператриця / Die Kaiserin (2022) #1.
+     */
+    suspend fun searchMulti(
+        query: String,
+        apiKey: String,
+        yearHint: Int? = null
+    ): List<TmdbSearchResult> =
         withContext(Dispatchers.IO) {
-            val trimmed = query.trim()
-            if (trimmed.isEmpty()) return@withContext emptyList()
-            AppLogger.info(LogSource.TMDB, "Пошук multi: \"$trimmed\"")
-            val json = executeGet(
-                path = "/search/multi",
-                params = mapOf(
-                    "query" to trimmed,
-                    "language" to "uk-UA",
-                    "include_adult" to "false"
-                ),
-                apiKey = apiKey
+            val parsed = SearchQueryParser.parse(query)
+            val cleanQuery = parsed.cleanQuery
+            if (cleanQuery.isEmpty()) return@withContext emptyList()
+            val effectiveYear = parsed.extractedYear ?: yearHint
+
+            AppLogger.info(
+                LogSource.TMDB,
+                "Двомовний пошук multi: \"$cleanQuery\" (рік=${effectiveYear ?: "будь-який"})"
             )
-            val results = parseSearchResults(json.optJSONArray("results"), forcedMediaType = null)
-            AppLogger.info(LogSource.TMDB, "Знайдено ${results.size} результатів для \"$trimmed\"")
-            results
+
+            val merged = linkedMapOf<String, TmdbSearchResult>()
+
+            fun mergeInto(
+                items: List<TmdbSearchResult>,
+                isEnglishPass: Boolean
+            ) {
+                items.forEach { item ->
+                    val key = item.compositeId
+                    val existing = merged[key]
+                    if (existing == null) {
+                        merged[key] = if (isEnglishPass) {
+                            item.copy(englishTitle = item.title)
+                        } else {
+                            item
+                        }
+                    } else if (isEnglishPass) {
+                        merged[key] = existing.copy(
+                            englishTitle = existing.englishTitle.ifBlank { item.title },
+                            originalTitle = existing.originalTitle.ifBlank { item.originalTitle },
+                            posterPath = existing.posterPath ?: item.posterPath,
+                            year = existing.year ?: item.year,
+                            voteAverage = existing.voteAverage ?: item.voteAverage,
+                            genreIds = existing.genreIds.ifEmpty { item.genreIds },
+                            popularity = maxOf(existing.popularity, item.popularity),
+                            voteCount = maxOf(existing.voteCount, item.voteCount),
+                            originCountries = (existing.originCountries + item.originCountries).distinct()
+                        )
+                    } else {
+                        // Prefer Ukrainian localized display fields when uk-UA pass arrives after en-US
+                        val preferUkTitle = item.title.takeIf { it.isNotBlank() } ?: existing.title
+                        val preferUkOverview = if (Formatters.hasUkrainianOverview(item.overview)) {
+                            item.overview
+                        } else {
+                            existing.overview.ifBlank { item.overview }
+                        }
+                        merged[key] = existing.copy(
+                            title = preferUkTitle,
+                            originalTitle = item.originalTitle.ifBlank { existing.originalTitle },
+                            overview = preferUkOverview,
+                            posterPath = item.posterPath ?: existing.posterPath,
+                            year = item.year ?: existing.year,
+                            voteAverage = item.voteAverage ?: existing.voteAverage,
+                            genreIds = item.genreIds.ifEmpty { existing.genreIds },
+                            popularity = maxOf(existing.popularity, item.popularity),
+                            voteCount = maxOf(existing.voteCount, item.voteCount),
+                            originCountries = (existing.originCountries + item.originCountries).distinct()
+                        )
+                    }
+                }
+            }
+
+            coroutineScope {
+                val ukMultiDef = async {
+                    runCatching {
+                        val json = executeGet(
+                            path = "/search/multi",
+                            params = mapOf(
+                                "query" to cleanQuery,
+                                "language" to "uk-UA",
+                                "include_adult" to "false"
+                            ),
+                            apiKey = apiKey
+                        )
+                        parseSearchResults(json.optJSONArray("results"), forcedMediaType = null)
+                    }
+                }
+                val enMultiDef = async {
+                    runCatching {
+                        val json = executeGet(
+                            path = "/search/multi",
+                            params = mapOf(
+                                "query" to cleanQuery,
+                                "language" to "en-US",
+                                "include_adult" to "false"
+                            ),
+                            apiKey = apiKey
+                        )
+                        parseSearchResults(json.optJSONArray("results"), forcedMediaType = null)
+                    }
+                }
+
+                // When a year is present (inline or filter), also run year-targeted movie & TV queries so classics like "it 1990" are never buried
+                val ukYearMovieDef = effectiveYear?.let { y ->
+                    async {
+                        runCatching {
+                            val json = executeGet(
+                                path = "/search/movie",
+                                params = mapOf(
+                                    "query" to cleanQuery,
+                                    "language" to "uk-UA",
+                                    "year" to y.toString(),
+                                    "include_adult" to "false"
+                                ),
+                                apiKey = apiKey
+                            )
+                            parseSearchResults(json.optJSONArray("results"), forcedMediaType = "movie")
+                        }.getOrDefault(emptyList())
+                    }
+                }
+                val enYearMovieDef = effectiveYear?.let { y ->
+                    async {
+                        runCatching {
+                            val json = executeGet(
+                                path = "/search/movie",
+                                params = mapOf(
+                                    "query" to cleanQuery,
+                                    "language" to "en-US",
+                                    "year" to y.toString(),
+                                    "include_adult" to "false"
+                                ),
+                                apiKey = apiKey
+                            )
+                            parseSearchResults(json.optJSONArray("results"), forcedMediaType = "movie")
+                        }.getOrDefault(emptyList())
+                    }
+                }
+                val ukYearTvDef = effectiveYear?.let { y ->
+                    async {
+                        runCatching {
+                            val json = executeGet(
+                                path = "/search/tv",
+                                params = mapOf(
+                                    "query" to cleanQuery,
+                                    "language" to "uk-UA",
+                                    "first_air_date_year" to y.toString(),
+                                    "include_adult" to "false"
+                                ),
+                                apiKey = apiKey
+                            )
+                            parseSearchResults(json.optJSONArray("results"), forcedMediaType = "tv")
+                        }.getOrDefault(emptyList())
+                    }
+                }
+                val enYearTvDef = effectiveYear?.let { y ->
+                    async {
+                        runCatching {
+                            val json = executeGet(
+                                path = "/search/tv",
+                                params = mapOf(
+                                    "query" to cleanQuery,
+                                    "language" to "en-US",
+                                    "first_air_date_year" to y.toString(),
+                                    "include_adult" to "false"
+                                ),
+                                apiKey = apiKey
+                            )
+                            parseSearchResults(json.optJSONArray("results"), forcedMediaType = "tv")
+                        }.getOrDefault(emptyList())
+                    }
+                }
+
+                val ukMultiRes = ukMultiDef.await()
+                val enMultiRes = enMultiDef.await()
+                if (ukMultiRes.isFailure && enMultiRes.isFailure) {
+                    throw ukMultiRes.exceptionOrNull()
+                        ?: enMultiRes.exceptionOrNull()
+                        ?: IllegalStateException("Помилка пошуку TMDB")
+                }
+
+                // Merge uk-UA first so Ukrainian titles/overviews take precedence
+                ukYearMovieDef?.await()?.let { mergeInto(it, isEnglishPass = false) }
+                ukYearTvDef?.await()?.let { mergeInto(it, isEnglishPass = false) }
+                mergeInto(ukMultiRes.getOrDefault(emptyList()), isEnglishPass = false)
+
+                enYearMovieDef?.await()?.let { mergeInto(it, isEnglishPass = true) }
+                enYearTvDef?.await()?.let { mergeInto(it, isEnglishPass = true) }
+                mergeInto(enMultiRes.getOrDefault(emptyList()), isEnglishPass = true)
+            }
+
+            // Rank results: exact year boost + exact/prefix title match across uk/en/original + popularity/voteCount
+            val normQuery = SearchQueryParser.normalize(cleanQuery)
+            val ranked = merged.values.sortedByDescending { item ->
+                scoreSearchCandidate(item, normQuery, effectiveYear)
+            }
+            AppLogger.info(LogSource.TMDB, "Двомовний пошук знайшов ${ranked.size} результатів для \"$cleanQuery\"")
+            ranked
         }
+
+    private fun scoreSearchCandidate(
+        item: TmdbSearchResult,
+        normQuery: String,
+        targetYear: Int?
+    ): Double {
+        var score = 0.0
+        if (targetYear != null && item.year == targetYear) {
+            score += 10_000.0
+        }
+        val candidates = listOf(item.title, item.englishTitle, item.originalTitle)
+            .map { SearchQueryParser.normalize(it) }
+            .filter { it.isNotBlank() }
+
+        val titleScore = when {
+            candidates.any { it == normQuery } -> 2_500.0
+            candidates.any { it.startsWith("$normQuery ") || it.startsWith(normQuery) } -> 1_100.0
+            candidates.any { it.contains(" $normQuery ") || it.endsWith(" $normQuery") } -> 650.0
+            candidates.any { it.contains(normQuery) } -> 350.0
+            else -> 0.0
+        }
+        score += titleScore
+
+        // Popularity + vote count boost (breaks ties so mainstream titles like "The Empress" (2022) rank #1)
+        val popBoost = ln(1.0 + item.popularity.coerceAtLeast(0.0)) * 85.0
+        val votesBoost = ln(1.0 + item.voteCount.coerceAtLeast(0).toDouble()) * 45.0
+        score += popBoost + votesBoost
+
+        if (item.posterPath != null) score += 25.0
+        return score
+    }
 
     suspend fun searchTyped(
         query: String,
@@ -615,6 +830,10 @@ class TmdbApiService(private val client: OkHttpClient) {
             params["vote_average.gte"] = String.format(Locale.US, "%.1f", minR)
         }
 
+        query.originCountryIso?.trim()?.takeIf { it.isNotBlank() }?.let { iso ->
+            params["with_origin_country"] = iso.uppercase(Locale.US)
+        }
+
         return params
     }
 
@@ -668,12 +887,22 @@ class TmdbApiService(private val client: OkHttpClient) {
             val year = dateStr.take(4).toIntOrNull()
             val poster = obj.optString("poster_path", "").takeIf { it.isNotBlank() && it != "null" }
             val vote = obj.optDouble("vote_average", 0.0).takeIf { !it.isNaN() && it > 0.0 }
+            val popularity = obj.optDouble("popularity", 0.0).takeIf { !it.isNaN() && it > 0.0 } ?: 0.0
+            val voteCount = obj.optInt("vote_count", 0).coerceAtLeast(0)
             val gIdsArr = obj.optJSONArray("genre_ids")
             val gIds = mutableListOf<Int>()
             if (gIdsArr != null) {
                 for (j in 0 until gIdsArr.length()) {
                     val gid = gIdsArr.optInt(j, -1)
                     if (gid > 0) gIds.add(gid)
+                }
+            }
+            val originArr = obj.optJSONArray("origin_country")
+            val origins = mutableListOf<String>()
+            if (originArr != null) {
+                for (j in 0 until originArr.length()) {
+                    val code = originArr.optString(j, "").trim()
+                    if (code.isNotBlank()) origins.add(code)
                 }
             }
 
@@ -687,7 +916,10 @@ class TmdbApiService(private val client: OkHttpClient) {
                     posterPath = poster,
                     year = year,
                     voteAverage = vote,
-                    genreIds = gIds
+                    genreIds = gIds,
+                    popularity = popularity,
+                    voteCount = voteCount,
+                    originCountries = origins
                 )
             )
         }

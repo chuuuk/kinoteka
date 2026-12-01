@@ -165,7 +165,9 @@ fun ImdbRatingInline(
             text = if (labelSuffix.isNotEmpty()) "$ratingText $labelSuffix" else ratingText,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurface,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
