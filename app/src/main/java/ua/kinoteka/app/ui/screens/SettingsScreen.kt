@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -66,6 +67,7 @@ import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -82,7 +84,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -114,6 +115,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -142,6 +144,7 @@ import ua.kinoteka.app.data.model.ThemeMode
 import ua.kinoteka.app.ui.components.AdminUserManagementSheet
 import ua.kinoteka.app.ui.components.CustomFirebaseDialog
 import ua.kinoteka.app.ui.components.KinotekaDynamicLogo
+import ua.kinoteka.app.ui.components.KinotekaSnackbarHost
 import ua.kinoteka.app.ui.components.LoginDialog
 import ua.kinoteka.app.ui.components.TabDeleteConfirmDialog
 import ua.kinoteka.app.ui.components.UniversalConfigDialog
@@ -167,6 +170,8 @@ private data class VisualThemeOption(
     val bodyBg: Color,
     val cardBg: Color,
     val accent: Color,
+    val isSplitSystem: Boolean = false,
+    val isCustomColor: Boolean = false,
     val isSelected: (ThemeMode, ColorPalette) -> Boolean,
     val onSelect: () -> Unit
 )
@@ -341,11 +346,19 @@ fun SettingsScreen(
     val visualThemes = remember(prefs.themeMode, prefs.colorPalette, prefs.customAccentColorArgb) {
         val darkAccent = when (prefs.colorPalette) {
             ColorPalette.CUSTOM -> Color(prefs.customAccentColorArgb)
+            ColorPalette.EMERALD -> Color(0xFF8AD8BE)
             ColorPalette.LAVENDER -> Color(0xFFD4BCFF)
             ColorPalette.BURGUNDY -> Color(0xFFFFB1C2)
             ColorPalette.BLUE -> Color(0xFF8AB4F8)
             else -> Color(0xFF82C8FF)
         }
+        val customAccent = Color(prefs.customAccentColorArgb)
+        val customHeader = lerp(Color(0xFFEDF2F9), customAccent, 0.16f)
+        val customBody = lerp(Color(0xFFFBFCFE), customAccent, 0.04f)
+        // Exact symmetric 3x3 grid order:
+        // Row 1: Блакитна, Синя, Лавандова
+        // Row 2: Смарагдова, Бургунді, Темна
+        // Row 3: AMOLED, Як у системи, Власний колір
         listOf(
             VisualThemeOption(
                 id = "sky_blue",
@@ -358,20 +371,6 @@ fun SettingsScreen(
                 onSelect = {
                     viewModel.updateSettingsPreview {
                         it.copy(themeMode = ThemeMode.LIGHT, colorPalette = ColorPalette.SKY_BLUE)
-                    }
-                }
-            ),
-            VisualThemeOption(
-                id = "system",
-                title = "Як у системи",
-                headerBg = Color(0xFFE5EAF3),
-                bodyBg = Color(0xFFF5F7FB),
-                cardBg = Color(0xFFFFFFFF),
-                accent = Color(0xFF4A6FA5),
-                isSelected = { mode, pal -> mode == ThemeMode.SYSTEM && pal == ColorPalette.SYSTEM },
-                onSelect = {
-                    viewModel.updateSettingsPreview {
-                        it.copy(themeMode = ThemeMode.SYSTEM, colorPalette = ColorPalette.SYSTEM)
                     }
                 }
             ),
@@ -400,6 +399,20 @@ fun SettingsScreen(
                 onSelect = {
                     viewModel.updateSettingsPreview {
                         it.copy(themeMode = ThemeMode.LIGHT, colorPalette = ColorPalette.LAVENDER)
+                    }
+                }
+            ),
+            VisualThemeOption(
+                id = "emerald",
+                title = "Смарагдова",
+                headerBg = Color(0xFFE2F1EB),
+                bodyBg = Color(0xFFF3F8F6),
+                cardBg = Color(0xFFFFFFFF),
+                accent = Color(0xFF1F6E58),
+                isSelected = { mode, pal -> mode == ThemeMode.LIGHT && pal == ColorPalette.EMERALD },
+                onSelect = {
+                    viewModel.updateSettingsPreview {
+                        it.copy(themeMode = ThemeMode.LIGHT, colorPalette = ColorPalette.EMERALD)
                     }
                 }
             ),
@@ -440,13 +453,39 @@ fun SettingsScreen(
                 onSelect = {
                     viewModel.updateSettingsPreview { it.copy(themeMode = ThemeMode.AMOLED) }
                 }
+            ),
+            VisualThemeOption(
+                id = "system",
+                title = "Як у системи",
+                headerBg = Color(0xFFE7F2FE),
+                bodyBg = Color(0xFFF8FBFF),
+                cardBg = Color(0xFFFFFFFF),
+                accent = Color(0xFF4A6FA5),
+                isSplitSystem = true,
+                isSelected = { mode, pal -> mode == ThemeMode.SYSTEM && pal == ColorPalette.SYSTEM },
+                onSelect = {
+                    viewModel.updateSettingsPreview {
+                        it.copy(themeMode = ThemeMode.SYSTEM, colorPalette = ColorPalette.SYSTEM)
+                    }
+                }
+            ),
+            VisualThemeOption(
+                id = "custom",
+                title = "Власний колір",
+                headerBg = customHeader,
+                bodyBg = customBody,
+                cardBg = Color(0xFFFFFFFF),
+                accent = customAccent,
+                isCustomColor = true,
+                isSelected = { _, pal -> pal == ColorPalette.CUSTOM },
+                onSelect = { showCustomColorDialog = true }
             )
         )
     }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { KinotekaSnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text("Налаштування") },
@@ -730,85 +769,6 @@ fun SettingsScreen(
                             }
                             repeat(3 - rowItems.size) {
                                 Spacer(Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
-
-                // Full-width «Власний колір» row with Palette icon on left & multicolor rainbow circle on right
-                val isCustomSelected = prefs.colorPalette == ColorPalette.CUSTOM
-                val customRowShape = RoundedCornerShape(12.dp)
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(customRowShape)
-                        .clickable { showCustomColorDialog = true },
-                    shape = customRowShape,
-                    color = if (isCustomSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                    else MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(
-                        width = if (isCustomSelected) 1.5.dp else 1.dp,
-                        color = if (isCustomSelected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.outlineVariant
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Palette,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = "Власний колір",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                drawCircle(
-                                    brush = Brush.sweepGradient(
-                                        colors = listOf(
-                                            Color(0xFFFF3B30),
-                                            Color(0xFFFF9500),
-                                            Color(0xFFFFCC00),
-                                            Color(0xFF34C759),
-                                            Color(0xFF00C7BE),
-                                            Color(0xFF007AFF),
-                                            Color(0xFFAF52DE),
-                                            Color(0xFFFF2D55),
-                                            Color(0xFFFF3B30)
-                                        )
-                                    )
-                                )
-                            }
-                            if (isCustomSelected) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(9.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(prefs.customAccentColorArgb))
-                                        .border(1.dp, Color.White, CircleShape)
-                                )
                             }
                         }
                     }
@@ -1287,9 +1247,9 @@ fun SettingsScreen(
                     .padding(top = 4.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.RestartAlt,
+                    imageVector = Icons.Rounded.Refresh,
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(20.dp)
                 )
                 Spacer(Modifier.width(8.dp))
                 Text("Скинути налаштування")
@@ -2081,50 +2041,182 @@ private fun VisualThemePreviewCard(
                     .background(option.bodyBg)
                     .border(0.75.dp, option.accent.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
             ) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(17.dp)
-                            .background(option.headerBg)
-                            .padding(horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
+                if (option.isSplitSystem) {
+                    // Clean vertical 50/50 Light | Dark split preview with crisp 1dp center divider
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        // Left half: Light theme surface, header bar & content bars
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(Color(0xFFF8FBFF))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(17.dp)
+                                    .background(Color(0xFFE7F2FE))
+                                    .padding(horizontal = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(18.dp)
+                                        .height(4.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(Color(0xFF1B64D8))
+                                )
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(start = 5.dp, top = 5.dp, bottom = 5.dp, end = 3.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(10.dp)
+                                        .clip(RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp))
+                                        .background(Color(0xFFFFFFFF))
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.82f)
+                                        .height(10.dp)
+                                        .clip(RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp))
+                                        .background(Color(0xFFFFFFFF))
+                                )
+                            }
+                        }
+
+                        // Crisp 1dp vertical split divider
                         Box(
                             modifier = Modifier
-                                .width(22.dp)
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(option.accent)
+                                .width(1.dp)
+                                .fillMaxHeight()
+                                .background(MaterialTheme.colorScheme.outlineVariant)
                         )
-                        Box(
+
+                        // Right half: Dark theme surface, header bar & content bars
+                        Column(
                             modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(option.accent)
-                        )
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(Color(0xFF0F141B))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(17.dp)
+                                    .background(Color(0xFF1B2430))
+                                    .padding(horizontal = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF82C8FF))
+                                )
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(start = 3.dp, top = 5.dp, bottom = 5.dp, end = 5.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(10.dp)
+                                        .clip(RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp))
+                                        .background(Color(0xFF1B2430))
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.7f)
+                                        .height(10.dp)
+                                        .clip(RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp))
+                                        .background(Color(0xFF1B2430))
+                                )
+                            }
+                        }
                     }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Box(
+                } else {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(10.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(option.cardBg)
-                        )
-                        Box(
+                                .height(17.dp)
+                                .background(option.headerBg)
+                                .padding(horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(22.dp)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(option.accent)
+                            )
+                            if (option.isCustomColor) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .border(0.5.dp, Color.White.copy(alpha = 0.8f), CircleShape)
+                                ) {
+                                    Canvas(modifier = Modifier.fillMaxSize()) {
+                                        drawCircle(
+                                            brush = Brush.sweepGradient(
+                                                colors = listOf(
+                                                    Color(0xFFFF3B30),
+                                                    Color(0xFFFF9500),
+                                                    Color(0xFFFFCC00),
+                                                    Color(0xFF34C759),
+                                                    Color(0xFF00C7BE),
+                                                    Color(0xFF007AFF),
+                                                    Color(0xFFAF52DE),
+                                                    Color(0xFFFF2D55),
+                                                    Color(0xFFFF3B30)
+                                                )
+                                            )
+                                        )
+                                    }
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(option.accent)
+                                )
+                            }
+                        }
+                        Column(
                             modifier = Modifier
-                                .fillMaxWidth(0.72f)
-                                .height(10.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(option.cardBg)
-                        )
+                                .fillMaxSize()
+                                .padding(5.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(10.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(option.cardBg)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.72f)
+                                    .height(10.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(option.cardBg)
+                            )
+                        }
                     }
                 }
 

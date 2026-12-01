@@ -38,8 +38,9 @@ fun OtaUpdateDialog(
 
     AlertDialog(
         onDismissRequest = { if (!state.isDownloading) onDismiss() },
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 0.dp,
         icon = {
             Icon(
                 imageVector = Icons.Rounded.SystemUpdate,

@@ -13,11 +13,12 @@ data class LocalNotificationEntity(
     val titleUk: String,
     val posterUrl: String?,
     val year: Int?,
-    val type: String, // FilmNotification.TYPE_RELEASE_THEATRICAL or TYPE_RELEASE_DIGITAL
+    val type: String, // FilmNotification.TYPE_RELEASE_THEATRICAL, TYPE_RELEASE_DIGITAL, or TYPE_RELEASE_EPISODE
     val releaseDate: String, // ISO YYYY-MM-DD
     val messageBody: String,
     val isRead: Boolean = false,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val isPriorityFavorite: Boolean = false
 ) {
     fun toFilmNotification(recipientUid: String = ""): FilmNotification = FilmNotification(
         id = id,
@@ -26,6 +27,7 @@ data class LocalNotificationEntity(
         senderName = when (type) {
             FilmNotification.TYPE_RELEASE_THEATRICAL -> "Світовий реліз"
             FilmNotification.TYPE_RELEASE_DIGITAL -> "Цифровий реліз"
+            FilmNotification.TYPE_RELEASE_EPISODE -> "Нова серія"
             else -> "Кінотека"
         },
         tmdbId = tmdbId,
@@ -37,6 +39,7 @@ data class LocalNotificationEntity(
         createdAt = createdAt,
         isThanked = false,
         type = type,
-        messageBody = messageBody
+        messageBody = messageBody,
+        isPriorityFavorite = isPriorityFavorite
     )
 }

@@ -11,5 +11,12 @@ data class CustomListEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val isShared: Boolean = false,
     val ownerUid: String = "",
-    val sharedWithUids: List<String> = emptyList()
-)
+    val sharedWithUids: List<String> = emptyList(),
+    val listId: String = "",
+    val ownerEmail: String = "",
+    val sharedWithEmails: List<String> = emptyList()
+) {
+    /** Canonical Firestore document ID in `shared_lists/{docId}` (falls back to name for legacy docs). */
+    val cloudDocId: String
+        get() = listId.ifBlank { name }
+}

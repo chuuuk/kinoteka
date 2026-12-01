@@ -117,6 +117,7 @@ fun KinotekaTheme(
         ColorPalette.SKY_BLUE -> if (isDark) SkyBlueDarkScheme else SkyBlueLightScheme
         ColorPalette.BLUE -> if (isDark) DeepBlueDarkScheme else DeepBlueLightScheme
         ColorPalette.LAVENDER -> if (isDark) LavenderDarkScheme else LavenderLightScheme
+        ColorPalette.EMERALD -> if (isDark) EmeraldDarkScheme else EmeraldLightScheme
         ColorPalette.BURGUNDY -> if (isDark) BurgundyDarkScheme else BurgundyLightScheme
         ColorPalette.CUSTOM -> customColorScheme(
             seedColor = androidx.compose.ui.graphics.Color(customAccentColorArgb),

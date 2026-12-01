@@ -62,9 +62,9 @@ object OtaUpdateManager {
     }
 
     /**
-     * Checks GitHub Releases API (`chuuuk/kinoteka`) using SemVer comparison against
-     * [BuildConfig.VERSION_NAME], falling back to Firebase Hosting `version.json`
-     * if GitHub API is unreachable or rate-limited.
+     * Checks Firebase Hosting `version.json` with cache-busting (`?t=...`, `Cache-Control: no-cache, no-store`,
+     * `Pragma: no-cache`) as the primary manifest, falling back to GitHub Releases API (`chuuuk/kinoteka`)
+     * if Hosting is unreachable. Compares both `versionCode` and semantic `versionName`.
      */
     suspend fun checkForUpdate(baseClient: OkHttpClient): Result<OtaReleaseInfo?> =
         withContext(Dispatchers.IO) {
@@ -75,19 +75,28 @@ object OtaUpdateManager {
                     .callTimeout(12, TimeUnit.SECONDS)
                     .build()
 
-                val ghRelease = fetchLatestFromGitHub(client, GITHUB_RELEASES_API_URL)
+                var primaryError: Throwable? = null
+                val primaryRelease = runCatching {
+                    fetchFromVersionJson(client)
+                }.onFailure { err ->
+                    primaryError = err
+                    AppLogger.warn(LogSource.APP, "OTA primary (version.json) не вдався: ${err.message}")
+                }.getOrNull()
 
-                val candidate = ghRelease ?: fetchFromVersionJson(client)
-                    ?: error("Не вдалося отримати інформацію про оновлення")
+                val candidate = primaryRelease
+                    ?: fetchLatestFromGitHub(client, GITHUB_RELEASES_API_URL)
+                    ?: throw IllegalStateException(
+                        primaryError?.message ?: "Не вдалося отримати інформацію про оновлення"
+                    )
 
                 val currentName = BuildConfig.VERSION_NAME
-                val isNewer = isNewerSemVer(candidate.versionName, currentName) ||
-                    (candidate.versionCode > 0 && candidate.versionCode > BuildConfig.VERSION_CODE)
+                val isNewer = (candidate.versionCode > 0 && candidate.versionCode > BuildConfig.VERSION_CODE) ||
+                    isNewerSemVer(candidate.versionName, currentName)
 
                 AppLogger.info(
                     LogSource.APP,
-                    "OTA-перевірка: локальна v$currentName (${BuildConfig.VERSION_CODE}), " +
-                        "віддалена v${candidate.versionName} (${candidate.versionCode}), isNewer=$isNewer"
+                    "OTA-перевірка: локальна v$currentName (code=${BuildConfig.VERSION_CODE}), " +
+                        "віддалена v${candidate.versionName} (code=${candidate.versionCode}), isNewer=$isNewer"
                 )
 
                 if (isNewer) candidate else null
@@ -97,16 +106,21 @@ object OtaUpdateManager {
         }
 
     private fun fetchLatestFromGitHub(client: OkHttpClient, apiUrl: String): OtaReleaseInfo? = runCatching {
+        AppLogger.info(LogSource.APP, "OTA fallback запит: $apiUrl")
         val request = Request.Builder()
             .url(apiUrl)
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "Kinoteka-Android/${BuildConfig.VERSION_NAME}")
-            .header("Cache-Control", "no-cache")
+            .header("Cache-Control", "no-cache, no-store")
+            .header("Pragma", "no-cache")
             .get()
             .build()
 
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return null
+            if (!response.isSuccessful) {
+                AppLogger.warn(LogSource.APP, "OTA GitHub fallback HTTP ${response.code}")
+                return null
+            }
             val body = response.body?.string().orEmpty().trim()
             if (body.isBlank()) return null
 
@@ -138,10 +152,13 @@ object OtaUpdateManager {
         }
     }.getOrNull()
 
-    private fun fetchFromVersionJson(client: OkHttpClient): OtaReleaseInfo? {
+    private fun fetchFromVersionJson(client: OkHttpClient): OtaReleaseInfo {
+        val bustedUrl = "$VERSION_JSON_URL?t=${System.currentTimeMillis()}"
+        AppLogger.info(LogSource.APP, "OTA запит: $bustedUrl")
         val request = Request.Builder()
-            .url(VERSION_JSON_URL)
-            .header("Cache-Control", "no-cache")
+            .url(bustedUrl)
+            .header("Cache-Control", "no-cache, no-store")
+            .header("Pragma", "no-cache")
             .header("Accept", "application/json")
             .get()
             .build()

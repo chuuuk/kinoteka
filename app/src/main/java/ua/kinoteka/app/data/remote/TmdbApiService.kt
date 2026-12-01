@@ -313,6 +313,91 @@ class TmdbApiService(private val client: OkHttpClient) {
         }.getOrDefault(null to null)
     }
 
+    data class TvEpisodeReleaseInfo(
+        val seasonNumber: Int,
+        val episodeNumber: Int,
+        val episodeName: String?,
+        val airDate: String,
+        val isStaggeredSeason: Boolean,
+        val nextEpisodeAirDate: String?
+    )
+
+    /**
+     * Inspects TMDB `/tv/{id}` (`last_episode_to_air`, `next_episode_to_air`) and
+     * `/tv/{id}/season/{season_number}` to distinguish staggered weekly/multi-day releases
+     * from simultaneous full-season drops and return the latest aired episode.
+     */
+    suspend fun fetchTvEpisodeReleaseInfo(
+        tvId: Int,
+        apiKey: String
+    ): TvEpisodeReleaseInfo? = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank()) return@withContext null
+        runCatching {
+            val tvJson = executeGet(
+                path = "/tv/$tvId",
+                params = mapOf("language" to "uk-UA"),
+                apiKey = apiKey
+            )
+            val status = tvJson.optString("status", "")
+            val lastEp = tvJson.optJSONObject("last_episode_to_air")
+            val nextEp = tvJson.optJSONObject("next_episode_to_air")
+            val nextEpAirDate = normalizeIsoDate(nextEp?.optString("air_date", ""))
+
+            val lastSeason = lastEp?.optInt("season_number", -1) ?: -1
+            val nextSeason = nextEp?.optInt("season_number", -1) ?: -1
+            val targetSeason = when {
+                lastSeason > 0 -> lastSeason
+                nextSeason > 0 -> nextSeason
+                else -> return@runCatching null
+            }
+
+            // Skip long-ended shows with no upcoming episode unless last_episode_to_air exists
+            if (lastEp == null && nextEpAirDate == null && status.equals("Ended", ignoreCase = true)) {
+                return@runCatching null
+            }
+
+            val seasonJson = runCatching {
+                executeGet(
+                    path = "/tv/$tvId/season/$targetSeason",
+                    params = mapOf("language" to "uk-UA"),
+                    apiKey = apiKey
+                )
+            }.getOrNull()
+
+            val episodesArr = seasonJson?.optJSONArray("episodes")
+            val distinctDates = linkedSetOf<String>()
+            var epCount = 0
+            if (episodesArr != null) {
+                for (i in 0 until episodesArr.length()) {
+                    val epObj = episodesArr.optJSONObject(i) ?: continue
+                    val d = normalizeIsoDate(epObj.optString("air_date", ""))
+                    if (d != null) {
+                        distinctDates.add(d)
+                        epCount++
+                    }
+                }
+            }
+            // Staggered release: at least 2 episodes airing across 2+ distinct calendar dates
+            val isStaggered = epCount >= 2 && distinctDates.size >= 2
+
+            val epSeason = lastEp?.optInt("season_number", -1)?.takeIf { it > 0 } ?: targetSeason
+            val epNumber = lastEp?.optInt("episode_number", -1)?.takeIf { it > 0 } ?: return@runCatching null
+            val epAirDate = normalizeIsoDate(lastEp.optString("air_date", "")) ?: return@runCatching null
+            val epName = lastEp.optString("name", "")
+                .trim()
+                .takeIf { it.isNotBlank() && !it.equals("Episode $epNumber", ignoreCase = true) }
+
+            TvEpisodeReleaseInfo(
+                seasonNumber = epSeason,
+                episodeNumber = epNumber,
+                episodeName = epName,
+                airDate = epAirDate,
+                isStaggeredSeason = isStaggered,
+                nextEpisodeAirDate = nextEpAirDate
+            )
+        }.getOrNull()
+    }
+
     private fun normalizeIsoDate(raw: String?): String? {
         val candidate = raw?.trim()?.take(10) ?: return null
         return if (Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(candidate)) candidate else null

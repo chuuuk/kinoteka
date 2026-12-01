@@ -27,7 +27,8 @@ enum class TestNotificationType(val labelUk: String) {
     RECOMMENDED("Порекомендували фільм"),
     THANKED("Подякували"),
     THEATRICAL_RELEASE("Вийшов у прокат"),
-    DIGITAL_RELEASE("Вийшов цифровий реліз")
+    DIGITAL_RELEASE("Вийшов цифровий реліз"),
+    EPISODE_FAVORITE("Вихід нової серії (Бажане)")
 }
 
 data class DndScheduleConfig(
@@ -45,6 +46,7 @@ object NotificationHelper {
     const val CHANNEL_ID_SOCIAL = "kinoteka_social"
     const val CHANNEL_ID_RELEASE_THEATRICAL = "kinoteka_release_theatrical"
     const val CHANNEL_ID_RELEASE_DIGITAL = "kinoteka_release_digital"
+    const val CHANNEL_ID_RELEASE_EPISODE = "kinoteka_release_episode"
     const val EXTRA_NOTIFICATION_ID = "extra_kinoteka_notification_id"
 
     private const val PREFS_NOTIFIED = "kinoteka_notified_recs"
@@ -108,11 +110,21 @@ object NotificationHelper {
             enableVibration(true)
         }
 
+        val episodeChannel = NotificationChannel(
+            CHANNEL_ID_RELEASE_EPISODE,
+            "Нові серії серіалів",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Сповіщення про вихід нових серій серіалів із вашого списку"
+            enableVibration(true)
+        }
+
         manager.createNotificationChannel(loudChannel)
         manager.createNotificationChannel(silentChannel)
         manager.createNotificationChannel(socialChannel)
         manager.createNotificationChannel(theatricalChannel)
         manager.createNotificationChannel(digitalChannel)
+        manager.createNotificationChannel(episodeChannel)
     }
 
     fun saveDndConfig(context: Context, prefs: UserPreferences) {
@@ -294,7 +306,16 @@ object NotificationHelper {
         ensureChannels(context)
 
         val useSilentChannel = inDnd && dnd.silentNotifications
-        val channelId = if (useSilentChannel) CHANNEL_ID_SILENT else CHANNEL_ID_LOUD
+        val channelId = if (useSilentChannel) {
+            CHANNEL_ID_SILENT
+        } else {
+            when (item.type) {
+                FilmNotification.TYPE_RELEASE_THEATRICAL -> CHANNEL_ID_RELEASE_THEATRICAL
+                FilmNotification.TYPE_RELEASE_DIGITAL -> CHANNEL_ID_RELEASE_DIGITAL
+                FilmNotification.TYPE_RELEASE_EPISODE -> CHANNEL_ID_RELEASE_EPISODE
+                else -> CHANNEL_ID_LOUD
+            }
+        }
 
         val typeSeg = if (item.mediaType.equals("tv", ignoreCase = true)) "tv" else "movie"
         val deepLinkUri = Uri.parse("kinoteka://$typeSeg/${item.tmdbId}")
@@ -310,9 +331,11 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val favSuffix = if (item.isPriorityFavorite) " • Бажане" else ""
         val notifTitle = when (item.type) {
-            FilmNotification.TYPE_RELEASE_THEATRICAL -> "Світовий реліз"
-            FilmNotification.TYPE_RELEASE_DIGITAL -> "Цифровий реліз"
+            FilmNotification.TYPE_RELEASE_THEATRICAL -> "Світовий реліз$favSuffix"
+            FilmNotification.TYPE_RELEASE_DIGITAL -> "Цифровий реліз$favSuffix"
+            FilmNotification.TYPE_RELEASE_EPISODE -> "Нова серія$favSuffix"
             FilmNotification.TYPE_THANK_YOU -> "Подяка за рекомендацію"
             else -> "Нова рекомендація в Кінотеці"
         }
@@ -323,6 +346,9 @@ object NotificationHelper {
             FilmNotification.TYPE_RELEASE_DIGITAL ->
                 item.messageBody?.takeIf { it.isNotBlank() }
                     ?: "📲 Вийшов у цифрі: ${item.titleUk}"
+            FilmNotification.TYPE_RELEASE_EPISODE ->
+                item.messageBody?.takeIf { it.isNotBlank() }
+                    ?: "«${item.titleUk}» — вийшла нова серія"
             FilmNotification.TYPE_THANK_YOU ->
                 item.messageBody?.takeIf { it.isNotBlank() }
                     ?: "${item.senderName} отримав(ла) вашу рекомендацію і дякує за «${item.titleUk}»!"
@@ -374,6 +400,7 @@ object NotificationHelper {
             TestNotificationType.THANKED -> "Інтерстеллар"
             TestNotificationType.THEATRICAL_RELEASE -> "Гаррі Поттер (2026)"
             TestNotificationType.DIGITAL_RELEASE -> "Дюна: Частина друга"
+            TestNotificationType.EPISODE_FAVORITE -> "Останні з нас"
         }
         val filmTitle = sampleFilm?.titleUk?.takeIf { it.isNotBlank() } ?: fallbackTitle
 
@@ -397,6 +424,11 @@ object NotificationHelper {
                 CHANNEL_ID_RELEASE_DIGITAL,
                 "Цифровий реліз",
                 "Фільм «$filmTitle» вже доступний у цифровому релізі"
+            )
+            TestNotificationType.EPISODE_FAVORITE -> Triple(
+                CHANNEL_ID_RELEASE_EPISODE,
+                "Нова серія • Бажане",
+                "«$filmTitle» — Сезон 2, Серія 4: Новий горизонт"
             )
         }
 

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -47,7 +48,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -78,7 +78,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ua.kinoteka.app.BuildConfig
 import ua.kinoteka.app.data.local.FilmEntity
+import ua.kinoteka.app.data.remote.SharedSyncStats
 import ua.kinoteka.app.data.remote.StreamingSearchResult
+import ua.kinoteka.app.ui.components.KinotekaSnackbarHost
 import ua.kinoteka.app.util.AppLogger
 import ua.kinoteka.app.util.LogLevel
 import ua.kinoteka.app.util.NotificationHelper
@@ -88,9 +90,11 @@ import ua.kinoteka.app.util.TestNotificationType
 @Composable
 fun EngineeringScreen(
     libraryFilms: List<FilmEntity> = emptyList(),
+    sharedSyncStats: SharedSyncStats = SharedSyncStats(),
     onBack: () -> Unit,
     onTestGemini: suspend () -> Result<String>,
-    onSearchStreaming: suspend (titleUk: String, originalTitle: String?, year: Int?) -> List<StreamingSearchResult>
+    onSearchStreaming: suspend (titleUk: String, originalTitle: String?, year: Int?) -> List<StreamingSearchResult>,
+    onForceSyncSharedLists: suspend () -> Result<String> = { Result.success("") }
 ) {
     val logs by AppLogger.logs.collectAsState()
     val clipboard = LocalClipboardManager.current
@@ -106,6 +110,9 @@ fun EngineeringScreen(
     // Gemini diagnostic state
     var isTestingGemini by remember { mutableStateOf(false) }
     var geminiTestStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    // Shared lists force-sync diagnostic state
+    var isSyncingSharedLists by remember { mutableStateOf(false) }
 
     // Streaming search diagnostics state
     var testTitleUk by remember { mutableStateOf("Дюна") }
@@ -137,7 +144,7 @@ fun EngineeringScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { KinotekaSnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text("Інженерне меню") },
@@ -176,7 +183,13 @@ fun EngineeringScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "v1.1.9\n" +
+                    text = "v1.2.0\n" +
+                        "• Симетрична сітка 3×3 у розділі «Вигляд» (Блакитна, Синя, Лавандова / Смарагдова, Бургунді, Темна / AMOLED, Як у системи, Власний колір), нова палітра «Смарагдова», двоколірне прев'ю Light | Dark для «Як у системи» та інтеграція «Власного кольору» в сітку.\n" +
+                        "• Перероблено міжкористувацьку синхронізацію спільних вкладок: канонічний listId, збереження ownerEmail та sharedWithEmails/sharedWithUids, три таргетовані real-time слухачі Firestore, оновлення назви на місці без дублікатів, правила firestore.rules та діагностика «Примусово синхронізувати спільні списки» в Інженерному меню.\n" +
+                        "• Пріоритетні сповіщення про релізи для «Бажане» (вогник) із бейджем у поповері «Сповіщення» та посерійні сповіщення для серіалів із потижневим виходом серій (без повторів через DataStore) + новий тестовий сценарій «Вихід нової серії (Бажане)».\n" +
+                        "• Тиха перевірка OTA-оновлень при запуску (1 раз за сесію з запам'ятовуванням «Пізніше»), cache-busting для version.json з резервним GitHub API chuuuk/kinoteka, явна помилка при ручній перевірці та логування URL і versionCode.\n" +
+                        "• Уніфікований плаский Material 3 стиль для всіх вбудованих банерів/Snackbar та поповера «Сповіщення» + виправлено іконку на кнопці «Скинути налаштування».\n\n" +
+                        "v1.1.9\n" +
                         "• Виправлено стрибок горизонтальної панелі вкладок на початок (індекс 0): відкриття меню вкладки, закриття діалогів, перейменування або налаштування спільного доступу більше не скидають позицію прокрутки.\n" +
                         "• Перероблено перейменування вкладок на атомарне оновлення на місці зі збереженням спільного доступу (isShared / sharedWithUids), позиції в tabOrder, статусу головної вкладки, усіх фільмів списку, оптимістичним блокуванням проти відкату Firestore та без миготіння помилки дубліката.\n" +
                         "• Усунуто тремтіння (коливання висоти) та перезапис стану у діалозі «Спільний доступ»: стан зчитується одноразово при відкритті, список користувачів має фіксовані межі висоти (LazyColumn 120–220 dp) без анімації зміни висоти, а кнопки «Скасувати» / «Зберегти» стабільно закріплені знизу.\n\n" +
@@ -651,6 +664,73 @@ fun EngineeringScreen(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = "Тест сповіщень",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+
+                Text(
+                    text = "Синхронізація спільних списків",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Вихідні спільні списки: ${sharedSyncStats.outgoingCount} • Вхідні від інших: ${sharedSyncStats.incomingCount}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedButton(
+                    onClick = {
+                        if (isSyncingSharedLists) return@OutlinedButton
+                        isSyncingSharedLists = true
+                        scope.launch {
+                            val res = onForceSyncSharedLists()
+                            isSyncingSharedLists = false
+                            res.fold(
+                                onSuccess = { summary ->
+                                    snackbarHostState.showSnackbar(
+                                        summary.ifBlank { "Спільні списки синхронізовано" }
+                                    )
+                                },
+                                onFailure = { err ->
+                                    snackbarHostState.showSnackbar(
+                                        err.message ?: "Помилка синхронізації спільних списків"
+                                    )
+                                }
+                            )
+                        }
+                    },
+                    enabled = !isSyncingSharedLists,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isSyncingSharedLists) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Синхронізація...")
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Sync,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Примусово синхронізувати спільні списки",
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold
                         )

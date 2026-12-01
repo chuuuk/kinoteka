@@ -40,16 +40,20 @@ data class FilmNotification(
     val createdAt: Long,
     val isThanked: Boolean = false,
     val type: String = TYPE_RECOMMENDATION,
-    val messageBody: String? = null
+    val messageBody: String? = null,
+    val isPriorityFavorite: Boolean = false
 ) {
     val compositeFilmId: String get() = "${mediaType}_$tmdbId"
     val isThankYou: Boolean get() = type == TYPE_THANK_YOU
     val isReleaseAlert: Boolean
-        get() = type == TYPE_RELEASE_THEATRICAL || type == TYPE_RELEASE_DIGITAL
+        get() = type == TYPE_RELEASE_THEATRICAL ||
+            type == TYPE_RELEASE_DIGITAL ||
+            type == TYPE_RELEASE_EPISODE
     val releaseBadgeLabel: String?
         get() = when (type) {
             TYPE_RELEASE_THEATRICAL -> "Світовий реліз"
             TYPE_RELEASE_DIGITAL -> "Цифровий реліз"
+            TYPE_RELEASE_EPISODE -> "Нова серія"
             else -> null
         }
 
@@ -58,5 +62,6 @@ data class FilmNotification(
         const val TYPE_THANK_YOU = "thank_you"
         const val TYPE_RELEASE_THEATRICAL = "release_theatrical"
         const val TYPE_RELEASE_DIGITAL = "release_digital"
+        const val TYPE_RELEASE_EPISODE = "release_episode"
     }
 }

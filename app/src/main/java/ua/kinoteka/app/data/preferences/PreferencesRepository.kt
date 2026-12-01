@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -51,6 +52,7 @@ class PreferencesRepository(private val context: Context) {
         val DND_SILENT_NOTIFICATIONS = booleanPreferencesKey("dnd_silent_notifications")
         val RELEASE_NOTIFICATIONS_ENABLED = booleanPreferencesKey("release_notifications_enabled")
         val SHOW_GEMINI_TAB_BUTTON = booleanPreferencesKey("show_gemini_tab_button")
+        val NOTIFIED_EPISODE_KEYS = stringSetPreferencesKey("notified_episode_keys")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -239,6 +241,20 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setShowGeminiTabButton(enabled: Boolean) {
         context.dataStore.edit { it[Keys.SHOW_GEMINI_TAB_BUTTON] = enabled }
+    }
+
+    suspend fun getNotifiedEpisodeKeysOnce(): Set<String> =
+        context.dataStore.data.map { it[Keys.NOTIFIED_EPISODE_KEYS] ?: emptySet() }.first()
+
+    suspend fun addNotifiedEpisodeKey(key: String) {
+        val clean = key.trim()
+        if (clean.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val current = (prefs[Keys.NOTIFIED_EPISODE_KEYS] ?: emptySet()).toMutableSet()
+            current.add(clean)
+            val trimmed = if (current.size > 500) current.toList().takeLast(350).toSet() else current
+            prefs[Keys.NOTIFIED_EPISODE_KEYS] = trimmed
+        }
     }
 
     suspend fun commitEditableSettings(draft: UserPreferences) {

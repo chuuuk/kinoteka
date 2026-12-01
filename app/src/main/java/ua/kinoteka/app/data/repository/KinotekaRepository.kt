@@ -44,6 +44,7 @@ import ua.kinoteka.app.data.remote.FirebaseManager
 import ua.kinoteka.app.data.remote.GeminiApiService
 import ua.kinoteka.app.data.remote.OmdbApiService
 import ua.kinoteka.app.data.remote.SharedApiKeys
+import ua.kinoteka.app.data.remote.SharedSyncStats
 import ua.kinoteka.app.data.remote.StreamingSearchResult
 import ua.kinoteka.app.data.remote.TmdbApiService
 import ua.kinoteka.app.data.remote.WhereToWatchService
@@ -61,6 +62,7 @@ import ua.kinoteka.app.worker.NotificationAlarmScheduler
 import ua.kinoteka.app.worker.NotificationPollWorker
 import ua.kinoteka.app.worker.ReleaseCheckWorker
 import java.io.File
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 @OptIn(FlowPreview::class)
@@ -97,6 +99,7 @@ class KinotekaRepository(
     val preferences: Flow<UserPreferences> = preferencesRepository.preferencesFlow
     val authState: StateFlow<FirebaseAuthSnapshot> = firebaseManager.authState
     val isSyncing: StateFlow<Boolean> = firebaseManager.isSyncing
+    val sharedSyncStats: StateFlow<SharedSyncStats> = firebaseManager.sharedSyncStats
     val registeredUsers: StateFlow<List<AppUser>> = firebaseManager.registeredUsers
     val notifications: Flow<List<FilmNotification>> = combine(
         firebaseManager.notifications,
@@ -188,16 +191,27 @@ class KinotekaRepository(
     }
 
     /**
-     * Merges isolated personal films (`users/{uid}/films`) + visible shared list films (`shared_lists/{list}/films`)
+     * Merges isolated personal films (`users/{uid}/films`) + visible shared list films (`shared_lists/{listId}/films`)
      * into Room cleanly without leaking shared-only films into personal tabs.
+     * Keying shared caches by canonical `listId` ensures owner renames update recipients in place without duplicates.
      */
     private suspend fun rebuildMergedRoomState() {
+        val renamedSharedTabs = mutableListOf<Pair<String, String>>()
         syncMergeMutex.withLock {
             // 1. Merge custom lists (personal + shared)
+            val existingLists = customListDao.getAllListsOnce()
+            val existingByListId = existingLists
+                .filter { it.listId.isNotBlank() }
+                .associateBy { it.listId }
+
             val mergedLists = linkedMapOf<String, CustomListEntity>()
             personalListsCache.values.forEach { mergedLists[it.name] = it }
             sharedListsCache.values.forEach { shared ->
-                val local = mergedLists[shared.name]
+                val prevById = if (shared.listId.isNotBlank()) existingByListId[shared.listId] else null
+                if (prevById != null && prevById.name != shared.name) {
+                    renamedSharedTabs.add(prevById.name to shared.name)
+                }
+                val local = mergedLists[shared.name] ?: prevById
                 mergedLists[shared.name] = shared.copy(
                     sortOrder = local?.sortOrder ?: shared.sortOrder,
                     createdAt = local?.createdAt ?: shared.createdAt
@@ -216,18 +230,18 @@ class KinotekaRepository(
             }
 
             // Sync custom lists table in Room
-            val existingLists = customListDao.getAllListsOnce()
             existingLists.filter { !mergedLists.containsKey(it.name) }.forEach { stale ->
                 customListDao.deleteByName(stale.name)
             }
             mergedLists.values.forEach { customListDao.upsert(it) }
 
-            // 2. Build shared-list memberships per filmId
+            // 2. Build shared-list memberships per filmId, mapping canonical docId -> current title
             val sharedMembershipsByFilm = mutableMapOf<String, MutableList<String>>()
             val sharedFilmFallback = mutableMapOf<String, FilmEntity>()
-            sharedListFilmsCache.forEach { (listName, filmsMap) ->
+            sharedListFilmsCache.forEach { (docId, filmsMap) ->
+                val resolvedTitle = sharedListsCache[docId]?.name ?: docId
                 filmsMap.forEach { (filmId, film) ->
-                    sharedMembershipsByFilm.getOrPut(filmId) { mutableListOf() }.add(listName)
+                    sharedMembershipsByFilm.getOrPut(filmId) { mutableListOf() }.add(resolvedTitle)
                     if (!sharedFilmFallback.containsKey(filmId)) {
                         sharedFilmFallback[filmId] = film
                     }
@@ -261,6 +275,27 @@ class KinotekaRepository(
                 } else {
                     filmDao.deleteNotIn(allIds)
                 }
+            }
+        }
+
+        // Preserve exact tab order & mainTabId in place when an owner renames an incoming shared list
+        if (renamedSharedTabs.isNotEmpty()) {
+            val prefs = preferencesRepository.getPreferencesOnce()
+            var nextOrder = prefs.tabOrder
+            var nextMain = prefs.mainTabId
+            renamedSharedTabs.forEach { (oldName, newName) ->
+                if (nextOrder.contains(oldName)) {
+                    nextOrder = nextOrder.map { if (it == oldName) newName else it }.distinct()
+                }
+                if (nextMain == oldName) {
+                    nextMain = newName
+                }
+            }
+            if (nextOrder != prefs.tabOrder) {
+                preferencesRepository.setTabOrder(nextOrder)
+            }
+            if (nextMain != prefs.mainTabId) {
+                preferencesRepository.setMainTabId(nextMain)
             }
         }
     }
@@ -313,19 +348,19 @@ class KinotekaRepository(
             },
             onSharedLists = { lists, _ ->
                 repoScope.launch {
-                    sharedListsCache = lists.associateBy { it.name }
+                    sharedListsCache = lists.associateBy { it.cloudDocId }
                     rebuildMergedRoomState()
                 }
             },
-            onSharedListFilms = { listName, films ->
+            onSharedListFilms = { listDocId, films ->
                 repoScope.launch {
-                    sharedListFilmsCache[listName] = films.associateBy { it.id }
+                    sharedListFilmsCache[listDocId] = films.associateBy { it.id }
                     rebuildMergedRoomState()
                 }
             },
-            onSharedListRemoved = { listName ->
+            onSharedListRemoved = { listDocId ->
                 repoScope.launch {
-                    sharedListFilmsCache.remove(listName)
+                    sharedListFilmsCache.remove(listDocId)
                     rebuildMergedRoomState()
                 }
             },
@@ -881,24 +916,48 @@ class KinotekaRepository(
             transient to false
         }
 
+    private suspend fun sharedDocIdByNameMap(): Map<String, String> =
+        customListDao.getAllListsOnce()
+            .filter { it.isShared }
+            .associate { it.name to it.cloudDocId }
+
+    private fun resolveEmailsForIdentifiers(identifiers: List<String>): List<String> {
+        val users = firebaseManager.registeredUsers.value
+        val byUid = users.associateBy { it.uid }
+        val result = linkedSetOf<String>()
+        identifiers.forEach { raw ->
+            val clean = raw.trim()
+            if (clean.isBlank()) return@forEach
+            val matchedUser = byUid[clean] ?: users.firstOrNull { it.matchesIdentifier(clean) }
+            if (matchedUser != null && matchedUser.normalizedEmail.isNotBlank()) {
+                result.add(matchedUser.normalizedEmail)
+            } else if (clean.contains("@")) {
+                result.add(clean.lowercase())
+            }
+        }
+        return result.toList()
+    }
+
     private suspend fun syncFilmToCloudDestinations(
         film: FilmEntity,
         previousLists: List<String> = emptyList()
     ) {
-        val sharedNames = customListDao.getAllListsOnce().filter { it.isShared }.map { it.name }.toSet()
+        val sharedDocIdByName = sharedDocIdByNameMap()
 
         if (film.isPersonal) {
             firebaseManager.pushPersonalFilm(film)
         }
 
-        val newSharedLists = film.customLists.filter { sharedNames.contains(it) }
-        val removedSharedLists = previousLists.filter { sharedNames.contains(it) && !film.customLists.contains(it) }
+        val newSharedLists = film.customLists.filter { sharedDocIdByName.containsKey(it) }
+        val removedSharedLists = previousLists.filter { sharedDocIdByName.containsKey(it) && !film.customLists.contains(it) }
 
         newSharedLists.forEach { listName ->
-            firebaseManager.pushFilmToSharedList(listName, film)
+            val docId = sharedDocIdByName[listName] ?: return@forEach
+            firebaseManager.pushFilmToSharedList(docId, listName, film)
         }
         removedSharedLists.forEach { listName ->
-            firebaseManager.deleteFilmFromSharedList(listName, film.id)
+            val docId = sharedDocIdByName[listName] ?: return@forEach
+            firebaseManager.deleteFilmFromSharedList(docId, film.id)
         }
     }
 
@@ -1064,7 +1123,7 @@ class KinotekaRepository(
                 updatedAt = now
             )
         }
-        val sharedNames = customListDao.getAllListsOnce().filter { it.isShared }.map { it.name }.toSet()
+        val sharedDocIdByName = sharedDocIdByNameMap()
         syncMergeMutex.withLock {
             val personalUpdates = updatedList.filter { it.isPersonal }.associateBy { it.id }
             if (personalUpdates.isNotEmpty()) {
@@ -1072,7 +1131,7 @@ class KinotekaRepository(
             }
         }
         filmDao.upsertAll(updatedList)
-        firebaseManager.pushFilmsBatch(updatedList, sharedNames)
+        firebaseManager.pushFilmsBatch(updatedList, sharedDocIdByName)
     }
 
     suspend fun addFilmsToListBatch(films: List<FilmEntity>, listName: String) {
@@ -1084,7 +1143,7 @@ class KinotekaRepository(
             val merged = (film.customLists + trimmed).distinct()
             film.copy(customLists = merged, updatedAt = now)
         }
-        val sharedNames = customListDao.getAllListsOnce().filter { it.isShared }.map { it.name }.toSet()
+        val sharedDocIdByName = sharedDocIdByNameMap()
         syncMergeMutex.withLock {
             val personalUpdates = updatedList.filter { it.isPersonal }.associateBy { it.id }
             if (personalUpdates.isNotEmpty()) {
@@ -1092,7 +1151,7 @@ class KinotekaRepository(
             }
         }
         filmDao.upsertAll(updatedList)
-        firebaseManager.pushFilmsBatch(updatedList, sharedNames)
+        firebaseManager.pushFilmsBatch(updatedList, sharedDocIdByName)
     }
 
     suspend fun restoreFilm(film: FilmEntity) {
@@ -1107,7 +1166,7 @@ class KinotekaRepository(
 
     suspend fun restoreFilms(films: List<FilmEntity>) {
         if (films.isEmpty()) return
-        val sharedNames = customListDao.getAllListsOnce().filter { it.isShared }.map { it.name }.toSet()
+        val sharedDocIdByName = sharedDocIdByNameMap()
         syncMergeMutex.withLock {
             val personalRestores = films.filter { it.isPersonal }.associateBy { it.id }
             if (personalRestores.isNotEmpty()) {
@@ -1115,7 +1174,7 @@ class KinotekaRepository(
             }
         }
         filmDao.upsertAll(films)
-        firebaseManager.pushFilmsBatch(films, sharedNames)
+        firebaseManager.pushFilmsBatch(films, sharedDocIdByName)
     }
 
     suspend fun toggleRewatch(film: FilmEntity): FilmEntity {
@@ -1147,7 +1206,7 @@ class KinotekaRepository(
 
     suspend fun deleteFilms(films: List<FilmEntity>) {
         if (films.isEmpty()) return
-        val sharedNames = customListDao.getAllListsOnce().filter { it.isShared }.map { it.name }.toSet()
+        val sharedDocIdByName = sharedDocIdByNameMap()
         val allIds = films.map { it.id }
         syncMergeMutex.withLock {
             val idsToRemove = films.filter { it.isPersonal }.map { it.id }.toSet()
@@ -1159,7 +1218,7 @@ class KinotekaRepository(
         allIds.chunked(500).forEach { chunk ->
             filmDao.deleteByIds(chunk)
         }
-        firebaseManager.deleteFilmsBatch(films, sharedNames)
+        firebaseManager.deleteFilmsBatch(films, sharedDocIdByName)
     }
 
     suspend fun resolveTrailerKey(film: FilmEntity): String? {
@@ -1185,18 +1244,38 @@ class KinotekaRepository(
         val existing = customListDao.getAllListsOnce()
         val match = existing.find { it.name.equals(trimmed, ignoreCase = false) }
         val uid = firebaseManager.currentUid.orEmpty()
+        val ownerEmail = firebaseManager.currentEmailNormalized.orEmpty()
+        val effectiveShared = isShared && firebaseManager.isSignedIn
+        val resolvedEmails = if (effectiveShared) resolveEmailsForIdentifiers(sharedWithUids) else emptyList()
+        val cleanUids = if (effectiveShared) sharedWithUids.map { it.trim() }.filter { it.isNotBlank() }.distinct() else emptyList()
+
         if (match == null) {
+            val stableListId = if (effectiveShared) UUID.randomUUID().toString() else ""
             val newEntity = CustomListEntity(
                 name = trimmed,
                 sortOrder = existing.size,
                 createdAt = System.currentTimeMillis(),
-                isShared = isShared && firebaseManager.isSignedIn,
+                isShared = effectiveShared,
                 ownerUid = uid,
-                sharedWithUids = if (isShared) sharedWithUids.distinct() else emptyList()
+                sharedWithUids = cleanUids,
+                listId = stableListId,
+                ownerEmail = if (effectiveShared) ownerEmail else "",
+                sharedWithEmails = resolvedEmails
             )
-            customListDao.insertIgnore(newEntity)
+            syncMergeMutex.withLock {
+                if (newEntity.isShared) {
+                    sharedListsCache = sharedListsCache + (newEntity.cloudDocId to newEntity)
+                } else {
+                    personalListsCache = personalListsCache + (newEntity.name to newEntity)
+                }
+                customListDao.insertIgnore(newEntity)
+            }
             if (newEntity.isShared) {
                 firebaseManager.pushSharedList(newEntity)
+                val existingTaggedFilms = filmDao.getAllFilmsOnce().filter { it.customLists.contains(trimmed) }
+                existingTaggedFilms.forEach { film ->
+                    firebaseManager.pushFilmToSharedList(newEntity.cloudDocId, trimmed, film)
+                }
             } else {
                 firebaseManager.pushPersonalList(newEntity)
             }
@@ -1204,14 +1283,27 @@ class KinotekaRepository(
             if (!prefs.tabOrder.contains(trimmed)) {
                 preferencesRepository.setTabOrder(prefs.tabOrder + trimmed)
             }
-        } else if (isShared && firebaseManager.isSignedIn) {
+        } else if (effectiveShared) {
+            val stableListId = match.listId.ifBlank { UUID.randomUUID().toString() }
             val updated = match.copy(
                 isShared = true,
                 ownerUid = match.ownerUid.ifBlank { uid },
-                sharedWithUids = sharedWithUids.distinct()
+                sharedWithUids = cleanUids,
+                listId = stableListId,
+                ownerEmail = match.ownerEmail.ifBlank { ownerEmail },
+                sharedWithEmails = resolvedEmails
             )
-            customListDao.upsert(updated)
+            val affectedFilms = filmDao.getAllFilmsOnce().filter { it.customLists.contains(trimmed) }
+            syncMergeMutex.withLock {
+                personalListsCache = personalListsCache - trimmed
+                sharedListsCache = sharedListsCache + (updated.cloudDocId to updated)
+                sharedListFilmsCache[updated.cloudDocId] = affectedFilms.associateBy { it.id }
+                customListDao.upsert(updated)
+            }
             firebaseManager.pushSharedList(updated)
+            affectedFilms.forEach { film ->
+                firebaseManager.pushFilmToSharedList(updated.cloudDocId, trimmed, film)
+            }
         }
     }
 
@@ -1222,10 +1314,19 @@ class KinotekaRepository(
     ) {
         val existing = customListDao.getAllListsOnce().find { it.name == name } ?: return
         val effectiveShared = isShared && firebaseManager.isSignedIn
+        val oldDocId = existing.cloudDocId
+        val stableListId = if (effectiveShared) existing.listId.ifBlank { UUID.randomUUID().toString() } else ""
+        val ownerEmail = existing.ownerEmail.ifBlank { firebaseManager.currentEmailNormalized.orEmpty() }
+        val cleanUids = if (effectiveShared) sharedWithUids.map { it.trim() }.filter { it.isNotBlank() }.distinct() else emptyList()
+        val resolvedEmails = if (effectiveShared) resolveEmailsForIdentifiers(cleanUids) else emptyList()
+
         val updated = existing.copy(
             isShared = effectiveShared,
             ownerUid = existing.ownerUid.ifBlank { firebaseManager.currentUid.orEmpty() },
-            sharedWithUids = if (effectiveShared) sharedWithUids.distinct() else emptyList()
+            sharedWithUids = cleanUids,
+            listId = stableListId,
+            ownerEmail = if (effectiveShared) ownerEmail else "",
+            sharedWithEmails = resolvedEmails
         )
         val affectedFilms = filmDao.getAllFilmsOnce().filter { it.customLists.contains(name) }
 
@@ -1234,26 +1335,86 @@ class KinotekaRepository(
         syncMergeMutex.withLock {
             if (effectiveShared) {
                 personalListsCache = personalListsCache - name
-                sharedListsCache = sharedListsCache + (name to updated)
-                sharedListFilmsCache[name] = affectedFilms.associateBy { it.id }
+                if (oldDocId != updated.cloudDocId) {
+                    sharedListsCache = sharedListsCache - oldDocId
+                    sharedListFilmsCache.remove(oldDocId)
+                }
+                sharedListsCache = sharedListsCache + (updated.cloudDocId to updated)
+                sharedListFilmsCache[updated.cloudDocId] = affectedFilms.associateBy { it.id }
             } else {
-                sharedListsCache = sharedListsCache - name
-                sharedListFilmsCache.remove(name)
+                sharedListsCache = sharedListsCache - oldDocId
+                sharedListFilmsCache.remove(oldDocId)
                 personalListsCache = personalListsCache + (name to updated)
             }
             customListDao.upsert(updated)
         }
 
         if (effectiveShared) {
-            // Write shared doc + films first so live listeners never see a missing list gap
+            // Write canonical shared doc + films first so live listeners never see a missing list gap
             firebaseManager.pushSharedList(updated)
             affectedFilms.forEach { film ->
-                firebaseManager.pushFilmToSharedList(name, film)
+                firebaseManager.pushFilmToSharedList(updated.cloudDocId, name, film)
+            }
+            if (existing.isShared && oldDocId != updated.cloudDocId) {
+                firebaseManager.deleteSharedList(oldDocId)
             }
             firebaseManager.deletePersonalList(name)
         } else {
             firebaseManager.pushPersonalList(updated)
-            firebaseManager.deleteSharedList(name)
+            firebaseManager.deleteSharedList(oldDocId)
+        }
+    }
+
+    suspend fun forceSyncSharedLists(): Result<String> {
+        if (!firebaseManager.isSignedIn) {
+            return Result.failure(IllegalStateException("Необхідно увійти в акаунт для синхронізації"))
+        }
+        val uid = firebaseManager.currentUid.orEmpty()
+        val ownerEmail = firebaseManager.currentEmailNormalized.orEmpty()
+
+        // 1. Re-push all locally owned shared lists (ensuring canonical listId & normalized sharedWithEmails) + their films
+        val allLists = customListDao.getAllListsOnce()
+        val allFilmsList = filmDao.getAllFilmsOnce()
+        val ownedShared = allLists.filter {
+            it.isShared && (it.ownerUid.isBlank() || it.ownerUid == uid)
+        }
+        ownedShared.forEach { list ->
+            val oldDocId = list.cloudDocId
+            val ensuredId = list.listId.ifBlank { UUID.randomUUID().toString() }
+            val resolvedEmails = (list.sharedWithEmails + resolveEmailsForIdentifiers(list.sharedWithUids))
+                .map { it.trim().lowercase() }
+                .filter { it.isNotBlank() }
+                .distinct()
+            val normalized = list.copy(
+                ownerUid = list.ownerUid.ifBlank { uid },
+                ownerEmail = list.ownerEmail.ifBlank { ownerEmail },
+                listId = ensuredId,
+                sharedWithEmails = resolvedEmails
+            )
+            customListDao.upsert(normalized)
+            firebaseManager.pushSharedList(normalized)
+            val filmsInList = allFilmsList.filter { it.customLists.contains(normalized.name) }
+            filmsInList.forEach { film ->
+                firebaseManager.pushFilmToSharedList(normalized.cloudDocId, normalized.name, film)
+            }
+            if (oldDocId != normalized.cloudDocId && oldDocId == list.name) {
+                firebaseManager.deleteSharedList(oldDocId)
+            }
+        }
+
+        // 2. Pull fresh server snapshots across all 3 targeted shared queries + subcollections
+        val fetchRes = firebaseManager.forceFetchSharedListsNow()
+        return fetchRes.map { (remoteLists, remoteFilmsByDocId) ->
+            syncMergeMutex.withLock {
+                sharedListsCache = remoteLists.associateBy { it.cloudDocId }
+                sharedListFilmsCache.clear()
+                remoteFilmsByDocId.forEach { (docId, films) ->
+                    sharedListFilmsCache[docId] = films.associateBy { it.id }
+                }
+            }
+            rebuildMergedRoomState()
+            val stats = firebaseManager.sharedSyncStats.value
+            "Синхронізовано спільні списки (вихідних: ${stats.outgoingCount}, вхідних: ${stats.incomingCount})"
         }
     }
 
@@ -1289,13 +1450,32 @@ class KinotekaRepository(
 
         val oldEntity = lists.find { it.name == oldName }
         val wasShared = oldEntity?.isShared ?: false
+        val oldDocId = oldEntity?.cloudDocId.orEmpty().ifBlank { oldName }
+        val hasCanonicalId = wasShared && !oldEntity?.listId.isNullOrBlank() && oldEntity?.listId != oldName
+        val targetDocId = when {
+            !wasShared -> ""
+            hasCanonicalId -> oldEntity!!.listId
+            else -> UUID.randomUUID().toString()
+        }
+        val cleanUids = if (wasShared) oldEntity?.sharedWithUids.orEmpty().distinct() else emptyList()
+        val cleanEmails = if (wasShared) {
+            (oldEntity?.sharedWithEmails.orEmpty() + resolveEmailsForIdentifiers(cleanUids))
+                .map { it.trim().lowercase() }
+                .filter { it.isNotBlank() }
+                .distinct()
+        } else {
+            emptyList()
+        }
         val renamedEntity = CustomListEntity(
             name = trimmedNew,
             sortOrder = oldEntity?.sortOrder ?: lists.size,
             createdAt = oldEntity?.createdAt ?: System.currentTimeMillis(),
             isShared = wasShared,
             ownerUid = oldEntity?.ownerUid.orEmpty().ifBlank { firebaseManager.currentUid.orEmpty() },
-            sharedWithUids = if (wasShared) oldEntity?.sharedWithUids.orEmpty().distinct() else emptyList()
+            sharedWithUids = cleanUids,
+            listId = targetDocId,
+            ownerEmail = if (wasShared) oldEntity?.ownerEmail.orEmpty().ifBlank { firebaseManager.currentEmailNormalized.orEmpty() } else "",
+            sharedWithEmails = cleanEmails
         )
 
         val now = System.currentTimeMillis()
@@ -1313,13 +1493,21 @@ class KinotekaRepository(
 
             // Update in-memory sync caches atomically before touching Room or Firestore
             if (wasShared) {
-                sharedListsCache = (sharedListsCache - oldName) + (trimmedNew to renamedEntity)
-                val movedSharedFilms = sharedListFilmsCache.remove(oldName).orEmpty()
+                if (oldDocId != targetDocId) {
+                    sharedListsCache = (sharedListsCache - oldDocId) + (targetDocId to renamedEntity)
+                } else {
+                    sharedListsCache = sharedListsCache + (targetDocId to renamedEntity)
+                }
+                val movedSharedFilms = if (oldDocId != targetDocId) {
+                    sharedListFilmsCache.remove(oldDocId).orEmpty()
+                } else {
+                    sharedListFilmsCache[targetDocId].orEmpty()
+                }
                 val updatedSharedMap = (movedSharedFilms + updatedFilms.associateBy { it.id }).mapValues { (_, f) ->
                     val mappedLists = f.customLists.map { if (it == oldName) trimmedNew else it }.distinct()
                     f.copy(customLists = mappedLists, updatedAt = now)
                 }
-                sharedListFilmsCache[trimmedNew] = updatedSharedMap
+                sharedListFilmsCache[targetDocId] = updatedSharedMap
             } else {
                 personalListsCache = (personalListsCache - oldName) + (trimmedNew to renamedEntity)
             }
@@ -1355,17 +1543,17 @@ class KinotekaRepository(
             firebaseManager.pushUserTabOrder(updatedOrder)
         }
 
-        // Safe cloud sync order: create/update destination FIRST, then delete old key so shared access & films never disappear
+        // Cloud sync: update canonical shared_lists/{listId} IN PLACE so recipients see title update without duplicate tabs
         if (wasShared) {
             firebaseManager.pushSharedList(renamedEntity)
             updatedFilms.forEach { film ->
-                firebaseManager.pushFilmToSharedList(trimmedNew, film)
+                firebaseManager.pushFilmToSharedList(targetDocId, trimmedNew, film)
                 if (film.isPersonal) {
                     firebaseManager.pushPersonalFilm(film)
                 }
             }
-            if (oldName != trimmedNew) {
-                firebaseManager.deleteSharedList(oldName)
+            if (!hasCanonicalId && oldDocId != targetDocId) {
+                firebaseManager.deleteSharedList(oldDocId)
             }
         } else {
             firebaseManager.pushPersonalList(renamedEntity)
@@ -1382,9 +1570,18 @@ class KinotekaRepository(
 
     suspend fun deleteCustomList(name: String) {
         val existing = customListDao.getAllListsOnce().find { it.name == name }
-        customListDao.deleteByName(name)
+        val docId = existing?.cloudDocId ?: name
+        syncMergeMutex.withLock {
+            if (existing?.isShared == true) {
+                sharedListsCache = sharedListsCache - docId
+                sharedListFilmsCache.remove(docId)
+            } else {
+                personalListsCache = personalListsCache - name
+            }
+            customListDao.deleteByName(name)
+        }
         if (existing?.isShared == true) {
-            firebaseManager.deleteSharedList(name)
+            firebaseManager.deleteSharedList(docId)
         } else {
             firebaseManager.deletePersonalList(name)
         }

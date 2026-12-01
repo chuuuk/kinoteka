@@ -45,6 +45,11 @@ data class SharedApiKeys(
         get() = tmdbKey.isNotBlank() || omdbKey.isNotBlank() || geminiKey.isNotBlank()
 }
 
+data class SharedSyncStats(
+    val outgoingCount: Int = 0,
+    val incomingCount: Int = 0
+)
+
 class FirebaseManager(private val context: Context) {
 
     companion object {
@@ -79,7 +84,12 @@ class FirebaseManager(private val context: Context) {
 
     private var personalFilmsListener: ListenerRegistration? = null
     private var personalListsListener: ListenerRegistration? = null
-    private var sharedListsListener: ListenerRegistration? = null
+    private var ownedSharedListsListener: ListenerRegistration? = null
+    private var incomingSharedByUidListener: ListenerRegistration? = null
+    private var incomingSharedByEmailListener: ListenerRegistration? = null
+    private val ownedSharedDocs = mutableMapOf<String, CustomListEntity>()
+    private val incomingSharedByUidDocs = mutableMapOf<String, CustomListEntity>()
+    private val incomingSharedByEmailDocs = mutableMapOf<String, CustomListEntity>()
     private val sharedListFilmListeners = mutableMapOf<String, ListenerRegistration>()
     private var sharedKeysListener: ListenerRegistration? = null
     private var usersListener: ListenerRegistration? = null
@@ -92,6 +102,9 @@ class FirebaseManager(private val context: Context) {
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
+    private val _sharedSyncStats = MutableStateFlow(SharedSyncStats())
+    val sharedSyncStats: StateFlow<SharedSyncStats> = _sharedSyncStats.asStateFlow()
+
     private val _registeredUsers = MutableStateFlow<List<AppUser>>(emptyList())
     val registeredUsers: StateFlow<List<AppUser>> = _registeredUsers.asStateFlow()
 
@@ -100,6 +113,8 @@ class FirebaseManager(private val context: Context) {
 
     val isSignedIn: Boolean get() = activeAuth?.currentUser != null
     val currentUid: String? get() = activeAuth?.currentUser?.uid
+    val currentEmailNormalized: String?
+        get() = activeAuth?.currentUser?.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
 
     fun currentConfig(): FirebaseCustomConfig? = activeConfig
 
@@ -626,12 +641,41 @@ class FirebaseManager(private val context: Context) {
         "digitalReleaseDate" to film.digitalReleaseDate
     )
 
+    private fun parseSharedListDocument(doc: DocumentSnapshot): CustomListEntity? {
+        val docId = doc.id.trim()
+        if (docId.isBlank()) return null
+        val title = doc.getString("title")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: doc.getString("name")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: docId
+        val ownerUid = doc.getString("ownerUid").orEmpty().trim()
+        val ownerEmail = doc.getString("ownerEmail").orEmpty().trim().lowercase()
+        val sharedWithUids = (doc.get("sharedWithUids") as? List<*>)
+            ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotBlank() } }
+            ?.distinct()
+            ?: emptyList()
+        val sharedWithEmails = (doc.get("sharedWithEmails") as? List<*>)
+            ?.mapNotNull { it?.toString()?.trim()?.lowercase()?.takeIf { s -> s.isNotBlank() } }
+            ?.distinct()
+            ?: emptyList()
+        return CustomListEntity(
+            name = title,
+            sortOrder = (doc.getLong("sortOrder") ?: 0L).toInt(),
+            createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis(),
+            isShared = true,
+            ownerUid = ownerUid,
+            sharedWithUids = sharedWithUids,
+            listId = docId,
+            ownerEmail = ownerEmail,
+            sharedWithEmails = sharedWithEmails
+        )
+    }
+
     fun startAccountSync(
         onPersonalFilms: (films: List<FilmEntity>, isFromServer: Boolean) -> Unit,
         onPersonalLists: (lists: List<CustomListEntity>, isFromServer: Boolean) -> Unit,
         onSharedLists: (lists: List<CustomListEntity>, isFromServer: Boolean) -> Unit,
-        onSharedListFilms: (listName: String, films: List<FilmEntity>) -> Unit,
-        onSharedListRemoved: (listName: String) -> Unit,
+        onSharedListFilms: (listDocId: String, films: List<FilmEntity>) -> Unit,
+        onSharedListRemoved: (listDocId: String) -> Unit,
         onSharedKeys: (SharedApiKeys) -> Unit,
         onRemoteTabOrder: (List<String>) -> Unit = {},
         onRemoteDisplayName: (String) -> Unit = {}
@@ -639,6 +683,7 @@ class FirebaseManager(private val context: Context) {
         stopAccountSync()
         val db = activeFirestore ?: return
         val uid = currentUid ?: return
+        val normEmail = currentEmailNormalized
 
         _isSyncing.value = true
         AppLogger.info(LogSource.FIREBASE, "Запуск ізольованої синхронізації для users/$uid")
@@ -705,66 +750,98 @@ class FirebaseManager(private val context: Context) {
                 }
             }
 
-        // 4. Real-time shared lists listener + dynamic per-shared-list films subcollection listeners
-        sharedListsListener = db.collection(COLLECTION_SHARED_LISTS)
+        // 4. Targeted dual-key real-time shared lists listeners (ownerUid + sharedWithUids + sharedWithEmails)
+        fun emitMergedSharedLists(fromServer: Boolean) {
+            val merged = linkedMapOf<String, CustomListEntity>()
+            ownedSharedDocs.forEach { (id, entity) -> merged[id] = entity }
+            incomingSharedByUidDocs.forEach { (id, entity) -> merged.putIfAbsent(id, entity) }
+            incomingSharedByEmailDocs.forEach { (id, entity) -> merged.putIfAbsent(id, entity) }
+
+            val visibleLists = merged.values.toList()
+            val visibleIds = merged.keys.toSet()
+
+            val outgoingCount = visibleLists.count { it.ownerUid == uid }
+            val incomingCount = visibleLists.count { it.ownerUid != uid }
+            _sharedSyncStats.value = SharedSyncStats(
+                outgoingCount = outgoingCount,
+                incomingCount = incomingCount
+            )
+
+            // Detach film listeners for removed/unshared lists
+            val staleIds = sharedListFilmListeners.keys.filter { !visibleIds.contains(it) }
+            staleIds.forEach { staleId ->
+                sharedListFilmListeners.remove(staleId)?.remove()
+                onSharedListRemoved(staleId)
+            }
+
+            // Attach film listeners for newly visible shared lists keyed by canonical listId (docId)
+            visibleIds.forEach { docId ->
+                if (!sharedListFilmListeners.containsKey(docId)) {
+                    val reg = db.collection(COLLECTION_SHARED_LISTS)
+                        .document(docId)
+                        .collection(SUBCOLLECTION_FILMS)
+                        .addSnapshotListener { filmSnap, filmErr ->
+                            if (filmErr != null || filmSnap == null) return@addSnapshotListener
+                            val sharedFilms = filmSnap.documents.mapNotNull {
+                                parseFilmDocument(it, isPersonal = false)
+                            }
+                            onSharedListFilms(docId, sharedFilms)
+                        }
+                    sharedListFilmListeners[docId] = reg
+                }
+            }
+
+            if (fromServer || visibleLists.isNotEmpty()) {
+                onSharedLists(visibleLists, fromServer)
+            }
+        }
+
+        ownedSharedListsListener = db.collection(COLLECTION_SHARED_LISTS)
+            .whereEqualTo("ownerUid", uid)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
-                    AppLogger.warn(LogSource.FIREBASE, "Помилка слухача $COLLECTION_SHARED_LISTS: ${error.message}")
+                    AppLogger.warn(LogSource.FIREBASE, "Помилка слухача власних $COLLECTION_SHARED_LISTS: ${error.message}")
                     return@addSnapshotListener
                 }
                 if (snapshot == null) return@addSnapshotListener
-                val fromServer = !snapshot.metadata.isFromCache
-                val visibleLists = snapshot.documents.mapNotNull { doc ->
-                    val name = doc.getString("name")?.trim()?.takeIf { it.isNotEmpty() } ?: doc.id
-                    if (name.isBlank()) return@mapNotNull null
-                    val ownerUid = doc.getString("ownerUid").orEmpty()
-                    val sharedWith = (doc.get("sharedWithUids") as? List<*>)
-                        ?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } }
-                        ?: emptyList()
-
-                    // Strict isolation: only visible if current user is owner or in sharedWithUids
-                    if (ownerUid != uid && !sharedWith.contains(uid)) return@mapNotNull null
-
-                    CustomListEntity(
-                        name = name,
-                        sortOrder = (doc.getLong("sortOrder") ?: 0L).toInt(),
-                        createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis(),
-                        isShared = true,
-                        ownerUid = ownerUid,
-                        sharedWithUids = sharedWith
-                    )
+                ownedSharedDocs.clear()
+                snapshot.documents.mapNotNull(::parseSharedListDocument).forEach { entity ->
+                    ownedSharedDocs[entity.cloudDocId] = entity
                 }
-
-                val visibleNames = visibleLists.map { it.name }.toSet()
-
-                // Detach film listeners for removed/unshared lists
-                val staleNames = sharedListFilmListeners.keys.filter { !visibleNames.contains(it) }
-                staleNames.forEach { stale ->
-                    sharedListFilmListeners.remove(stale)?.remove()
-                    onSharedListRemoved(stale)
-                }
-
-                // Attach film listeners for newly visible shared lists
-                visibleNames.forEach { listName ->
-                    if (!sharedListFilmListeners.containsKey(listName)) {
-                        val reg = db.collection(COLLECTION_SHARED_LISTS)
-                            .document(listName)
-                            .collection(SUBCOLLECTION_FILMS)
-                            .addSnapshotListener { filmSnap, filmErr ->
-                                if (filmErr != null || filmSnap == null) return@addSnapshotListener
-                                val sharedFilms = filmSnap.documents.mapNotNull {
-                                    parseFilmDocument(it, isPersonal = false)
-                                }
-                                onSharedListFilms(listName, sharedFilms)
-                            }
-                        sharedListFilmListeners[listName] = reg
-                    }
-                }
-
-                if (fromServer || visibleLists.isNotEmpty()) {
-                    onSharedLists(visibleLists, fromServer)
-                }
+                emitMergedSharedLists(!snapshot.metadata.isFromCache)
             }
+
+        incomingSharedByUidListener = db.collection(COLLECTION_SHARED_LISTS)
+            .whereArrayContains("sharedWithUids", uid)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    AppLogger.warn(LogSource.FIREBASE, "Помилка слухача вхідних (UID) $COLLECTION_SHARED_LISTS: ${error.message}")
+                    return@addSnapshotListener
+                }
+                if (snapshot == null) return@addSnapshotListener
+                incomingSharedByUidDocs.clear()
+                snapshot.documents.mapNotNull(::parseSharedListDocument).forEach { entity ->
+                    incomingSharedByUidDocs[entity.cloudDocId] = entity
+                }
+                emitMergedSharedLists(!snapshot.metadata.isFromCache)
+            }
+
+        if (!normEmail.isNullOrBlank()) {
+            incomingSharedByEmailListener = db.collection(COLLECTION_SHARED_LISTS)
+                .whereArrayContains("sharedWithEmails", normEmail)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        AppLogger.warn(LogSource.FIREBASE, "Помилка слухача вхідних (Email) $COLLECTION_SHARED_LISTS: ${error.message}")
+                        return@addSnapshotListener
+                    }
+                    if (snapshot == null) return@addSnapshotListener
+                    incomingSharedByEmailDocs.clear()
+                    snapshot.documents.mapNotNull(::parseSharedListDocument).forEach { entity ->
+                        incomingSharedByEmailDocs[entity.cloudDocId] = entity
+                    }
+                    emitMergedSharedLists(!snapshot.metadata.isFromCache)
+                }
+        }
 
         // 5. Shared API keys listener
         sharedKeysListener = db.collection(COLLECTION_APP_CONFIG)
@@ -871,8 +948,15 @@ class FirebaseManager(private val context: Context) {
         personalFilmsListener = null
         personalListsListener?.remove()
         personalListsListener = null
-        sharedListsListener?.remove()
-        sharedListsListener = null
+        ownedSharedListsListener?.remove()
+        ownedSharedListsListener = null
+        incomingSharedByUidListener?.remove()
+        incomingSharedByUidListener = null
+        incomingSharedByEmailListener?.remove()
+        incomingSharedByEmailListener = null
+        ownedSharedDocs.clear()
+        incomingSharedByUidDocs.clear()
+        incomingSharedByEmailDocs.clear()
         sharedListFilmListeners.values.forEach { it.remove() }
         sharedListFilmListeners.clear()
         sharedKeysListener?.remove()
@@ -881,6 +965,7 @@ class FirebaseManager(private val context: Context) {
         usersListener = null
         notificationsListener?.remove()
         notificationsListener = null
+        _sharedSyncStats.value = SharedSyncStats()
         _isSyncing.value = false
     }
 
@@ -921,7 +1006,7 @@ class FirebaseManager(private val context: Context) {
      * Atomically deletes multiple personal & shared-list film documents in a single Firestore WriteBatch
      * (chunked at 450 ops) to avoid N incremental snapshot callbacks and counter flicker.
      */
-    suspend fun deleteFilmsBatch(films: List<FilmEntity>, sharedListNames: Set<String>) {
+    suspend fun deleteFilmsBatch(films: List<FilmEntity>, sharedDocIdByName: Map<String, String>) {
         val db = activeFirestore ?: return
         val uid = currentUid ?: return
         if (films.isEmpty()) return
@@ -936,10 +1021,11 @@ class FirebaseManager(private val context: Context) {
                             .document(film.id)
                     )
                 }
-                film.customLists.filter { sharedListNames.contains(it) }.forEach { listName ->
+                film.customLists.forEach { listName ->
+                    val docId = sharedDocIdByName[listName] ?: return@forEach
                     refs.add(
                         db.collection(COLLECTION_SHARED_LISTS)
-                            .document(listName)
+                            .document(docId)
                             .collection(SUBCOLLECTION_FILMS)
                             .document(film.id)
                     )
@@ -959,7 +1045,7 @@ class FirebaseManager(private val context: Context) {
     /**
      * Atomically writes/restores multiple personal & shared-list film documents in a single Firestore WriteBatch.
      */
-    suspend fun pushFilmsBatch(films: List<FilmEntity>, sharedListNames: Set<String>) {
+    suspend fun pushFilmsBatch(films: List<FilmEntity>, sharedDocIdByName: Map<String, String>) {
         val db = activeFirestore ?: return
         val uid = currentUid ?: return
         if (films.isEmpty()) return
@@ -973,9 +1059,10 @@ class FirebaseManager(private val context: Context) {
                         .document(film.id)
                     writes.add(ref to filmToFirestoreMap(film))
                 }
-                film.customLists.filter { sharedListNames.contains(it) }.forEach { listName ->
+                film.customLists.forEach { listName ->
+                    val docId = sharedDocIdByName[listName] ?: return@forEach
                     val ref = db.collection(COLLECTION_SHARED_LISTS)
-                        .document(listName)
+                        .document(docId)
                         .collection(SUBCOLLECTION_FILMS)
                         .document(film.id)
                     writes.add(ref to filmToFirestoreMap(film.copy(customLists = listOf(listName))))
@@ -1062,30 +1149,44 @@ class FirebaseManager(private val context: Context) {
         val db = activeFirestore ?: return
         val uid = currentUid ?: return
         try {
+            val docId = list.cloudDocId
             val effectiveOwner = list.ownerUid.ifBlank { uid }
+            val effectiveOwnerEmail = list.ownerEmail.trim().lowercase()
+                .ifBlank { currentEmailNormalized.orEmpty() }
+            val normalizedEmails = list.sharedWithEmails
+                .map { it.trim().lowercase() }
+                .filter { it.isNotBlank() }
+                .distinct()
             val data = hashMapOf<String, Any>(
+                "listId" to docId,
+                "title" to list.name,
                 "name" to list.name,
                 "ownerUid" to effectiveOwner,
-                "sharedWithUids" to list.sharedWithUids.distinct(),
+                "ownerEmail" to effectiveOwnerEmail,
+                "sharedWithUids" to list.sharedWithUids.map { it.trim() }.filter { it.isNotBlank() }.distinct(),
+                "sharedWithEmails" to normalizedEmails,
                 "sortOrder" to list.sortOrder,
                 "createdAt" to list.createdAt,
                 "updatedAt" to System.currentTimeMillis()
             )
             db.collection(COLLECTION_SHARED_LISTS)
-                .document(list.name)
+                .document(docId)
                 .set(data, SetOptions.merge())
                 .await()
-            AppLogger.info(LogSource.FIREBASE, "Синхронізовано спільний список: ${list.name}")
+            AppLogger.info(
+                LogSource.FIREBASE,
+                "Синхронізовано спільний список «${list.name}» (id=$docId, emails=${normalizedEmails.size}, uids=${list.sharedWithUids.size})"
+            )
         } catch (e: Exception) {
             AppLogger.error(LogSource.FIREBASE, "Помилка збереження спільного списку ${list.name}", e)
         }
     }
 
-    suspend fun deleteSharedList(name: String) {
+    suspend fun deleteSharedList(listDocId: String) {
         val db = activeFirestore ?: return
         if (!isSignedIn) return
         try {
-            val listDoc = db.collection(COLLECTION_SHARED_LISTS).document(name)
+            val listDoc = db.collection(COLLECTION_SHARED_LISTS).document(listDocId)
             val subFilms = runCatching { listDoc.collection(SUBCOLLECTION_FILMS).get().await() }.getOrNull()
             subFilms?.documents?.chunked(400)?.forEach { chunk ->
                 val batch = db.batch()
@@ -1093,41 +1194,108 @@ class FirebaseManager(private val context: Context) {
                 batch.commit().await()
             }
             listDoc.delete().await()
-            AppLogger.info(LogSource.FIREBASE, "Видалено спільний список: $name")
+            AppLogger.info(LogSource.FIREBASE, "Видалено спільний список: $listDocId")
         } catch (e: Exception) {
-            AppLogger.error(LogSource.FIREBASE, "Помилка видалення спільного списку $name", e)
+            AppLogger.error(LogSource.FIREBASE, "Помилка видалення спільного списку $listDocId", e)
         }
     }
 
-    suspend fun pushFilmToSharedList(listName: String, film: FilmEntity) {
+    suspend fun pushFilmToSharedList(listDocId: String, listTitle: String, film: FilmEntity) {
         val db = activeFirestore ?: return
         if (!isSignedIn) return
         try {
             db.collection(COLLECTION_SHARED_LISTS)
-                .document(listName)
+                .document(listDocId)
                 .collection(SUBCOLLECTION_FILMS)
                 .document(film.id)
-                .set(filmToFirestoreMap(film.copy(customLists = listOf(listName))), SetOptions.merge())
+                .set(filmToFirestoreMap(film.copy(customLists = listOf(listTitle))), SetOptions.merge())
                 .await()
         } catch (e: Exception) {
-            AppLogger.error(LogSource.FIREBASE, "Помилка збереження ${film.id} у shared_lists/$listName", e)
+            AppLogger.error(LogSource.FIREBASE, "Помилка збереження ${film.id} у shared_lists/$listDocId", e)
         }
     }
 
-    suspend fun deleteFilmFromSharedList(listName: String, filmId: String) {
+    suspend fun deleteFilmFromSharedList(listDocId: String, filmId: String) {
         val db = activeFirestore ?: return
         if (!isSignedIn) return
         try {
             db.collection(COLLECTION_SHARED_LISTS)
-                .document(listName)
+                .document(listDocId)
                 .collection(SUBCOLLECTION_FILMS)
                 .document(filmId)
                 .delete()
                 .await()
         } catch (e: Exception) {
-            AppLogger.error(LogSource.FIREBASE, "Помилка видалення $filmId із shared_lists/$listName", e)
+            AppLogger.error(LogSource.FIREBASE, "Помилка видалення $filmId із shared_lists/$listDocId", e)
         }
     }
+
+    /**
+     * Forces a fresh SERVER fetch across all 3 targeted shared_lists queries (ownerUid, sharedWithUids, sharedWithEmails)
+     * plus each shared list's `films` subcollection, updating [sharedSyncStats].
+     */
+    suspend fun forceFetchSharedListsNow(): Result<Pair<List<CustomListEntity>, Map<String, List<FilmEntity>>>> =
+        runCatching {
+            val db = activeFirestore ?: error("Firebase не підключено")
+            val uid = currentUid ?: error("Необхідно увійти в акаунт")
+            val normEmail = currentEmailNormalized
+
+            val merged = linkedMapOf<String, CustomListEntity>()
+
+            val ownedSnap = runCatching {
+                db.collection(COLLECTION_SHARED_LISTS)
+                    .whereEqualTo("ownerUid", uid)
+                    .get(Source.SERVER)
+                    .await()
+            }.getOrNull()
+            ownedSnap?.documents?.mapNotNull(::parseSharedListDocument)?.forEach { merged[it.cloudDocId] = it }
+
+            val byUidSnap = runCatching {
+                db.collection(COLLECTION_SHARED_LISTS)
+                    .whereArrayContains("sharedWithUids", uid)
+                    .get(Source.SERVER)
+                    .await()
+            }.getOrNull()
+            byUidSnap?.documents?.mapNotNull(::parseSharedListDocument)?.forEach { merged.putIfAbsent(it.cloudDocId, it) }
+
+            if (!normEmail.isNullOrBlank()) {
+                val byEmailSnap = runCatching {
+                    db.collection(COLLECTION_SHARED_LISTS)
+                        .whereArrayContains("sharedWithEmails", normEmail)
+                        .get(Source.SERVER)
+                        .await()
+                }.getOrNull()
+                byEmailSnap?.documents?.mapNotNull(::parseSharedListDocument)?.forEach { merged.putIfAbsent(it.cloudDocId, it) }
+            }
+
+            val lists = merged.values.toList()
+            val filmsByDocId = linkedMapOf<String, List<FilmEntity>>()
+            lists.forEach { sharedList ->
+                val docId = sharedList.cloudDocId
+                val fSnap = runCatching {
+                    db.collection(COLLECTION_SHARED_LISTS)
+                        .document(docId)
+                        .collection(SUBCOLLECTION_FILMS)
+                        .get(Source.SERVER)
+                        .await()
+                }.getOrNull()
+                filmsByDocId[docId] = fSnap?.documents
+                    ?.mapNotNull { parseFilmDocument(it, isPersonal = false) }
+                    .orEmpty()
+            }
+
+            val outgoingCount = lists.count { it.ownerUid == uid }
+            val incomingCount = lists.count { it.ownerUid != uid }
+            _sharedSyncStats.value = SharedSyncStats(
+                outgoingCount = outgoingCount,
+                incomingCount = incomingCount
+            )
+            AppLogger.info(
+                LogSource.FIREBASE,
+                "Примусова синхронізація спільних списків: вихідних=$outgoingCount, вхідних=$incomingCount"
+            )
+            lists to filmsByDocId
+        }
 
     // --- Notifications & Shared API Keys ---
 
@@ -1352,23 +1520,32 @@ class FirebaseManager(private val context: Context) {
                 }
             }
 
-            // 2. Shared lists visible to this user
-            val sharedLists = db.collection(COLLECTION_SHARED_LISTS).get().await().documents
-            sharedLists.forEach { listDoc ->
-                val ownerUid = listDoc.getString("ownerUid").orEmpty()
-                val sharedWith = (listDoc.get("sharedWithUids") as? List<*>)
-                    ?.mapNotNull { it as? String }
-                    .orEmpty()
-                if (ownerUid == uid || sharedWith.contains(uid)) {
-                    val sharedFilmDocs = listDoc.reference
-                        .collection(SUBCOLLECTION_FILMS)
-                        .get()
-                        .await()
-                        .documents
-                    sharedFilmDocs.forEach { fDoc ->
-                        if (fDoc.getString("addedByUid") == uid) {
-                            refsToUpdate.add(fDoc.reference)
-                        }
+            // 2. Shared lists visible to this user (targeted queries compatible with security rules)
+            val visibleSharedRefs = linkedMapOf<String, com.google.firebase.firestore.DocumentReference>()
+            runCatching {
+                db.collection(COLLECTION_SHARED_LISTS)
+                    .whereEqualTo("ownerUid", uid).get().await().documents
+                    .forEach { visibleSharedRefs[it.id] = it.reference }
+            }
+            runCatching {
+                db.collection(COLLECTION_SHARED_LISTS)
+                    .whereArrayContains("sharedWithUids", uid).get().await().documents
+                    .forEach { visibleSharedRefs.putIfAbsent(it.id, it.reference) }
+            }
+            currentEmailNormalized?.let { normEmail ->
+                runCatching {
+                    db.collection(COLLECTION_SHARED_LISTS)
+                        .whereArrayContains("sharedWithEmails", normEmail).get().await().documents
+                        .forEach { visibleSharedRefs.putIfAbsent(it.id, it.reference) }
+                }
+            }
+            visibleSharedRefs.values.forEach { listRef ->
+                val sharedFilmDocs = runCatching {
+                    listRef.collection(SUBCOLLECTION_FILMS).get().await().documents
+                }.getOrDefault(emptyList())
+                sharedFilmDocs.forEach { fDoc ->
+                    if (fDoc.getString("addedByUid") == uid) {
+                        refsToUpdate.add(fDoc.reference)
                     }
                 }
             }

@@ -380,13 +380,16 @@ private fun KinotekaNavHost(
 
             composable(Routes.ENGINEERING) {
                 val libraryFilms by viewModel.allFilms.collectAsState()
+                val sharedSyncStats by viewModel.sharedSyncStats.collectAsState()
                 EngineeringScreen(
                     libraryFilms = libraryFilms,
+                    sharedSyncStats = sharedSyncStats,
                     onBack = { navController.popBackStack() },
                     onTestGemini = { viewModel.testGeminiConnection() },
                     onSearchStreaming = { titleUk, originalTitle, year ->
                         viewModel.searchStreamingLinks(titleUk, originalTitle, year)
-                    }
+                    },
+                    onForceSyncSharedLists = { viewModel.forceSyncSharedLists() }
                 )
             }
         }

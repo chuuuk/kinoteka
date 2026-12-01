@@ -41,6 +41,7 @@ import ua.kinoteka.app.data.model.ViewMode
 import ua.kinoteka.app.data.preferences.UserPreferences
 import ua.kinoteka.app.data.remote.FirebaseAuthSnapshot
 import ua.kinoteka.app.data.remote.FirebaseManager
+import ua.kinoteka.app.data.remote.SharedSyncStats
 import ua.kinoteka.app.data.remote.StreamingSearchResult
 import ua.kinoteka.app.data.repository.KinotekaRepository
 import ua.kinoteka.app.util.AutoBackupInfo
@@ -186,6 +187,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
 
     val authState: StateFlow<FirebaseAuthSnapshot> = repository.authState
     val isSyncing: StateFlow<Boolean> = repository.isSyncing
+    val sharedSyncStats: StateFlow<SharedSyncStats> = repository.sharedSyncStats
 
     val registeredUsers: StateFlow<List<AppUser>> = repository.registeredUsers
 
@@ -481,6 +483,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     private val _otaState = MutableStateFlow(OtaUpdateUiState())
     val otaState: StateFlow<OtaUpdateUiState> = _otaState.asStateFlow()
     private var startupOtaCheckDone = false
+    private var hasDismissedUpdateInSession = false
 
     init {
         // Open user's configured Main tab by default once preferences and tabs are loaded
@@ -1183,21 +1186,25 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         year: Int?
     ): List<StreamingSearchResult> = repository.searchStreamingLinks(titleUk, originalTitle, year)
 
+    suspend fun forceSyncSharedLists(): Result<String> = repository.forceSyncSharedLists()
+
     fun checkForOtaUpdateSilentlyOnce() {
-        if (startupOtaCheckDone) return
+        if (startupOtaCheckDone || hasDismissedUpdateInSession) return
         startupOtaCheckDone = true
         viewModelScope.launch {
             val res = repository.checkForOtaUpdate()
             res.onSuccess { release ->
-                if (release != null) {
+                if (release != null && !hasDismissedUpdateInSession) {
                     _otaState.update { it.copy(availableRelease = release, error = null) }
                 }
             }
+            // Silent check never shows error toast/snackbar on network failure
         }
     }
 
     fun checkForOtaUpdateManual(onStatusMessage: (String) -> Unit) {
         if (_otaState.value.isChecking || _otaState.value.isDownloading) return
+        hasDismissedUpdateInSession = false
         viewModelScope.launch {
             _otaState.update { it.copy(isChecking = true, error = null) }
             val res = repository.checkForOtaUpdate()
@@ -1216,7 +1223,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                 },
                 onFailure = { err ->
                     _otaState.update { it.copy(isChecking = false) }
-                    onStatusMessage(err.message ?: "Не вдалося перевірити оновлення")
+                    onStatusMessage("Помилка перевірки оновлень: ${err.message ?: "немає з'єднання"}")
                 }
             )
         }
@@ -1224,6 +1231,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
 
     fun dismissOtaDialog() {
         if (_otaState.value.isDownloading) return
+        hasDismissedUpdateInSession = true
         _otaState.update { it.copy(availableRelease = null, error = null, downloadProgress = 0) }
     }
 

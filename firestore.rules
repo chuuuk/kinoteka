@@ -1,0 +1,62 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function normalizedEmail() {
+      return request.auth.token.email != null ? request.auth.token.email.lower() : '';
+    }
+
+    function isSharedListMember(data) {
+      return data.ownerUid == request.auth.uid
+        || (data.sharedWithUids is list && request.auth.uid in data.sharedWithUids)
+        || (normalizedEmail() != '' && data.sharedWithEmails is list && normalizedEmail() in data.sharedWithEmails);
+    }
+
+    // User directory + isolated personal libraries
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn();
+
+      match /films/{filmId} {
+        allow read, write: if isSignedIn() && request.auth.uid == userId;
+      }
+
+      match /lists/{listId} {
+        allow read, write: if isSignedIn() && request.auth.uid == userId;
+      }
+    }
+
+    // Cross-account shared lists keyed by canonical listId
+    match /shared_lists/{listId} {
+      allow read: if isSignedIn() && isSharedListMember(resource.data);
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isSignedIn() && isSharedListMember(resource.data);
+      allow delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+
+      match /films/{filmId} {
+        allow read, write: if isSignedIn()
+          && isSharedListMember(get(/databases/$(database)/documents/shared_lists/$(listId)).data);
+      }
+    }
+
+    // In-app recommendations and thank-you notifications
+    match /notifications/{notifId} {
+      allow read, write: if isSignedIn();
+    }
+
+    // Shared app configuration (API keys, legacy migration marker)
+    match /app_config/{docId} {
+      allow read, write: if isSignedIn();
+    }
+
+    // Legacy collection (read-only migration fallback)
+    match /films_db/{filmId} {
+      allow read: if isSignedIn();
+    }
+  }
+}

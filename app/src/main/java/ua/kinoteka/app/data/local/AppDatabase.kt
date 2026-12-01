@@ -10,7 +10,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [FilmEntity::class, CustomListEntity::class, LocalNotificationEntity::class],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -92,6 +92,15 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE custom_lists ADD COLUMN listId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE custom_lists ADD COLUMN ownerEmail TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE custom_lists ADD COLUMN sharedWithEmails TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE local_notifications ADD COLUMN isPriorityFavorite INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -107,7 +116,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_5_6,
                         MIGRATION_6_7,
                         MIGRATION_7_8,
-                        MIGRATION_8_9
+                        MIGRATION_8_9,
+                        MIGRATION_9_10
                     )
                     .fallbackToDestructiveMigration(dropAllTables = false)
                     .build()

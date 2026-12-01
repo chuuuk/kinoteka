@@ -47,7 +47,8 @@ class ReleaseCheckWorker(
 
     override suspend fun doWork(): Result {
         return try {
-            val prefs = PreferencesRepository(applicationContext).getPreferencesOnce()
+            val prefsRepo = PreferencesRepository(applicationContext)
+            val prefs = prefsRepo.getPreferencesOnce()
             NotificationHelper.saveDndConfig(applicationContext, prefs)
 
             if (!prefs.releaseNotificationsEnabled) {
@@ -61,17 +62,23 @@ class ReleaseCheckWorker(
             val localNotifDao = db.localNotificationDao()
 
             val tmdbKey = prefs.tmdbApiKeyOverride.ifBlank { BuildConfig.DEFAULT_TMDB_API_KEY }
-            val unwatchedPersonal = filmDao.getAllFilmsOnce().filter { it.isPersonal && !it.isWatched }
+            val allPersonal = filmDao.getAllFilmsOnce().filter { it.isPersonal }
+            val unwatchedPersonal = allPersonal
+                .filter { !it.isWatched }
+                .sortedByDescending { it.isFavorite }
 
             val today = LocalDate.now()
+            val yesterday = today.minusDays(1)
+            var earliestExtraFutureDate: LocalDate? = null
 
-            if (refreshFromTmdb && tmdbKey.isNotBlank() && unwatchedPersonal.isNotEmpty()) {
+            if (refreshFromTmdb && tmdbKey.isNotBlank()) {
                 val client = OkHttpClient.Builder()
                     .connectTimeout(15, TimeUnit.SECONDS)
                     .readTimeout(20, TimeUnit.SECONDS)
                     .build()
                 val tmdbApi = TmdbApiService(client)
 
+                // 1. Refresh theatrical & digital dates (prioritizing wishlisted «Бажане» titles)
                 val candidates = unwatchedPersonal.filter { film ->
                     shouldRefreshReleaseDates(film, today)
                 }
@@ -96,11 +103,66 @@ class ReleaseCheckWorker(
                             "Оновлено дати релізу «${film.titleUk}»: світ=${newTheatrical ?: "—"}, цифра=${newDigital ?: "—"}"
                         )
                     }
-                    delay(180L)
+                    delay(160L)
+                }
+
+                // 2. Episode-by-episode alerts for staggered TV series (prioritizing wishlisted «Бажане» series)
+                val tvCandidates = allPersonal
+                    .filter { it.mediaType.equals("tv", ignoreCase = true) && (it.isFavorite || !it.isWatched) }
+                    .filter { it.isFavorite || it.year == null || it.year >= today.year - 5 }
+                    .sortedByDescending { it.isFavorite }
+
+                if (tvCandidates.isNotEmpty()) {
+                    val notifiedEpisodeKeys = prefsRepo.getNotifiedEpisodeKeysOnce().toMutableSet()
+                    for (series in tvCandidates) {
+                        val epInfo = tmdbApi.fetchTvEpisodeReleaseInfo(series.tmdbId, tmdbKey)
+                        if (epInfo != null && epInfo.isStaggeredSeason) {
+                            val epAirDate = parseDate(epInfo.airDate)
+                            if (epAirDate != null && (epAirDate == today || epAirDate == yesterday)) {
+                                val episodeKey = "${series.id}_S${epInfo.seasonNumber}_E${epInfo.episodeNumber}"
+                                if (!notifiedEpisodeKeys.contains(episodeKey)) {
+                                    val epSuffix = epInfo.episodeName?.let { ": $it" }.orEmpty()
+                                    val body = "«${series.titleUk}» — Сезон ${epInfo.seasonNumber}, Серія ${epInfo.episodeNumber}$epSuffix"
+                                    val notifId = "${FilmNotification.TYPE_RELEASE_EPISODE}_$episodeKey"
+                                    val entity = LocalNotificationEntity(
+                                        id = notifId,
+                                        tmdbId = series.tmdbId,
+                                        mediaType = series.mediaType,
+                                        titleUk = series.titleUk,
+                                        posterUrl = series.posterUrl,
+                                        year = series.year,
+                                        type = FilmNotification.TYPE_RELEASE_EPISODE,
+                                        releaseDate = epInfo.airDate,
+                                        messageBody = body,
+                                        isRead = false,
+                                        createdAt = System.currentTimeMillis(),
+                                        isPriorityFavorite = series.isFavorite
+                                    )
+                                    localNotifDao.insertIfAbsent(entity)
+                                    NotificationHelper.showRecommendationIfNew(applicationContext, entity.toFilmNotification())
+                                    prefsRepo.addNotifiedEpisodeKey(episodeKey)
+                                    notifiedEpisodeKeys.add(episodeKey)
+                                    AppLogger.info(LogSource.TMDB, "Сповіщення про нову серію: $body")
+                                }
+                            }
+                            val nextEpDate = parseDate(epInfo.nextEpisodeAirDate)
+                            if (nextEpDate != null && nextEpDate.isAfter(today)) {
+                                if (earliestExtraFutureDate == null || nextEpDate.isBefore(earliestExtraFutureDate)) {
+                                    earliestExtraFutureDate = nextEpDate
+                                }
+                            }
+                        }
+                        delay(160L)
+                    }
                 }
             }
 
-            evaluateAndScheduleDueReleases(applicationContext, filmDao.getAllFilmsOnce(), localNotifDao)
+            evaluateAndScheduleDueReleases(
+                context = applicationContext,
+                allFilms = filmDao.getAllFilmsOnce(),
+                localNotifDao = localNotifDao,
+                extraEarliestFutureDate = earliestExtraFutureDate
+            )
             Result.success()
         } catch (e: Exception) {
             AppLogger.warn(LogSource.APP, "Помилка перевірки релізів: ${e.message}")
@@ -143,7 +205,8 @@ class ReleaseCheckWorker(
         suspend fun evaluateAndScheduleDueReleases(
             context: Context,
             allFilms: List<FilmEntity>,
-            localNotifDao: ua.kinoteka.app.data.local.LocalNotificationDao
+            localNotifDao: ua.kinoteka.app.data.local.LocalNotificationDao,
+            extraEarliestFutureDate: LocalDate? = null
         ) {
             if (!NotificationHelper.isReleaseNotificationsEnabled(context)) {
                 cancelNextReleaseAlarm(context)
@@ -153,9 +216,11 @@ class ReleaseCheckWorker(
             val zone = ZoneId.systemDefault()
             val today = LocalDate.now(zone)
             val yesterday = today.minusDays(1)
-            val unwatched = allFilms.filter { it.isPersonal && !it.isWatched }
+            val unwatched = allFilms
+                .filter { it.isPersonal && !it.isWatched }
+                .sortedByDescending { it.isFavorite }
 
-            var earliestFutureDate: LocalDate? = null
+            var earliestFutureDate: LocalDate? = extraEarliestFutureDate
 
             for (film in unwatched) {
                 val addedLocalDate = Instant.ofEpochMilli(film.addedAt).atZone(zone).toLocalDate()
@@ -229,7 +294,8 @@ class ReleaseCheckWorker(
                     releaseDate = releaseDateIso,
                     messageBody = body,
                     isRead = false,
-                    createdAt = System.currentTimeMillis()
+                    createdAt = System.currentTimeMillis(),
+                    isPriorityFavorite = film.isFavorite
                 )
                 localNotifDao.insertIfAbsent(entity)
                 NotificationHelper.showRecommendationIfNew(context, entity.toFilmNotification())

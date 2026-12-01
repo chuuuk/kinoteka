@@ -169,7 +169,60 @@ val LavenderDarkScheme = darkColorScheme(
     outlineVariant = Color(0xFF342E40)
 )
 
-// --- 4. Бургунді (Deep wine/burgundy) ---
+// --- 4. Смарагдова (Refined emerald-sage) ---
+val EmeraldLightScheme = lightColorScheme(
+    primary = Color(0xFF1F6E58),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFD5EDE4),
+    onPrimaryContainer = Color(0xFF0A2E24),
+    secondary = Color(0xFF47695E),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFDFEFE9),
+    onSecondaryContainer = Color(0xFF143229),
+    tertiary = Color(0xFF2D7A6E),
+    onTertiary = Color(0xFFFFFFFF),
+    background = Color(0xFFF3F8F6),
+    onBackground = Color(0xFF141E1B),
+    surface = Color(0xFFF3F8F6),
+    onSurface = Color(0xFF141E1B),
+    surfaceVariant = Color(0xFFE3EFEA),
+    onSurfaceVariant = Color(0xFF455952),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFEDF5F2),
+    surfaceContainer = Color(0xFFE7F1ED),
+    surfaceContainerHigh = Color(0xFFDFECE7),
+    surfaceContainerHighest = Color(0xFFD6E6E0),
+    outline = Color(0xFF93ADA3),
+    outlineVariant = Color(0xFFCDE0D8)
+)
+
+val EmeraldDarkScheme = darkColorScheme(
+    primary = Color(0xFF8AD8BE),
+    onPrimary = Color(0xFF063729),
+    primaryContainer = Color(0xFF164F3E),
+    onPrimaryContainer = Color(0xFFD5EDE4),
+    secondary = Color(0xFFAECBC0),
+    onSecondary = Color(0xFF18352C),
+    secondaryContainer = Color(0xFF223D35),
+    onSecondaryContainer = Color(0xFFD8EFE6),
+    tertiary = Color(0xFF9CD8CE),
+    onTertiary = Color(0xFF083730),
+    background = Color(0xFF0F1614),
+    onBackground = Color(0xFFE4EFEA),
+    surface = Color(0xFF0F1614),
+    onSurface = Color(0xFFE4EFEA),
+    surfaceVariant = Color(0xFF1C2824),
+    onSurfaceVariant = Color(0xFFA4B8B0),
+    surfaceContainerLowest = Color(0xFF0A0F0E),
+    surfaceContainerLow = Color(0xFF141E1B),
+    surfaceContainer = Color(0xFF1A2622),
+    surfaceContainerHigh = Color(0xFF212F2B),
+    surfaceContainerHighest = Color(0xFF293A35),
+    outline = Color(0xFF4C635B),
+    outlineVariant = Color(0xFF2B3B35)
+)
+
+// --- 5. Бургунді (Deep wine/burgundy) ---
 val BurgundyLightScheme = lightColorScheme(
     primary = Color(0xFF831D3B),
     onPrimary = Color(0xFFFFFFFF),
@@ -235,6 +288,7 @@ fun paletteSwatchColor(palette: ColorPalette, isDark: Boolean, customSeedArgb: L
     ColorPalette.SYSTEM -> if (isDark) Color(0xFFA8C7FA) else Color(0xFF4A6FA5)
     ColorPalette.BLUE -> if (isDark) Color(0xFF8AB4F8) else Color(0xFF164396)
     ColorPalette.LAVENDER -> if (isDark) Color(0xFFD4BCFF) else Color(0xFF6B5698)
+    ColorPalette.EMERALD -> if (isDark) Color(0xFF8AD8BE) else Color(0xFF1F6E58)
     ColorPalette.BURGUNDY -> if (isDark) Color(0xFFFFB1C2) else Color(0xFF831D3B)
     ColorPalette.CUSTOM -> Color(customSeedArgb)
 }

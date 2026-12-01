@@ -76,6 +76,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -161,6 +162,7 @@ import ua.kinoteka.app.data.model.FilmNotification
 import ua.kinoteka.app.data.model.TmdbSearchResult
 import ua.kinoteka.app.data.model.ViewMode
 import ua.kinoteka.app.ui.components.ActionBannerModel
+import ua.kinoteka.app.ui.components.FavoriteFlameAccent
 import ua.kinoteka.app.ui.components.FavoriteFlameButton
 import ua.kinoteka.app.ui.components.FilmListCard
 import ua.kinoteka.app.ui.components.FilmListsBottomSheet
@@ -224,6 +226,11 @@ fun MainLibraryScreen(
     val discoverResults by viewModel.discoverResults.collectAsState()
     val hasGeminiKey by viewModel.hasGeminiKey.collectAsState()
     val geminiAssistantState by viewModel.geminiAssistantState.collectAsState()
+
+    // Silent OTA update check once per app session when main screen opens
+    LaunchedEffect(Unit) {
+        viewModel.checkForOtaUpdateSilentlyOnce()
+    }
 
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -1801,14 +1808,14 @@ fun MainLibraryScreen(
                 ) + fadeOut(tween(150, easing = FastOutSlowInEasing))
             ) {
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     border = BorderStroke(
                         1.dp,
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                        MaterialTheme.colorScheme.outlineVariant
                     ),
                     tonalElevation = 0.dp,
-                    shadowElevation = 4.dp,
+                    shadowElevation = 0.dp,
                     modifier = Modifier.widthIn(min = 260.dp, max = maxPopoverWidth)
                 ) {
                     Column(
@@ -1902,26 +1909,69 @@ fun MainLibraryScreen(
                                                 ) {
                                                     val releaseBadge = notif.releaseBadgeLabel
                                                     if (releaseBadge != null) {
-                                                        Surface(
-                                                            shape = RoundedCornerShape(6.dp),
-                                                            color = if (notif.type == FilmNotification.TYPE_RELEASE_DIGITAL) {
-                                                                MaterialTheme.colorScheme.tertiaryContainer
-                                                            } else {
-                                                                MaterialTheme.colorScheme.primaryContainer
-                                                            }
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                                                         ) {
-                                                            Text(
-                                                                text = releaseBadge,
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                fontWeight = FontWeight.SemiBold,
-                                                                color = if (notif.type == FilmNotification.TYPE_RELEASE_DIGITAL) {
-                                                                    MaterialTheme.colorScheme.onTertiaryContainer
-                                                                } else {
-                                                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                                                },
-                                                                maxLines = 1,
-                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                                            )
+                                                            Surface(
+                                                                shape = RoundedCornerShape(6.dp),
+                                                                color = when (notif.type) {
+                                                                    FilmNotification.TYPE_RELEASE_DIGITAL ->
+                                                                        MaterialTheme.colorScheme.tertiaryContainer
+                                                                    FilmNotification.TYPE_RELEASE_EPISODE ->
+                                                                        if (notif.isPriorityFavorite) {
+                                                                            FavoriteFlameAccent.copy(alpha = 0.16f)
+                                                                        } else {
+                                                                            MaterialTheme.colorScheme.secondaryContainer
+                                                                        }
+                                                                    else -> MaterialTheme.colorScheme.primaryContainer
+                                                                }
+                                                            ) {
+                                                                Text(
+                                                                    text = releaseBadge,
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    color = when (notif.type) {
+                                                                        FilmNotification.TYPE_RELEASE_DIGITAL ->
+                                                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                                                        FilmNotification.TYPE_RELEASE_EPISODE ->
+                                                                            if (notif.isPriorityFavorite) {
+                                                                                FavoriteFlameAccent
+                                                                            } else {
+                                                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                                                            }
+                                                                        else -> MaterialTheme.colorScheme.onPrimaryContainer
+                                                                    },
+                                                                    maxLines = 1,
+                                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                                )
+                                                            }
+                                                            if (notif.isPriorityFavorite) {
+                                                                Surface(
+                                                                    shape = RoundedCornerShape(6.dp),
+                                                                    color = FavoriteFlameAccent.copy(alpha = 0.14f)
+                                                                ) {
+                                                                    Row(
+                                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                                                        verticalAlignment = Alignment.CenterVertically,
+                                                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                                                    ) {
+                                                                        Icon(
+                                                                            imageVector = Icons.Rounded.LocalFireDepartment,
+                                                                            contentDescription = "Бажане",
+                                                                            tint = FavoriteFlameAccent,
+                                                                            modifier = Modifier.size(12.dp)
+                                                                        )
+                                                                        Text(
+                                                                            text = "Бажане",
+                                                                            style = MaterialTheme.typography.labelSmall,
+                                                                            fontWeight = FontWeight.SemiBold,
+                                                                            color = FavoriteFlameAccent,
+                                                                            maxLines = 1
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
                                                         }
                                                     } else {
                                                         Text(

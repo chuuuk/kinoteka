@@ -16,6 +16,7 @@ enum class ColorPalette(val key: String, val labelUk: String) {
     SYSTEM("system", "Як у системи"),
     BLUE("blue", "Синя"),
     LAVENDER("lavender", "Лавандова"),
+    EMERALD("emerald", "Смарагдова"),
     BURGUNDY("burgundy", "Бургунді"),
     CUSTOM("custom", "Власний колір");
 
