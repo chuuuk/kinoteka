@@ -100,6 +100,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import ua.kinoteka.app.data.local.FilmEntity
 import ua.kinoteka.app.data.model.ListDensity
@@ -495,7 +496,7 @@ fun FilmShelfCard(
                 scaleY = cardScale
             }
             .alpha(cardAlpha)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = 4.dp, bottomEnd = 4.dp))
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
@@ -512,6 +513,7 @@ fun FilmShelfCard(
                     }
                 } else null
             )
+            .padding(bottom = 3.dp)
     ) {
         Box(
             modifier = Modifier
@@ -582,7 +584,7 @@ fun FilmShelfCard(
 
         Text(
             text = film.titleUk,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.copy(lineHeight = 16.sp),
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
@@ -592,6 +594,7 @@ fun FilmShelfCard(
         val ratingStr = Formatters.formatImdbRating(film.displayRating)
         if (ratingStr != null || film.year != null) {
             Row(
+                modifier = Modifier.padding(top = 1.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -600,15 +603,15 @@ fun FilmShelfCard(
                 }
                 if (ratingStr != null && film.year != null) {
                     Text(
-                        text = "·",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "•",
+                        style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 if (film.year != null) {
                     Text(
                         text = film.year.toString(),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }

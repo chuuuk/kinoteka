@@ -50,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -103,6 +104,7 @@ fun KinotekaActionBannerHost(
     onAddToRewatch: (updatedFilm: FilmEntity) -> Unit = {},
     onUndoAdded: (addedFilm: FilmEntity) -> Unit = {},
     onOpenListsForAdded: (addedFilm: FilmEntity) -> Unit = {},
+    onToggleFavoriteForAdded: (addedFilm: FilmEntity) -> Unit = {},
     onUndoDeleted: (deletedFilms: List<FilmEntity>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -113,6 +115,7 @@ fun KinotekaActionBannerHost(
     }
 
     var dragOffsetY by remember(banner?.id) { mutableFloatStateOf(0f) }
+    var dismissTimerVersion by remember(banner?.id) { mutableIntStateOf(0) }
     val animatedOffsetY by animateFloatAsState(
         targetValue = dragOffsetY,
         animationSpec = tween(140, easing = FastOutSlowInEasing),
@@ -120,7 +123,7 @@ fun KinotekaActionBannerHost(
     )
     val dismissThresholdPx = with(LocalDensity.current) { 36.dp.toPx() }
 
-    LaunchedEffect(banner?.id) {
+    LaunchedEffect(banner?.id, dismissTimerVersion) {
         if (banner != null) {
             delay(4500L)
             onDismiss()
@@ -299,6 +302,7 @@ fun KinotekaActionBannerHost(
 
                     is ActionBannerModel.AddedFromImdb -> {
                         val destLabel = active.folderName?.takeIf { it.isNotBlank() } ?: "Подивитись"
+                        var isAddedFav by remember(active.id) { mutableStateOf(active.addedFilm.isFavorite) }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -332,7 +336,8 @@ fun KinotekaActionBannerHost(
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 OutlinedButton(
                                     onClick = {
@@ -373,6 +378,14 @@ fun KinotekaActionBannerHost(
                                         softWrap = false
                                     )
                                 }
+                                FavoriteFlameButton(
+                                    isFavorite = isAddedFav,
+                                    onToggle = {
+                                        isAddedFav = !isAddedFav
+                                        dismissTimerVersion++
+                                        onToggleFavoriteForAdded(active.addedFilm)
+                                    }
+                                )
                             }
                         }
                     }

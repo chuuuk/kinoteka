@@ -58,6 +58,7 @@ import kotlinx.coroutines.launch
 import ua.kinoteka.app.data.model.GeminiExtractionResult
 import ua.kinoteka.app.data.model.TmdbSearchResult
 import ua.kinoteka.app.data.repository.KinotekaRepository
+import ua.kinoteka.app.ui.components.FavoriteFlameButton
 import ua.kinoteka.app.ui.components.ImdbRatingInline
 import ua.kinoteka.app.ui.components.PosterImage
 import ua.kinoteka.app.ui.theme.KinotekaTheme
@@ -218,15 +219,17 @@ private fun ShareReceiverBottomSheet(
 
     val customLists by repository.customLists.collectAsState(initial = emptyList())
     val allFilms by repository.allFilms.collectAsState(initial = emptyList())
-    val existingIds = remember(allFilms) {
-        allFilms.filter { it.isPersonal }.map { it.id }.toSet()
+    val existingById = remember(allFilms) {
+        allFilms.filter { it.isPersonal }.associateBy { it.id }
     }
+    val existingIds = remember(existingById) { existingById.keys }
 
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var extractedTitles by remember { mutableStateOf<List<GeminiExtractionResult>>(emptyList()) }
     var matches by remember { mutableStateOf<List<TmdbSearchResult>>(emptyList()) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var favoriteIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedCustomList by remember { mutableStateOf<String?>(null) }
 
     var isSaving by remember { mutableStateOf(false) }
@@ -507,6 +510,30 @@ private fun ShareReceiverBottomSheet(
                                         )
                                     }
                                 }
+                                val existingFilm = existingById[item.compositeId]
+                                val isFav = existingFilm?.isFavorite ?: favoriteIds.contains(item.compositeId)
+                                Spacer(Modifier.width(8.dp))
+                                FavoriteFlameButton(
+                                    isFavorite = isFav,
+                                    onToggle = {
+                                        if (isSaving) return@FavoriteFlameButton
+                                        if (existingFilm != null) {
+                                            scope.launch {
+                                                repository.toggleFavorite(existingFilm)
+                                            }
+                                        } else {
+                                            val nextFav = !favoriteIds.contains(item.compositeId)
+                                            favoriteIds = if (nextFav) {
+                                                favoriteIds + item.compositeId
+                                            } else {
+                                                favoriteIds - item.compositeId
+                                            }
+                                            if (nextFav && !selectedIds.contains(item.compositeId)) {
+                                                selectedIds = selectedIds + item.compositeId
+                                            }
+                                        }
+                                    }
+                                )
                             }
                         }
                     }
@@ -560,6 +587,7 @@ private fun ShareReceiverBottomSheet(
                                             mediaType = item.mediaType,
                                             isWatched = false,
                                             isRewatch = false,
+                                            isFavorite = favoriteIds.contains(item.compositeId),
                                             customLists = targetLists
                                         )
                                         saveRes.fold(

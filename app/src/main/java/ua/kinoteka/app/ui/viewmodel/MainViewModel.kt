@@ -67,6 +67,7 @@ data class LibraryTab(
 data class FilterState(
     val sortField: SortField = SortField.DATE_ADDED,
     val sortDirection: SortDirection = SortDirection.DESC,
+    val onlyFavorites: Boolean = false,
     val selectedCategories: Set<MediaCategory> = emptySet(),
     val selectedGenre: String? = null,
     val excludedGenres: Set<String> = emptySet(),
@@ -77,16 +78,20 @@ data class FilterState(
     val minImdb: Double? = null,
     val notInLibraryMode: Boolean = false
 ) {
+    val activeFilterCount: Int
+        get() = (if (onlyFavorites) 1 else 0) +
+            selectedCategories.size +
+            (if (selectedGenre != null) 1 else 0) +
+            excludedGenres.size +
+            (if (selectedCountry != null) 1 else 0) +
+            excludedCountries.size +
+            (if (selectedYear != null) 1 else 0) +
+            excludedYears.size +
+            (if (minImdb != null) 1 else 0) +
+            (if (notInLibraryMode) 1 else 0)
+
     val hasActiveFilters: Boolean
-        get() = selectedCategories.isNotEmpty() ||
-            selectedGenre != null ||
-            excludedGenres.isNotEmpty() ||
-            selectedCountry != null ||
-            excludedCountries.isNotEmpty() ||
-            selectedYear != null ||
-            excludedYears.isNotEmpty() ||
-            minImdb != null ||
-            notInLibraryMode
+        get() = activeFilterCount > 0
 }
 
 sealed class LibraryDisplayItem {
@@ -613,7 +618,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         filter: FilterState
     ): List<FilmEntity> {
         val q = query.trim().lowercase()
-        val filtered = source.filter { film ->
+        val baseFiltered = source.filter { film ->
             val matchesQuery = if (q.isEmpty()) true else {
                 film.titleUk.lowercase().contains(q) ||
                     film.originalTitle.lowercase().contains(q) ||
@@ -662,6 +667,21 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
             }
 
             true
+        }
+
+        val filtered = if (filter.onlyFavorites) {
+            // Keep grouped series/collections intact if at least one movie inside has isFavorite == true
+            val favoriteCollectionIds = baseFiltered
+                .groupBy { it.collectionId }
+                .filter { (cid, list) -> cid != null && cid > 0 && list.size >= 2 && list.any { it.isFavorite } }
+                .keys
+                .filterNotNull()
+                .toSet()
+            baseFiltered.filter { film ->
+                film.isFavorite || (film.collectionId != null && favoriteCollectionIds.contains(film.collectionId))
+            }
+        } else {
+            baseFiltered
         }
 
         val comparator = when (filter.sortField) {
@@ -808,6 +828,10 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         _filterState.update { it.copy(minImdb = minRating) }
     }
 
+    fun toggleOnlyFavorites() {
+        _filterState.update { it.copy(onlyFavorites = !it.onlyFavorites) }
+    }
+
     fun toggleNotInLibraryMode() {
         _filterState.update { it.copy(notInLibraryMode = !it.notInLibraryMode) }
     }
@@ -815,6 +839,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     fun resetFilters() {
         _filterState.update {
             it.copy(
+                onlyFavorites = false,
                 selectedCategories = emptySet(),
                 selectedGenre = null,
                 excludedGenres = emptySet(),
@@ -1703,6 +1728,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     fun addFilmFromInlineSearch(
         result: TmdbSearchResult,
         customLists: List<String> = emptyList(),
+        isFavorite: Boolean = false,
         onResult: (Result<FilmEntity>) -> Unit
     ) {
         viewModelScope.launch {
@@ -1713,6 +1739,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                 mediaType = result.mediaType,
                 isWatched = false,
                 isRewatch = false,
+                isFavorite = isFavorite,
                 customLists = customLists
             )
             _inlineImdbState.update { it.copy(addingIds = it.addingIds - id) }
@@ -1723,6 +1750,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     fun addFilmFromSearch(
         result: TmdbSearchResult,
         customLists: List<String> = emptyList(),
+        isFavorite: Boolean = false,
         onResult: (Result<FilmEntity>) -> Unit
     ) {
         viewModelScope.launch {
@@ -1733,6 +1761,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                 mediaType = result.mediaType,
                 isWatched = false,
                 isRewatch = false,
+                isFavorite = isFavorite,
                 customLists = customLists
             )
             _tmdbSearchState.update { it.copy(addingIds = it.addingIds - id) }

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -71,6 +72,7 @@ fun InlineFilterPanel(
     filterState: FilterState,
     facets: LibraryFacets,
     onSortSelected: (SortField) -> Unit,
+    onToggleOnlyFavorites: () -> Unit,
     onCategoryToggle: (MediaCategory) -> Unit,
     onGenreSelected: (String?) -> Unit,
     onToggleExcludedGenre: (String) -> Unit,
@@ -190,13 +192,21 @@ fun InlineFilterPanel(
                     }
                 }
 
-                // Row 2: Media Category Multi-select (Фільми, Серіали, Мультфільми)
+                // Row 2: «Бажане» Flame Filter + Media Category Multi-select (Фільми, Серіали, Мультфільми)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    FavoriteFilterChip(
+                        selected = filterState.onlyFavorites,
+                        onClick = {
+                            onFilterInteraction()
+                            onToggleOnlyFavorites()
+                        }
+                    )
                     MediaCategory.entries.forEach { cat ->
                         val selected = filterState.selectedCategories.contains(cat)
                         FlatFilterChip(
@@ -357,6 +367,76 @@ fun InlineFilterPanel(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun FavoriteFilterChip(
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(8.dp)
+    val colorSpec = remember { tween<Color>(durationMillis = 200, easing = FastOutSlowInEasing) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.96f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "favChipScale"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) FavoriteFlameAccent.copy(alpha = 0.16f)
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
+        animationSpec = colorSpec,
+        label = "favChipBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) FavoriteFlameAccent.copy(alpha = 0.65f)
+        else MaterialTheme.colorScheme.outlineVariant,
+        animationSpec = colorSpec,
+        label = "favChipBorder"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) FavoriteFlameAccent
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = colorSpec,
+        label = "favChipContent"
+    )
+
+    Surface(
+        shape = shape,
+        color = bgColor,
+        border = BorderStroke(width = 1.dp, color = borderColor),
+        modifier = Modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.LocalFireDepartment,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = "Бажане",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = contentColor
+            )
         }
     }
 }

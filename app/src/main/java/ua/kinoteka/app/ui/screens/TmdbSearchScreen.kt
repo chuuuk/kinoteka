@@ -67,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import ua.kinoteka.app.data.model.TmdbSearchResult
+import ua.kinoteka.app.ui.components.FavoriteFlameButton
 import ua.kinoteka.app.ui.components.ImdbRatingInline
 import ua.kinoteka.app.ui.components.PosterImage
 import ua.kinoteka.app.ui.viewmodel.MainViewModel
@@ -80,7 +81,10 @@ fun TmdbSearchScreen(
     onOpenFilmPreview: (tmdbId: Int, mediaType: String, preselectedLists: List<String>) -> Unit
 ) {
     val searchState by viewModel.tmdbSearchState.collectAsState()
-    val libraryIds by viewModel.allFilmIds.collectAsState()
+    val allFilms by viewModel.allFilms.collectAsState()
+    val personalFilmsById = remember(allFilms) {
+        allFilms.filter { it.isPersonal }.associateBy { it.id }
+    }
     val customLists by viewModel.orderedCustomLists.collectAsState()
     val selectedFolder by viewModel.selectedSearchFolder.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -297,12 +301,14 @@ fun TmdbSearchScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(searchState.results, key = { it.compositeId }) { item ->
-                        val alreadyInLibrary = libraryIds.contains(item.compositeId)
+                        val existingFilm = personalFilmsById[item.compositeId]
+                        val alreadyInLibrary = existingFilm != null
                         val isAdding = searchState.addingIds.contains(item.compositeId)
 
                         TmdbSearchResultCard(
                             item = item,
                             alreadyInLibrary = alreadyInLibrary,
+                            isFavorite = existingFilm?.isFavorite == true,
                             isAdding = isAdding,
                             onCardClick = {
                                 onOpenFilmPreview(
@@ -329,6 +335,30 @@ fun TmdbSearchScreen(
                                         )
                                     }
                                 }
+                            },
+                            onToggleFavorite = {
+                                if (alreadyInLibrary) {
+                                    viewModel.toggleFavorite(item.compositeId)
+                                } else if (!isAdding) {
+                                    viewModel.addFilmFromSearch(
+                                        result = item,
+                                        customLists = listOfNotNull(selectedFolder),
+                                        isFavorite = true
+                                    ) { res ->
+                                        scope.launch {
+                                            res.fold(
+                                                onSuccess = { added ->
+                                                    snackbarHostState.showSnackbar("Додано в Бажане: ${added.titleUk}")
+                                                },
+                                                onFailure = { err ->
+                                                    snackbarHostState.showSnackbar(
+                                                        err.message ?: "Не вдалося додати"
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         )
                     }
@@ -342,9 +372,11 @@ fun TmdbSearchScreen(
 private fun TmdbSearchResultCard(
     item: TmdbSearchResult,
     alreadyInLibrary: Boolean,
+    isFavorite: Boolean,
     isAdding: Boolean,
     onCardClick: () -> Unit,
-    onAddClick: () -> Unit
+    onAddClick: () -> Unit,
+    onToggleFavorite: () -> Unit
 ) {
     val cardShape = RoundedCornerShape(12.dp)
     val interactionSource = remember { MutableInteractionSource() }
@@ -447,55 +479,65 @@ private fun TmdbSearchResultCard(
 
                 Spacer(Modifier.height(10.dp))
 
-                if (alreadyInLibrary) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (alreadyInLibrary) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = "Вже в бібліотеці",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "Вже в бібліотеці",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = onAddClick,
+                            enabled = !isAdding,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            if (isAdding) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Збереження...")
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Додати")
+                            }
                         }
                     }
-                } else {
-                    Button(
-                        onClick = onAddClick,
-                        enabled = !isAdding,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        if (isAdding) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text("Збереження...")
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = null,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text("Додати")
-                        }
-                    }
+
+                    FavoriteFlameButton(
+                        isFavorite = isFavorite,
+                        onToggle = onToggleFavorite
+                    )
                 }
             }
         }

@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import ua.kinoteka.app.data.local.FilmEntity
 import ua.kinoteka.app.data.model.ListDensity
 import ua.kinoteka.app.data.model.TmdbCollectionDetails
@@ -310,13 +311,13 @@ fun LibraryGridStackCard(
     isEditMode: Boolean = false,
     isSelected: Boolean = false
 ) {
-    val leadFilm = stack.films.first()
-    val years = stack.films.mapNotNull { it.year }
-    val yearSpan = when {
-        years.isEmpty() -> null
-        years.first() == years.last() -> years.first().toString()
-        else -> "${years.first()}–${years.last()}"
+    val firstMovie = remember(stack.films) {
+        stack.films.minWithOrNull(
+            compareBy<FilmEntity> { it.year ?: Int.MAX_VALUE }
+                .thenBy { it.addedAt }
+        ) ?: stack.films.first()
     }
+    val leadFilm = firstMovie
 
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -342,12 +343,13 @@ fun LibraryGridStackCard(
                 scaleX = pressScale
                 scaleY = pressScale
             }
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = 4.dp, bottomEnd = 4.dp))
             .clickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
                 onClick = onClick
             )
+            .padding(bottom = 3.dp)
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             // Subtle stacked deck layer peeking at the top-back
@@ -425,19 +427,38 @@ fun LibraryGridStackCard(
 
         Text(
             text = stack.collectionName,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.copy(lineHeight = 16.sp),
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        Text(
-            text = listOfNotNull("Серія", yearSpan).joinToString(" · "),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        val ratingStr = Formatters.formatImdbRating(firstMovie.displayRating)
+        if (ratingStr != null || firstMovie.year != null) {
+            Row(
+                modifier = Modifier.padding(top = 1.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (ratingStr != null) {
+                    ImdbRatingInline(ratingText = ratingStr, labelSuffix = "")
+                }
+                if (ratingStr != null && firstMovie.year != null) {
+                    Text(
+                        text = "•",
+                        style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (firstMovie.year != null) {
+                    Text(
+                        text = firstMovie.year.toString(),
+                        style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
     }
 }
 

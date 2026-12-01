@@ -962,6 +962,7 @@ class KinotekaRepository(
         mediaType: String,
         isWatched: Boolean = false,
         isRewatch: Boolean = false,
+        isFavorite: Boolean = false,
         customLists: List<String> = emptyList()
     ): Result<FilmEntity> = runCatching {
         val tmdbKey = effectiveTmdbKey()
@@ -997,6 +998,7 @@ class KinotekaRepository(
             trailerKey = details.trailerKey,
             isWatched = isWatched || isRewatch,
             isRewatch = isRewatch,
+            isFavorite = isFavorite,
             customLists = cleanedLists,
             addedBy = effectiveAddedBy(),
             addedByUid = firebaseManager.currentUid.orEmpty(),

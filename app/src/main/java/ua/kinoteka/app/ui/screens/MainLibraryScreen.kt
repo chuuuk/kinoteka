@@ -61,10 +61,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Notifications
@@ -145,6 +145,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
@@ -159,6 +160,7 @@ import ua.kinoteka.app.data.model.FilmNotification
 import ua.kinoteka.app.data.model.TmdbSearchResult
 import ua.kinoteka.app.data.model.ViewMode
 import ua.kinoteka.app.ui.components.ActionBannerModel
+import ua.kinoteka.app.ui.components.FavoriteFlameButton
 import ua.kinoteka.app.ui.components.FilmListCard
 import ua.kinoteka.app.ui.components.FilmListsBottomSheet
 import ua.kinoteka.app.ui.components.FilmQuickPreviewSheet
@@ -660,7 +662,7 @@ fun MainLibraryScreen(
                                         if (customLists.isNotEmpty()) {
                                             IconButton(onClick = { showBatchMoveDialog = true }) {
                                                 Icon(
-                                                    imageVector = Icons.Outlined.DriveFileMove,
+                                                    imageVector = Icons.AutoMirrored.Outlined.DriveFileMove,
                                                     contentDescription = "Додати у список",
                                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
@@ -933,11 +935,24 @@ fun MainLibraryScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .align(Alignment.TopEnd)
-                                                    .padding(8.dp)
-                                                    .size(8.dp)
+                                                    .padding(4.dp)
+                                                    .size(16.dp)
                                                     .clip(CircleShape)
-                                                    .background(MaterialTheme.colorScheme.primary)
-                                            )
+                                                    .background(MaterialTheme.colorScheme.primary),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = filterState.activeFilterCount.coerceAtMost(9).let {
+                                                        if (filterState.activeFilterCount > 9) "9+" else it.toString()
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontSize = 9.sp,
+                                                        lineHeight = 9.sp
+                                                    ),
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onPrimary
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -948,6 +963,7 @@ fun MainLibraryScreen(
                                 filterState = filterState,
                                 facets = facets,
                                 onSortSelected = viewModel::selectSortField,
+                                onToggleOnlyFavorites = viewModel::toggleOnlyFavorites,
                                 onCategoryToggle = viewModel::toggleCategory,
                                 onGenreSelected = viewModel::setGenreFilter,
                                 onToggleExcludedGenre = viewModel::toggleExcludedGenre,
@@ -1180,6 +1196,29 @@ fun MainLibraryScreen(
                                                     )
                                                 }
                                             )
+                                        }
+                                    },
+                                    onToggleFavorite = {
+                                        if (!isAdding) {
+                                            viewModel.addFilmFromInlineSearch(
+                                                result = extItem,
+                                                customLists = targetListsForDiscover,
+                                                isFavorite = true
+                                            ) { res ->
+                                                res.fold(
+                                                    onSuccess = { added ->
+                                                        activeBanner = ActionBannerModel.AddedFromImdb(
+                                                            addedFilm = added,
+                                                            folderName = targetListsForDiscover.firstOrNull()
+                                                        )
+                                                    },
+                                                    onFailure = { err ->
+                                                        activeBanner = ActionBannerModel.Info(
+                                                            err.message ?: "Не вдалося додати"
+                                                        )
+                                                    }
+                                                )
+                                            }
                                         }
                                     },
                                     modifier = Modifier.animateItem(
@@ -1424,6 +1463,29 @@ fun MainLibraryScreen(
                                                             )
                                                         }
                                                     },
+                                                    onToggleFavorite = {
+                                                        if (!isAdding) {
+                                                            viewModel.addFilmFromInlineSearch(
+                                                                result = extItem,
+                                                                customLists = targetListsForPage,
+                                                                isFavorite = true
+                                                            ) { res ->
+                                                                res.fold(
+                                                                    onSuccess = { added ->
+                                                                        activeBanner = ActionBannerModel.AddedFromImdb(
+                                                                            addedFilm = added,
+                                                                            folderName = targetListsForPage.firstOrNull()
+                                                                        )
+                                                                    },
+                                                                    onFailure = { err ->
+                                                                        activeBanner = ActionBannerModel.Info(
+                                                                            err.message ?: "Не вдалося додати"
+                                                                        )
+                                                                    }
+                                                                )
+                                                            }
+                                                        }
+                                                    },
                                                     modifier = Modifier.animateItem(
                                                         fadeInSpec = itemFadeInSpec,
                                                         fadeOutSpec = itemFadeOutSpec,
@@ -1621,6 +1683,29 @@ fun MainLibraryScreen(
                                                             )
                                                         }
                                                     },
+                                                    onToggleFavorite = {
+                                                        if (!isAdding) {
+                                                            viewModel.addFilmFromInlineSearch(
+                                                                result = extItem,
+                                                                customLists = targetListsForPage,
+                                                                isFavorite = true
+                                                            ) { res ->
+                                                                res.fold(
+                                                                    onSuccess = { added ->
+                                                                        activeBanner = ActionBannerModel.AddedFromImdb(
+                                                                            addedFilm = added,
+                                                                            folderName = targetListsForPage.firstOrNull()
+                                                                        )
+                                                                    },
+                                                                    onFailure = { err ->
+                                                                        activeBanner = ActionBannerModel.Info(
+                                                                            err.message ?: "Не вдалося додати"
+                                                                        )
+                                                                    }
+                                                                )
+                                                            }
+                                                        }
+                                                    },
                                                     modifier = Modifier.animateItem(
                                                         fadeInSpec = itemFadeInSpec,
                                                         fadeOutSpec = itemFadeOutSpec,
@@ -1658,6 +1743,7 @@ fun MainLibraryScreen(
         },
         onUndoAdded = { added -> viewModel.deleteFilm(added) },
         onOpenListsForAdded = { added -> listsSheetFilmId = added.id },
+        onToggleFavoriteForAdded = { added -> viewModel.toggleFavorite(added.id) },
         onUndoDeleted = { deletedFilms ->
             val anchor = lastDeletedScrollAnchor
             viewModel.restoreFilms(deletedFilms)
@@ -1674,51 +1760,58 @@ fun MainLibraryScreen(
         },
         modifier = Modifier.align(Alignment.BottomCenter)
     )
-    }
 
-    // Cleanly anchored top-right Recommendations Popover with generous transparent margin for crisp shadow & zero corner clipping
+    // Cleanly anchored top-right Notifications Popover rendered directly in root overlay (zero PopupWindow rectangular shadow/background artifact)
     if (notificationsPopupMounted) {
         val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
         val maxPopoverWidth = (screenWidthDp - 32.dp).coerceAtMost(332.dp).coerceAtLeast(260.dp)
-        val topOffsetPx = with(density) { 58.dp.roundToPx() }
-        Popup(
-            alignment = Alignment.TopEnd,
-            offset = IntOffset(0, topOffsetPx),
-            onDismissRequest = { closeNotificationsPopover() },
-            properties = PopupProperties(focusable = true)
+        BackHandler(enabled = notificationsPopupOpen) {
+            closeNotificationsPopover()
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { closeNotificationsPopover() }
+                )
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, top = 58.dp, bottom = 14.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .statusBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = notificationsPopupOpen,
+                enter = scaleIn(
+                    initialScale = 0.92f,
+                    transformOrigin = TransformOrigin(0.85f, 0f),
+                    animationSpec = tween(220, easing = FastOutSlowInEasing)
+                ) + fadeIn(tween(180, easing = FastOutSlowInEasing)),
+                exit = scaleOut(
+                    targetScale = 0.92f,
+                    transformOrigin = TransformOrigin(0.85f, 0f),
+                    animationSpec = tween(180, easing = FastOutSlowInEasing)
+                ) + fadeOut(tween(150, easing = FastOutSlowInEasing))
             ) {
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = notificationsPopupOpen,
-                    enter = scaleIn(
-                        initialScale = 0.92f,
-                        transformOrigin = TransformOrigin(0.85f, 0f),
-                        animationSpec = tween(220, easing = FastOutSlowInEasing)
-                    ) + fadeIn(tween(180, easing = FastOutSlowInEasing)),
-                    exit = scaleOut(
-                        targetScale = 0.92f,
-                        transformOrigin = TransformOrigin(0.85f, 0f),
-                        animationSpec = tween(180, easing = FastOutSlowInEasing)
-                    ) + fadeOut(tween(150, easing = FastOutSlowInEasing))
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                    ),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.widthIn(min = 260.dp, max = maxPopoverWidth)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-                        ),
-                        tonalElevation = 0.dp,
-                        shadowElevation = 6.dp,
+                    Column(
                         modifier = Modifier
-                            .widthIn(min = 260.dp, max = maxPopoverWidth)
+                            .fillMaxWidth()
                             .animateContentSize(tween(220, easing = FastOutSlowInEasing))
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
                             Text(
                                 text = "Сповіщення",
                                 style = MaterialTheme.typography.titleSmall,
@@ -2663,7 +2756,9 @@ private fun InlineImdbResultCard(
     isAdding: Boolean,
     onCardClick: () -> Unit,
     onQuickAdd: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isFavorite: Boolean = false,
+    onToggleFavorite: () -> Unit = {}
 ) {
     val cardShape = RoundedCornerShape(12.dp)
     val dashColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.78f)
@@ -2776,30 +2871,40 @@ private fun InlineImdbResultCard(
             }
             Spacer(Modifier.width(8.dp))
 
-            val addBtnShape = RoundedCornerShape(10.dp)
-            Surface(
-                shape = addBtnShape,
-                color = MaterialTheme.colorScheme.primaryContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(addBtnShape)
-                    .clickable(enabled = !isAdding, onClick = onQuickAdd)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (isAdding) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "Додати в бібліотеку",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
+                FavoriteFlameButton(
+                    isFavorite = isFavorite,
+                    onToggle = onToggleFavorite
+                )
+
+                val addBtnShape = RoundedCornerShape(10.dp)
+                Surface(
+                    shape = addBtnShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(addBtnShape)
+                        .clickable(enabled = !isAdding, onClick = onQuickAdd)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (isAdding) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Додати в бібліотеку",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
