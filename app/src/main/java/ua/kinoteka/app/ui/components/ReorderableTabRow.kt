@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -110,12 +111,12 @@ fun ReorderableTabRow(
     onAddTabClick: () -> Unit,
     showGeminiButton: Boolean = false,
     onGeminiClick: () -> Unit = {},
+    rowState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val rowState = rememberLazyListState()
 
     var menuOpenTabId by remember { mutableStateOf<String?>(null) }
     var draggedTabId by remember { mutableStateOf<String?>(null) }
@@ -239,11 +240,17 @@ fun ReorderableTabRow(
         }
     }
 
-    val tabIdsKey = remember(tabs) { tabs.map { it.id } }
-
-    // Smoothly keep active folder pill comfortably visible when swiping or switching folders
-    LaunchedEffect(selectedTabId, tabIdsKey, draggedTabId != null) {
+    // Only auto-scroll the horizontal tab bar when the active selectedTabId actually changes
+    // (never reset scroll position when opening/closing tab menus, dialogs, or renaming/sharing tabs)
+    var lastScrolledTabId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(selectedTabId) {
         if (draggedTabId != null) return@LaunchedEffect
+        if (lastScrolledTabId == null) {
+            lastScrolledTabId = selectedTabId
+            return@LaunchedEffect
+        }
+        if (lastScrolledTabId == selectedTabId) return@LaunchedEffect
+        lastScrolledTabId = selectedTabId
         val targetIndex = latestTabs.indexOfFirst { it.id == selectedTabId }
         if (targetIndex >= 0) {
             scrollTabComfortablyIntoView(targetIndex, centerIt = false)

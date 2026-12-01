@@ -4,7 +4,7 @@
 
 **Android-застосунок для особистого та спільного обліку фільмів, серіалів і мультфільмів із хмарною синхронізацією, пошуком українських онлайн-кінотеатрів, ШІ-імпортом та вбудованими OTA-оновленнями**
 
-[![Версія](https://img.shields.io/badge/%D0%92%D0%B5%D1%80%D1%81%D1%96%D1%8F-v1.1.8-1B64D8?style=for-the-badge)](https://github.com/chuuuk/kinoteka/releases/latest)
+[![Версія](https://img.shields.io/badge/%D0%92%D0%B5%D1%80%D1%81%D1%96%D1%8F-v1.1.9-1B64D8?style=for-the-badge)](https://github.com/chuuuk/kinoteka/releases/latest)
 [![GitHub Release](https://img.shields.io/github/v/release/chuuuk/kinoteka?style=for-the-badge&label=GitHub%20Releases&color=1E1B3A)](https://github.com/chuuuk/kinoteka/releases/latest)
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026%2B)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](#-встановлення-apk)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](#-технологічний-стек-та-архітектура)

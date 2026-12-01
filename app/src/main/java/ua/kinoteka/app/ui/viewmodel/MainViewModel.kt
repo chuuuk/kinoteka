@@ -1416,12 +1416,55 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     }
 
     fun renameCustomList(oldName: String, newName: String, onDone: (Result<Unit>) -> Unit = {}) {
+        val trimmedNew = newName.trim()
+        if (trimmedNew.isEmpty()) {
+            onDone(Result.failure(IllegalArgumentException("Назва списку не може бути порожньою")))
+            return
+        }
+        if (trimmedNew == oldName) {
+            onDone(Result.success(Unit))
+            return
+        }
+        // Exclude current tab's own original name from duplicate check
+        if (customLists.value.any { it.name != oldName && it.name.equals(trimmedNew, ignoreCase = true) }) {
+            onDone(Result.failure(IllegalArgumentException("Список з такою назвою вже існує")))
+            return
+        }
+
         viewModelScope.launch {
-            val res = repository.renameCustomList(oldName, newName)
-            if (res.isSuccess && _selectedTabId.value == oldName) {
-                _selectedTabId.value = newName.trim()
+            val previousOrder = orderedTabs.value.map { it.id }
+            val optimisticOrder = previousOrder.map { if (it == oldName) trimmedNew else it }.distinct()
+            val wasSelected = _selectedTabId.value == oldName
+
+            // Lock optimistic order so tab bar never jumps or reorders while Room & Firestore settle
+            _optimisticTabOrder.value = optimisticOrder
+
+            val res = repository.renameCustomList(
+                oldName = oldName,
+                newName = trimmedNew,
+                onLocalRenamed = {
+                    if (wasSelected) {
+                        _selectedTabId.value = trimmedNew
+                    }
+                }
+            )
+            if (res.isSuccess) {
+                if (wasSelected) {
+                    _selectedTabId.value = trimmedNew
+                }
+                onDone(res)
+                withTimeoutOrNull(1500L) {
+                    savedPreferences.first { it.tabOrder.contains(trimmedNew) }
+                }
+                if (_optimisticTabOrder.value == optimisticOrder) {
+                    _optimisticTabOrder.value = null
+                }
+            } else {
+                if (_optimisticTabOrder.value == optimisticOrder) {
+                    _optimisticTabOrder.value = null
+                }
+                onDone(res)
             }
-            onDone(res)
         }
     }
 

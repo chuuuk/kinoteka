@@ -1227,18 +1227,33 @@ class KinotekaRepository(
             ownerUid = existing.ownerUid.ifBlank { firebaseManager.currentUid.orEmpty() },
             sharedWithUids = if (effectiveShared) sharedWithUids.distinct() else emptyList()
         )
-        customListDao.upsert(updated)
+        val affectedFilms = filmDao.getAllFilmsOnce().filter { it.customLists.contains(name) }
+
+        // Guard against stale Firestore tab-order / list snapshots bouncing the tab bar
+        lastLocalTabOrderSaveAtMs = System.currentTimeMillis()
+        syncMergeMutex.withLock {
+            if (effectiveShared) {
+                personalListsCache = personalListsCache - name
+                sharedListsCache = sharedListsCache + (name to updated)
+                sharedListFilmsCache[name] = affectedFilms.associateBy { it.id }
+            } else {
+                sharedListsCache = sharedListsCache - name
+                sharedListFilmsCache.remove(name)
+                personalListsCache = personalListsCache + (name to updated)
+            }
+            customListDao.upsert(updated)
+        }
+
         if (effectiveShared) {
-            firebaseManager.deletePersonalList(name)
+            // Write shared doc + films first so live listeners never see a missing list gap
             firebaseManager.pushSharedList(updated)
-            // Push all movies in this list into shared_lists/{name}/films
-            val allFilmsList = filmDao.getAllFilmsOnce()
-            allFilmsList.filter { it.customLists.contains(name) }.forEach { film ->
+            affectedFilms.forEach { film ->
                 firebaseManager.pushFilmToSharedList(name, film)
             }
+            firebaseManager.deletePersonalList(name)
         } else {
-            firebaseManager.deleteSharedList(name)
             firebaseManager.pushPersonalList(updated)
+            firebaseManager.deleteSharedList(name)
         }
     }
 
@@ -1258,48 +1273,111 @@ class KinotekaRepository(
         return targets.size
     }
 
-    suspend fun renameCustomList(oldName: String, newName: String): Result<Unit> = runCatching {
+    suspend fun renameCustomList(
+        oldName: String,
+        newName: String,
+        onLocalRenamed: () -> Unit = {}
+    ): Result<Unit> = runCatching {
         val trimmedNew = newName.trim()
         require(trimmedNew.isNotEmpty()) { "Назва списку не може бути порожньою" }
         if (oldName == trimmedNew) return@runCatching
 
         val lists = customListDao.getAllListsOnce()
-        require(lists.none { it.name == trimmedNew }) { "Список з такою назвою вже існує" }
+        require(lists.none { it.name != oldName && it.name.equals(trimmedNew, ignoreCase = true) }) {
+            "Список з такою назвою вже існує"
+        }
 
         val oldEntity = lists.find { it.name == oldName }
         val wasShared = oldEntity?.isShared ?: false
-        customListDao.deleteByName(oldName)
         val renamedEntity = CustomListEntity(
             name = trimmedNew,
             sortOrder = oldEntity?.sortOrder ?: lists.size,
             createdAt = oldEntity?.createdAt ?: System.currentTimeMillis(),
             isShared = wasShared,
-            ownerUid = oldEntity?.ownerUid.orEmpty(),
-            sharedWithUids = oldEntity?.sharedWithUids.orEmpty()
+            ownerUid = oldEntity?.ownerUid.orEmpty().ifBlank { firebaseManager.currentUid.orEmpty() },
+            sharedWithUids = if (wasShared) oldEntity?.sharedWithUids.orEmpty().distinct() else emptyList()
         )
-        customListDao.upsert(renamedEntity)
 
-        val allFilmsList = filmDao.getAllFilmsOnce()
-        val affected = allFilmsList.filter { it.customLists.contains(oldName) }
+        val now = System.currentTimeMillis()
+        // Optimistic-lock guard so stale Firestore snapshots do not bounce or reorder tabs during rename
+        lastLocalTabOrderSaveAtMs = now
 
-        if (wasShared) {
-            firebaseManager.deleteSharedList(oldName)
-            firebaseManager.pushSharedList(renamedEntity)
-        } else {
-            firebaseManager.deletePersonalList(oldName)
-            firebaseManager.pushPersonalList(renamedEntity)
+        val updatedFilms: List<FilmEntity>
+        syncMergeMutex.withLock {
+            val allFilmsList = filmDao.getAllFilmsOnce()
+            val affected = allFilmsList.filter { it.customLists.contains(oldName) }
+            updatedFilms = affected.map { film ->
+                val updatedLists = film.customLists.map { if (it == oldName) trimmedNew else it }.distinct()
+                film.copy(customLists = updatedLists, updatedAt = now)
+            }
+
+            // Update in-memory sync caches atomically before touching Room or Firestore
+            if (wasShared) {
+                sharedListsCache = (sharedListsCache - oldName) + (trimmedNew to renamedEntity)
+                val movedSharedFilms = sharedListFilmsCache.remove(oldName).orEmpty()
+                val updatedSharedMap = (movedSharedFilms + updatedFilms.associateBy { it.id }).mapValues { (_, f) ->
+                    val mappedLists = f.customLists.map { if (it == oldName) trimmedNew else it }.distinct()
+                    f.copy(customLists = mappedLists, updatedAt = now)
+                }
+                sharedListFilmsCache[trimmedNew] = updatedSharedMap
+            } else {
+                personalListsCache = (personalListsCache - oldName) + (trimmedNew to renamedEntity)
+            }
+
+            val personalUpdates = updatedFilms.filter { it.isPersonal }.associateBy { it.id }
+            if (personalUpdates.isNotEmpty()) {
+                personalFilmsCache = personalFilmsCache + personalUpdates
+            }
+
+            // Atomic Room update: upsert renamed list & updated films BEFORE removing old key
+            customListDao.upsert(renamedEntity)
+            if (updatedFilms.isNotEmpty()) {
+                filmDao.upsertAll(updatedFilms)
+            }
+            onLocalRenamed()
+            if (oldName != trimmedNew) {
+                customListDao.deleteByName(oldName)
+            }
         }
 
-        affected.forEach { film ->
-            val updatedLists = film.customLists.map { if (it == oldName) trimmedNew else it }.distinct()
-            val updated = film.copy(customLists = updatedLists, updatedAt = System.currentTimeMillis())
-            filmDao.upsert(updated)
-            syncFilmToCloudDestinations(updated)
-        }
-
+        // Preserve exact tab position in tabOrder and mainTabId status
         val prefs = preferencesRepository.getPreferencesOnce()
-        val updatedOrder = prefs.tabOrder.map { if (it == oldName) trimmedNew else it }
+        val updatedOrder = if (prefs.tabOrder.contains(oldName)) {
+            prefs.tabOrder.map { if (it == oldName) trimmedNew else it }.distinct()
+        } else {
+            prefs.tabOrder
+        }
         preferencesRepository.setTabOrder(updatedOrder)
+        if (prefs.mainTabId == oldName) {
+            preferencesRepository.setMainTabId(trimmedNew)
+        }
+        if (firebaseManager.isSignedIn) {
+            firebaseManager.pushUserTabOrder(updatedOrder)
+        }
+
+        // Safe cloud sync order: create/update destination FIRST, then delete old key so shared access & films never disappear
+        if (wasShared) {
+            firebaseManager.pushSharedList(renamedEntity)
+            updatedFilms.forEach { film ->
+                firebaseManager.pushFilmToSharedList(trimmedNew, film)
+                if (film.isPersonal) {
+                    firebaseManager.pushPersonalFilm(film)
+                }
+            }
+            if (oldName != trimmedNew) {
+                firebaseManager.deleteSharedList(oldName)
+            }
+        } else {
+            firebaseManager.pushPersonalList(renamedEntity)
+            updatedFilms.forEach { film ->
+                if (film.isPersonal) {
+                    firebaseManager.pushPersonalFilm(film)
+                }
+            }
+            if (oldName != trimmedNew) {
+                firebaseManager.deletePersonalList(oldName)
+            }
+        }
     }
 
     suspend fun deleteCustomList(name: String) {

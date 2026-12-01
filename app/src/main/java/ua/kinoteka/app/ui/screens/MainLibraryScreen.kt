@@ -53,6 +53,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -248,6 +249,8 @@ fun MainLibraryScreen(
     var lastDeletedScrollAnchor by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val scope = rememberCoroutineScope()
 
+    // Single screen-level LazyListState for the horizontal tab bar (never reset by dialogs, menus or renames)
+    val tabRowState = rememberLazyListState()
     // Independent vertical scroll states per folder (tabId)
     val listStates = remember { mutableStateMapOf<String, LazyListState>() }
     val gridStates = remember { mutableStateMapOf<String, LazyGridState>() }
@@ -988,6 +991,7 @@ fun MainLibraryScreen(
                         tabs = tabs,
                         selectedTabId = activeTabIdForHighlight,
                         headerSurfaceColor = headerSurfaceColor,
+                        rowState = tabRowState,
                         onTabSelected = ::scrollToTabById,
                         onMoveTab = viewModel::reorderAllTabs,
                         onTabDragStart = {
@@ -2273,6 +2277,7 @@ fun MainLibraryScreen(
     shareTargetTab?.let { tab ->
         val latest = customLists.find { it.name == tab.id }
         SharedListAccessDialog(
+            targetKey = tab.id,
             listName = tab.title,
             initialShared = latest?.isShared ?: tab.isShared,
             initialSelectedUids = latest?.sharedWithUids ?: tab.sharedWithUids,
@@ -2414,10 +2419,22 @@ fun SharedListAccessDialog(
     initialSelectedUids: List<String>,
     otherUsers: List<AppUser>,
     onDismiss: () -> Unit,
-    onSave: (isShared: Boolean, selectedUids: List<String>) -> Unit
+    onSave: (isShared: Boolean, selectedUids: List<String>) -> Unit,
+    targetKey: String = listName
 ) {
-    var isShared by remember { mutableStateOf(initialShared) }
-    var selectedUids by remember { mutableStateOf(initialSelectedUids.toSet()) }
+    // Snapshot local dialog state strictly ONCE when opened for targetKey so live Firestore
+    // updates never overwrite checkboxes or flip the switch while the user is editing.
+    var isShared by remember(targetKey) { mutableStateOf(initialShared) }
+    var selectedUids by remember(targetKey) { mutableStateOf(initialSelectedUids.toSet()) }
+    var snapshotUsers by remember(targetKey) { mutableStateOf(otherUsers) }
+
+    LaunchedEffect(targetKey) {
+        isShared = initialShared
+        selectedUids = initialSelectedUids.toSet()
+        snapshotUsers = otherUsers
+    }
+
+    val usersListState = rememberLazyListState()
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -2428,14 +2445,16 @@ fun SharedListAccessDialog(
         ) {
             Column(
                 modifier = Modifier
-                    .padding(20.dp)
-                    .animateContentSize(animationSpec = tween(240, easing = FastOutSlowInEasing)),
+                    .fillMaxWidth()
+                    .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
                     text = "Спільний доступ · $listName",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
 
                 Row(
@@ -2455,29 +2474,44 @@ fun SharedListAccessDialog(
                     Switch(checked = isShared, onCheckedChange = { isShared = it })
                 }
 
-                AnimatedVisibility(
-                    visible = isShared,
-                    enter = expandVertically(tween(240, easing = FastOutSlowInEasing)) +
-                        fadeIn(tween(200, easing = FastOutSlowInEasing)),
-                    exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) +
-                        fadeOut(tween(150, easing = FastOutSlowInEasing))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // Always-mounted bounded container eliminates Dialog height oscillation / shaking
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 120.dp, max = 220.dp)
+                        .alpha(if (isShared) 1f else 0.45f)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        if (otherUsers.isEmpty()) {
+                    if (snapshotUsers.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(120.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Text(
                                 text = "Інших зареєстрованих користувачів поки не знайдено.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
                             )
-                        } else {
-                            otherUsers.forEach { user ->
+                        }
+                    } else {
+                        LazyColumn(
+                            state = usersListState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 120.dp, max = 220.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            items(snapshotUsers, key = { it.uid }) { user ->
                                 val checked = selectedUids.contains(user.uid)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(8.dp))
-                                        .clickable {
+                                        .clickable(enabled = isShared) {
                                             selectedUids = if (checked) {
                                                 selectedUids - user.uid
                                             } else {
@@ -2489,17 +2523,31 @@ fun SharedListAccessDialog(
                                 ) {
                                     Checkbox(
                                         checked = checked,
+                                        enabled = isShared,
                                         onCheckedChange = { c ->
-                                            selectedUids = if (c) selectedUids + user.uid else selectedUids - user.uid
+                                            if (isShared) {
+                                                selectedUids = if (c) {
+                                                    selectedUids + user.uid
+                                                } else {
+                                                    selectedUids - user.uid
+                                                }
+                                            }
                                         }
                                     )
-                                    Column {
-                                        Text(user.label, style = MaterialTheme.typography.bodyMedium)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = user.label,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                         if (user.email.isNotBlank()) {
                                             Text(
                                                 text = user.email,
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
@@ -2508,6 +2556,8 @@ fun SharedListAccessDialog(
                         }
                     }
                 }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -2972,11 +3022,12 @@ fun RenameListDialog(
     onDismiss: () -> Unit,
     onConfirm: (String, (String) -> Unit) -> Unit
 ) {
-    var value by remember { mutableStateOf(oldName) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var value by remember(oldName) { mutableStateOf(oldName) }
+    var error by remember(oldName) { mutableStateOf<String?>(null) }
+    var isSaving by remember(oldName) { mutableStateOf(false) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         shape = RoundedCornerShape(16.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         title = { Text("Перейменувати список") },
@@ -2985,15 +3036,18 @@ fun RenameListDialog(
                 OutlinedTextField(
                     value = value,
                     onValueChange = {
-                        value = it
-                        error = null
+                        if (!isSaving) {
+                            value = it
+                            error = null
+                        }
                     },
+                    enabled = !isSaving,
                     label = { Text("Назва списку") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
-                AnimatedVisibility(visible = error != null) {
+                AnimatedVisibility(visible = !isSaving && error != null) {
                     Text(
                         text = error.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
@@ -3004,15 +3058,33 @@ fun RenameListDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(value) { error = it } },
-                enabled = value.isNotBlank(),
+                onClick = {
+                    if (isSaving) return@Button
+                    val trimmed = value.trim()
+                    if (trimmed.isEmpty()) return@Button
+                    if (trimmed == oldName) {
+                        onDismiss()
+                        return@Button
+                    }
+                    // Freeze validation and lock inputs immediately so duplicate error never flashes while dismissing
+                    isSaving = true
+                    error = null
+                    onConfirm(trimmed) { errMsg ->
+                        isSaving = false
+                        error = errMsg
+                    }
+                },
+                enabled = !isSaving && value.isNotBlank(),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Text("Зберегти")
+                Text(if (isSaving) "Збереження..." else "Зберегти")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                enabled = !isSaving,
+                onClick = onDismiss
+            ) {
                 Text("Скасувати")
             }
         }
