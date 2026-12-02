@@ -55,7 +55,7 @@ $TagName = "v$VersionName"
 $DirectApkUrl = "https://github.com/$GitHubUser/$ReleasesRepo/releases/download/$TagName/$ApkFileName"
 
 if ([string]::IsNullOrWhiteSpace($Changelog)) {
-    $Changelog = "## ✨ Нове у v1.2.3`n• Виправлено помилки Gemini API (HTTP 404): прибрано застарілу модель gemini-2.0-flash, встановлено gemini-2.5-flash як основну та gemini-2.5-flash-lite як єдиний fallback при тимчасових помилках 429/503 зі збереженням первинних помилок запиту.`n• Перероблено кнопку оцінки смаку на картці фільму: замість червоної «Не рекомендую» — нейтральна «✨ Чи підійде мені?» (від 15 переглянутих стрічок), яка у діалозі показує вердикт («Рекомендую», «Під настрій» або «Не рекомендую») та 2–3 конкретні причини українською."
+    $Changelog = "## ✨ Нове у v1.2.4`n• Оновлено основну модель Gemini API на gemini-3.5-flash-lite із ланцюжком fallback: gemini-3.5-flash-lite → gemini-3.5-flash → gemini-2.5-flash-lite.`n• Увімкнено автоматичний fallback при HTTP 404 (на додачу до HTTP 429/503 і таймаутів) та усунено дублювання тексту помилок у логах і діалогах."
 }
 
 # 3. Prepare hosting/public (strictly JSON-only, never .apk to remain Spark-plan compatible)

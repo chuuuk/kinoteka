@@ -42,8 +42,12 @@ class GeminiApiService(
 ) {
 
     companion object {
-        private const val PRIMARY_MODEL = "gemini-2.5-flash"
-        private const val FALLBACK_MODEL = "gemini-2.5-flash-lite"
+        private const val PRIMARY_MODEL = "gemini-3.5-flash-lite"
+        private val MODEL_CHAIN = listOf(
+            "gemini-3.5-flash-lite",
+            "gemini-3.5-flash",
+            "gemini-2.5-flash-lite"
+        )
         private const val BASE_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
         private const val HEADER_API_KEY = "X-goog-api-key"
         private const val MAX_IMAGE_DIM = 800
@@ -1215,19 +1219,16 @@ class GeminiApiService(
     }
 
     /**
-     * Executes against primary [PRIMARY_MODEL] (`gemini-2.5-flash`).
+     * Executes against the ordered [MODEL_CHAIN] (`gemini-3.5-flash-lite` -> `gemini-3.5-flash` -> `gemini-2.5-flash-lite`).
      * - Strips `responseSchema`/`thinkingConfig` and retries once if HTTP 400 explicitly rejects them.
-     * - Retries once after a brief backoff on transient HTTP 429.
-     * - Falls back to [FALLBACK_MODEL] (`gemini-2.5-flash-lite`) ONLY on transient HTTP 429/503 or timeout.
-     * - Never masks primary non-retryable errors (`400`/`403`/`404`) with a fallback model error.
+     * - Retries once after a brief backoff on transient HTTP 429 before advancing to the next model.
+     * - Automatically falls back to the next model on HTTP 404 (model unavailable), 429, 503, or timeout.
+     * - Surfaces non-retryable errors (`400` bad request, `403` invalid/restricted key) directly without masking.
      */
     private fun executeWithFallback(
         apiKey: String,
         payloadBuilder: (includeThinkingConfig: Boolean) -> JSONObject
     ): HttpCallResult {
-        var primaryResult: HttpCallResult? = null
-        var primaryTimeoutErr: Exception? = null
-
         fun sendWithSchemaGuard(model: String, includeThinking: Boolean): HttpCallResult {
             val payload = payloadBuilder(includeThinking)
             var res = executeSingleModelRequest(model, apiKey, payload)
@@ -1249,56 +1250,69 @@ class GeminiApiService(
             return res
         }
 
-        val primaryStart = SystemClock.elapsedRealtime()
-        try {
-            primaryResult = sendWithSchemaGuard(PRIMARY_MODEL, includeThinking = true)
-            if (primaryResult.code == 429) {
-                AppLogger.warn(LogSource.GEMINI, "model=$PRIMARY_MODEL HTTP 429 — коротка пауза 750 мс перед повторною спробою")
-                runCatching { Thread.sleep(750L) }
-                primaryResult = sendWithSchemaGuard(PRIMARY_MODEL, includeThinking = true)
+        var lastResult: HttpCallResult? = null
+        var lastTransientResult: HttpCallResult? = null
+        var lastTimeoutErr: Exception? = null
+
+        for ((idx, model) in MODEL_CHAIN.withIndex()) {
+            val hasNextModel = idx < MODEL_CHAIN.lastIndex
+            val nextModel = MODEL_CHAIN.getOrNull(idx + 1)
+            val attemptStart = SystemClock.elapsedRealtime()
+            var res: HttpCallResult? = null
+
+            try {
+                res = sendWithSchemaGuard(model, includeThinking = true)
+                if (res.code == 429) {
+                    AppLogger.warn(LogSource.GEMINI, "model=$model HTTP 429 — коротка пауза 600 мс перед повторною спробою")
+                    runCatching { Thread.sleep(600L) }
+                    res = sendWithSchemaGuard(model, includeThinking = true)
+                }
+            } catch (e: Exception) {
+                val elapsed = SystemClock.elapsedRealtime() - attemptStart
+                if (isTimeoutException(e)) {
+                    lastTimeoutErr = e
+                    if (hasNextModel) {
+                        AppLogger.warn(
+                            LogSource.GEMINI,
+                            "model=$model | TIMEOUT [${e::class.java.simpleName}] за $elapsed мс — перехід на fallback $nextModel"
+                        )
+                        continue
+                    } else {
+                        throw e
+                    }
+                } else {
+                    throw e
+                }
             }
-        } catch (e: Exception) {
-            val elapsed = SystemClock.elapsedRealtime() - primaryStart
-            if (isTimeoutException(e)) {
-                primaryTimeoutErr = e
+
+            if (res.isSuccessful) {
+                return res
+            }
+
+            lastResult = res
+            if (res.code in setOf(429, 503)) {
+                lastTransientResult = res
+            }
+
+            val isFallbackCode = res.code in setOf(404, 429, 503)
+            if (!isFallbackCode) {
+                // Non-retryable error (400 bad request, 403 invalid API key, etc.) — surface directly
+                throw buildHttpError(res)
+            }
+
+            if (hasNextModel) {
                 AppLogger.warn(
                     LogSource.GEMINI,
-                    "model=$PRIMARY_MODEL | TIMEOUT [${e::class.java.simpleName}] за $elapsed мс — перехід на fallback $FALLBACK_MODEL"
+                    "model=$model повернув HTTP ${res.code} (${res.durationMs} мс) — перехід на fallback $nextModel"
                 )
-            } else {
-                throw e
             }
         }
 
-        if (primaryResult != null && primaryResult.isSuccessful) {
-            return primaryResult
+        val finalErrResult = lastTransientResult ?: lastResult
+        if (finalErrResult != null) {
+            throw buildHttpError(finalErrResult)
         }
-
-        // Only fall back to gemini-2.5-flash-lite on transient 429 / 503 or network timeout.
-        // Non-retryable primary errors (400 bad request, 403 invalid/restricted key, 404, etc.) surface directly.
-        val shouldFallback = primaryTimeoutErr != null ||
-            primaryResult?.code in setOf(429, 503)
-
-        if (!shouldFallback && primaryResult != null) {
-            throw buildHttpError(primaryResult)
-        }
-
-        if (primaryResult != null) {
-            AppLogger.warn(
-                LogSource.GEMINI,
-                "model=$PRIMARY_MODEL повернув HTTP ${primaryResult.code} (${primaryResult.durationMs} мс) — перехід на fallback $FALLBACK_MODEL"
-            )
-        }
-
-        val fallbackResult = sendWithSchemaGuard(FALLBACK_MODEL, includeThinking = true)
-        if (!fallbackResult.isSuccessful) {
-            // Never mask a primary transient error with a fallback 404/400 error
-            if (primaryResult != null && fallbackResult.code in setOf(400, 404)) {
-                throw buildHttpError(primaryResult)
-            }
-            throw buildHttpError(fallbackResult)
-        }
-        return fallbackResult
+        throw lastTimeoutErr ?: IllegalStateException("Сервіс Gemini тимчасово недоступний")
     }
 
     private fun executeSingleModelRequest(

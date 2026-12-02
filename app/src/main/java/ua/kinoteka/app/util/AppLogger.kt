@@ -54,7 +54,8 @@ object AppLogger {
     fun info(source: LogSource, message: String) = log(source, message, LogLevel.INFO)
     fun warn(source: LogSource, message: String) = log(source, message, LogLevel.WARN)
     fun error(source: LogSource, message: String, throwable: Throwable? = null) {
-        val detail = if (throwable?.message != null) "$message: ${throwable.message}" else message
+        val tMsg = throwable?.message?.trim()?.takeIf { it.isNotBlank() }
+        val detail = if (tMsg != null && !message.contains(tMsg)) "$message: $tMsg" else message
         log(source, detail, LogLevel.ERROR)
     }
 
