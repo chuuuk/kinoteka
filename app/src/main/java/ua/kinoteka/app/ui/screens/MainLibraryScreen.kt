@@ -30,6 +30,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,6 +39,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -73,6 +75,7 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GridView
@@ -102,6 +105,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -115,6 +119,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -159,9 +166,12 @@ import ua.kinoteka.app.data.local.FilmEntity
 import ua.kinoteka.app.data.model.AppUser
 import ua.kinoteka.app.data.model.BuiltInTabs
 import ua.kinoteka.app.data.model.FilmNotification
+import ua.kinoteka.app.data.model.GeminiRecommendationItem
+import ua.kinoteka.app.data.model.ResolvedExternalRecommendation
 import ua.kinoteka.app.data.model.TmdbSearchResult
 import ua.kinoteka.app.data.model.ViewMode
 import ua.kinoteka.app.ui.components.ActionBannerModel
+import ua.kinoteka.app.ui.components.ExternalRecommendationDashedCard
 import ua.kinoteka.app.ui.components.FavoriteFlameAccent
 import ua.kinoteka.app.ui.components.FavoriteFlameButton
 import ua.kinoteka.app.ui.components.FilmListCard
@@ -179,6 +189,7 @@ import ua.kinoteka.app.ui.components.KinotekaActionBannerHost
 import ua.kinoteka.app.ui.components.KinotekaDynamicLogo
 import ua.kinoteka.app.ui.components.LibraryGridStackCard
 import ua.kinoteka.app.ui.components.LibraryListStackCard
+import ua.kinoteka.app.ui.components.LibraryRecommendationSolidCard
 import ua.kinoteka.app.ui.components.LibraryStackBottomSheet
 import ua.kinoteka.app.ui.components.ListFastScrollBar
 import ua.kinoteka.app.ui.components.PosterImage
@@ -192,7 +203,7 @@ import ua.kinoteka.app.ui.viewmodel.LibraryTab
 import ua.kinoteka.app.ui.viewmodel.MainViewModel
 import ua.kinoteka.app.util.Formatters
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun MainLibraryScreen(
     viewModel: MainViewModel,
@@ -229,6 +240,7 @@ fun MainLibraryScreen(
     val hasGeminiKey by viewModel.hasGeminiKey.collectAsState()
     val geminiAssistantState by viewModel.geminiAssistantState.collectAsState()
     val recommendationsState by viewModel.recommendationsState.collectAsState()
+    val plotSearchState by viewModel.plotSearchState.collectAsState()
 
     // Silent OTA update check once per app session when main screen opens
     LaunchedEffect(Unit) {
@@ -240,9 +252,52 @@ fun MainLibraryScreen(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val haptics = LocalHapticFeedback.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val isImeVisible = WindowInsets.isImeVisible
     val searchFocusRequester = remember { FocusRequester() }
     var isSearchFocused by remember { mutableStateOf(false) }
     var isSearchBarVisible by remember { mutableStateOf(true) }
+
+    // Second back gesture clears search focus when IME keyboard is already hidden instead of closing the app
+    BackHandler(enabled = isSearchFocused && !isImeVisible) {
+        focusManager.clearFocus()
+        isSearchFocused = false
+    }
+
+    // Clear search focus on ON_STOP so returning from background never pops up the keyboard unexpectedly
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && isSearchFocused) {
+                focusManager.clearFocus()
+                isSearchFocused = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Auto-trigger Plot Search once when a descriptive query (>= 22 chars) returns 0 local + TMDB matches
+    var autoTriggeredPlotQuery by remember { mutableStateOf("") }
+    val searchWordCount = remember(searchQuery) {
+        searchQuery.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+    }
+    LaunchedEffect(searchQuery, inlineImdbState.isLoading, inlineImdbState.query, films.size, inlineImdbResults.size, hasGeminiKey) {
+        val q = searchQuery.trim()
+        if (q.length < 22) {
+            autoTriggeredPlotQuery = ""
+            return@LaunchedEffect
+        }
+        if (hasGeminiKey &&
+            !inlineImdbState.isLoading &&
+            inlineImdbState.query == q &&
+            films.isEmpty() &&
+            inlineImdbResults.isEmpty() &&
+            autoTriggeredPlotQuery != q
+        ) {
+            autoTriggeredPlotQuery = q
+            viewModel.runPlotSearch(q)
+        }
+    }
 
     val expandedLibraryStacks = remember { mutableStateMapOf<Int, Boolean>() }
     val expandedImdbCollections = remember { mutableStateMapOf<Int, Boolean>() }
@@ -419,6 +474,8 @@ fun MainLibraryScreen(
     var showQuickCreateListDialog by remember { mutableStateOf(false) }
     var showGeminiAssistantSheet by remember { mutableStateOf(false) }
     var geminiAssistantInitialMode by remember { mutableStateOf<GeminiAssistantMode?>(null) }
+    var geminiFillTargetTabId by remember { mutableStateOf<String?>(null) }
+    var geminiAutoSortOnlyWatchlist by remember { mutableStateOf(false) }
     var showGeminiRecommendationsSheet by remember { mutableStateOf(false) }
     var showGeminiKeyRequiredDialog by remember { mutableStateOf(false) }
     var shareTargetTab by remember { mutableStateOf<LibraryTab?>(null) }
@@ -892,21 +949,49 @@ fun MainLibraryScreen(
                                                     .onFocusChanged { isSearchFocused = it.isFocused }
                                             )
                                         }
-                                        AnimatedVisibility(
-                                            visible = searchQuery.isNotEmpty(),
-                                            enter = fadeIn(),
-                                            exit = fadeOut()
-                                        ) {
-                                            IconButton(
-                                                onClick = { viewModel.updateSearchQuery("") },
-                                                modifier = Modifier.size(28.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Close,
-                                                    contentDescription = "Очистити пошук",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
+                                        AnimatedContent(
+                                            targetState = searchQuery.isNotEmpty(),
+                                            transitionSpec = {
+                                                fadeIn(tween(160, easing = FastOutSlowInEasing)) togetherWith
+                                                    fadeOut(tween(130, easing = FastOutSlowInEasing))
+                                            },
+                                            label = "searchTrailingAction"
+                                        ) { hasQuery ->
+                                            if (hasQuery) {
+                                                IconButton(
+                                                    onClick = { viewModel.updateSearchQuery("") },
+                                                    modifier = Modifier.size(30.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Close,
+                                                        contentDescription = "Очистити пошук",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            } else if (prefs.showGeminiTabButton) {
+                                                IconButton(
+                                                    onClick = {
+                                                        focusManager.clearFocus()
+                                                        keyboardController?.hide()
+                                                        if (!hasGeminiKey) {
+                                                            showGeminiKeyRequiredDialog = true
+                                                        } else {
+                                                            viewModel.resetRecommendationsState()
+                                                            showGeminiRecommendationsSheet = true
+                                                        }
+                                                    },
+                                                    modifier = Modifier.size(30.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.AutoAwesome,
+                                                        contentDescription = "Рекомендації Gemini",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(19.dp)
+                                                    )
+                                                }
+                                            } else {
+                                                Spacer(Modifier.size(0.dp))
                                             }
                                         }
                                     }
@@ -1062,37 +1147,31 @@ fun MainLibraryScreen(
                         onShareCustomTab = { tab -> shareTargetTab = tab },
                         onDeleteTab = { tab -> deleteTargetTab = tab },
                         onAddTabClick = { showQuickCreateListDialog = true },
-                        showGeminiButton = prefs.showGeminiTabButton,
-                        onGeminiFillClick = {
+                        showGeminiActionsInMenu = prefs.showGeminiTabButton,
+                        onGeminiFillTab = { tab ->
                             focusManager.clearFocus()
                             keyboardController?.hide()
                             if (!hasGeminiKey) {
                                 showGeminiKeyRequiredDialog = true
                             } else {
                                 viewModel.resetGeminiAssistantState()
+                                geminiFillTargetTabId = tab.id
+                                geminiAutoSortOnlyWatchlist = false
                                 geminiAssistantInitialMode = GeminiAssistantMode.FILL_LIST
                                 showGeminiAssistantSheet = true
                             }
                         },
-                        onGeminiAutoSortClick = {
+                        onGeminiAutoSortWatchlist = {
                             focusManager.clearFocus()
                             keyboardController?.hide()
                             if (!hasGeminiKey) {
                                 showGeminiKeyRequiredDialog = true
                             } else {
                                 viewModel.resetGeminiAssistantState()
+                                geminiFillTargetTabId = BuiltInTabs.WATCHLIST_ID
+                                geminiAutoSortOnlyWatchlist = true
                                 geminiAssistantInitialMode = GeminiAssistantMode.AUTO_SORT
                                 showGeminiAssistantSheet = true
-                            }
-                        },
-                        onGeminiRecommendationsClick = {
-                            focusManager.clearFocus()
-                            keyboardController?.hide()
-                            if (!hasGeminiKey) {
-                                showGeminiKeyRequiredDialog = true
-                            } else {
-                                viewModel.resetRecommendationsState()
-                                showGeminiRecommendationsSheet = true
                             }
                         }
                     )
@@ -1101,6 +1180,157 @@ fun MainLibraryScreen(
                         thickness = 1.dp,
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
                     )
+                }
+            }
+
+            // Plot Description Search («✨ Знайти за сюжетом») — shown for >= 3-word queries, 0 tokens for 1–2 word searches
+            AnimatedVisibility(visible = searchWordCount >= 3 && hasGeminiKey && !isEditMode) {
+                val personalById = remember(allFilms) { allFilms.filter { it.isPersonal }.associateBy { it.id } }
+                val targetListsForPlot = if (isCustomTab) listOf(selectedTabId) else emptyList()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        val pillShape = RoundedCornerShape(12.dp)
+                        Surface(
+                            shape = pillShape,
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp,
+                            modifier = Modifier
+                                .clip(pillShape)
+                                .clickable(enabled = !plotSearchState.isLoading) {
+                                    focusManager.clearFocus()
+                                    keyboardController?.hide()
+                                    viewModel.runPlotSearch(searchQuery)
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (plotSearchState.isLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(15.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Text(
+                                    text = if (plotSearchState.isLoading) "Шукаємо за сюжетом..." else "Знайти за сюжетом",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+
+                        if (plotSearchState.results.isNotEmpty() || plotSearchState.error != null) {
+                            TextButton(
+                                onClick = { viewModel.clearPlotSearch() },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text("Сховати", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+
+                    plotSearchState.error?.let { errText ->
+                        Text(
+                            text = errText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    if (plotSearchState.results.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            plotSearchState.results.forEach { resolved ->
+                                val savedFilm = resolved.libraryFilmId?.let { personalById[it] }
+                                    ?: resolved.tmdbResult?.compositeId?.let { personalById[it] }
+                                if (savedFilm != null) {
+                                    LibraryRecommendationSolidCard(
+                                        film = savedFilm,
+                                        reason = resolved.match.matchReason,
+                                        onClick = { onOpenFilmDetail(listOf(savedFilm.id), 0, false) },
+                                        onToggleFavorite = { viewModel.toggleFavorite(savedFilm.id) },
+                                        onToggleWatched = { handleToggleWatched(savedFilm) }
+                                    )
+                                } else if (resolved.tmdbResult != null) {
+                                    val tmdb = resolved.tmdbResult
+                                    val isAdding = inlineImdbState.addingIds.contains(tmdb.compositeId)
+                                    val wrapped = ResolvedExternalRecommendation(
+                                        item = GeminiRecommendationItem(
+                                            title = resolved.match.title,
+                                            originalTitle = resolved.match.originalTitle,
+                                            year = resolved.match.year,
+                                            mediaType = resolved.match.mediaType,
+                                            reason = resolved.match.matchReason
+                                        ),
+                                        tmdb = tmdb
+                                    )
+                                    ExternalRecommendationDashedCard(
+                                        resolved = wrapped,
+                                        isAdding = isAdding,
+                                        onClick = { onOpenExternalFilm(tmdb.tmdbId, tmdb.mediaType, targetListsForPlot) },
+                                        onQuickAdd = {
+                                            viewModel.addFilmFromInlineSearch(
+                                                result = tmdb,
+                                                customLists = targetListsForPlot
+                                            ) { res ->
+                                                res.fold(
+                                                    onSuccess = { added ->
+                                                        activeBanner = ActionBannerModel.AddedFromImdb(
+                                                            addedFilm = added,
+                                                            folderName = targetListsForPlot.firstOrNull()
+                                                        )
+                                                    },
+                                                    onFailure = { err ->
+                                                        activeBanner = ActionBannerModel.Info(err.message ?: "Не вдалося додати")
+                                                    }
+                                                )
+                                            }
+                                        },
+                                        onAddAsFavorite = {
+                                            viewModel.addFilmFromInlineSearch(
+                                                result = tmdb,
+                                                customLists = targetListsForPlot,
+                                                isFavorite = true
+                                            ) { res ->
+                                                res.fold(
+                                                    onSuccess = { added ->
+                                                        activeBanner = ActionBannerModel.AddedFromImdb(
+                                                            addedFilm = added,
+                                                            folderName = targetListsForPlot.firstOrNull()
+                                                        )
+                                                    },
+                                                    onFailure = { err ->
+                                                        activeBanner = ActionBannerModel.Info(err.message ?: "Не вдалося додати")
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -2301,10 +2531,10 @@ fun MainLibraryScreen(
         }
     }
 
-    // Gemini List Assistant Bottom Sheet (opened from ✨ menu: «Наповнити» / «Автосортування»)
+    // Gemini List Assistant Bottom Sheet (opened from tab context menu: «✨ Наповнити» / «✨ Автосортувати»)
     if (showGeminiAssistantSheet) {
         GeminiAssistantBottomSheet(
-            activeTabId = activeTabIdForHighlight,
+            activeTabId = geminiFillTargetTabId ?: activeTabIdForHighlight,
             customListNames = customLists.map { it.name },
             personalFilms = allFilms.filter { it.isPersonal },
             state = geminiAssistantState,
@@ -2314,7 +2544,7 @@ fun MainLibraryScreen(
                 viewModel.runGeminiFillList(prompt, targetFolder)
             },
             onRunAutoSort = {
-                viewModel.runGeminiAutoSort()
+                viewModel.runGeminiAutoSort(onlyUncategorizedWatchlist = geminiAutoSortOnlyWatchlist)
             },
             onClearAutoSortSuggestions = {
                 viewModel.clearGeminiAutoSortSuggestions()
@@ -2331,23 +2561,29 @@ fun MainLibraryScreen(
         )
     }
 
-    // Gemini AI Recommendations Bottom Sheet (opened from ✨ menu: «Рекомендації»)
+    // Unified Gemini AI Recommendations Bottom Sheet (opened directly from search bar ✨ button)
     if (showGeminiRecommendationsSheet) {
         val targetListsForRec = if (isCustomTab) listOf(selectedTabId) else emptyList()
         GeminiRecommendationsBottomSheet(
             personalFilms = allFilms.filter { it.isPersonal },
             state = recommendationsState,
             onDismiss = { showGeminiRecommendationsSheet = false },
-            onSourceModeChange = { mode -> viewModel.setRecommendationSourceMode(mode) },
-            onRunQuery = { prompt, mode -> viewModel.runGeminiRecommendations(prompt, mode) },
+            onRunQuery = { prompt -> viewModel.runGeminiRecommendations(prompt) },
             onOpenLibraryFilm = { film ->
                 showGeminiRecommendationsSheet = false
                 onOpenFilmDetail(listOf(film.id), 0, false)
             },
-            onAddExternalRecommendation = { item ->
-                viewModel.addRecommendationToLibrary(
-                    item = item,
-                    customLists = targetListsForRec
+            onToggleLibraryFavorite = { film -> viewModel.toggleFavorite(film.id) },
+            onToggleLibraryWatched = { film -> handleToggleWatched(film) },
+            onOpenExternalFilm = { tmdbId, mediaType ->
+                showGeminiRecommendationsSheet = false
+                onOpenExternalFilm(tmdbId, mediaType, targetListsForRec)
+            },
+            onAddExternalRecommendation = { resolved, isFav ->
+                viewModel.addExternalRecommendationToLibrary(
+                    resolved = resolved,
+                    customLists = targetListsForRec,
+                    isFavorite = isFav
                 ) { res ->
                     res.fold(
                         onSuccess = { added ->

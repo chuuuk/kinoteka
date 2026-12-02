@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -236,6 +237,28 @@ private fun ShareReceiverBottomSheet(
     var savingProgressCurrent by remember { mutableIntStateOf(0) }
     var savingProgressTotal by remember { mutableIntStateOf(0) }
 
+    fun friendlyShareError(raw: String?, isImage: Boolean): String {
+        val msg = raw?.trim().orEmpty()
+        val looksTechnical = msg.isBlank() ||
+            msg.contains("JSON", ignoreCase = true) ||
+            msg.contains("java.", ignoreCase = true) ||
+            msg.contains("kotlin.", ignoreCase = true) ||
+            msg.contains("Exception", ignoreCase = true) ||
+            msg.contains("Expected ", ignoreCase = true) ||
+            msg.contains("Unterminated", ignoreCase = true) ||
+            msg.contains(" at character ", ignoreCase = true) ||
+            msg.contains("org.json", ignoreCase = true)
+        return if (looksTechnical) {
+            if (isImage) {
+                "Не вдалося розпізнати фільм або серіал на зображенні. Спробуйте інший скріншот або знайдіть назву вручну."
+            } else {
+                "Не вдалося розпізнати назви з тексту. Спробуйте інший фрагмент або знайдіть назву вручну."
+            }
+        } else {
+            msg
+        }
+    }
+
     LaunchedEffect(payload) {
         isLoading = true
         errorMessage = null
@@ -253,7 +276,7 @@ private fun ShareReceiverBottomSheet(
                         extractedTitles = listOf(ext)
                         matches = list
                         if (list.isEmpty()) {
-                            errorMessage = "Не знайдено збігів у IMDb для «${ext.title}»"
+                            errorMessage = "Не знайдено збігів у IMDb для «${ext.title}». Спробуйте інший скріншот або знайдіть назву вручну."
                         } else {
                             // Pre-select the top non-existing match for 1-tap add
                             val bestNew = list.firstOrNull { !existingIds.contains(it.compositeId) }
@@ -261,7 +284,7 @@ private fun ShareReceiverBottomSheet(
                         }
                     },
                     onFailure = { err ->
-                        errorMessage = err.message ?: "Помилка розпізнавання скриншоту"
+                        errorMessage = friendlyShareError(err.message, isImage = true)
                     }
                 )
             }
@@ -291,7 +314,7 @@ private fun ShareReceiverBottomSheet(
                         }
                     },
                     onFailure = { err ->
-                        errorMessage = err.message ?: "Помилка аналізу тексту"
+                        errorMessage = friendlyShareError(err.message, isImage = false)
                     }
                 )
             }
@@ -340,16 +363,32 @@ private fun ShareReceiverBottomSheet(
             } else if (errorMessage != null) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f)),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp
                 ) {
-                    Text(
-                        text = errorMessage.orEmpty(),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(12.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = errorMessage.orEmpty(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),

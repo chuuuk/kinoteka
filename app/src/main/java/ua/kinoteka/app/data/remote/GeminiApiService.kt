@@ -20,7 +20,8 @@ import ua.kinoteka.app.data.local.FilmEntity
 import ua.kinoteka.app.data.model.BuiltInTabs
 import ua.kinoteka.app.data.model.GeminiExtractionResult
 import ua.kinoteka.app.data.model.GeminiRecommendationItem
-import ua.kinoteka.app.data.model.RecommendationSourceMode
+import ua.kinoteka.app.data.model.PlotSearchMatch
+import ua.kinoteka.app.data.model.UnifiedRecommendationsRaw
 import ua.kinoteka.app.util.AppLogger
 import ua.kinoteka.app.util.LogSource
 import java.io.ByteArrayOutputStream
@@ -39,8 +40,8 @@ class GeminiApiService(
 ) {
 
     companion object {
-        private const val PRIMARY_MODEL = "gemini-flash-lite-latest"
-        private const val FALLBACK_MODEL = "gemini-3.8-flash"
+        private const val PRIMARY_MODEL = "gemini-2.5-flash"
+        private const val FALLBACK_MODEL = "gemini-2.0-flash"
         private const val BASE_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
         private const val HEADER_API_KEY = "X-goog-api-key"
         private const val MAX_IMAGE_DIM = 800
@@ -159,14 +160,17 @@ class GeminiApiService(
             )
 
             val prompt = """
-                Analyze this screenshot and identify the movie, TV series, or animated film shown or mentioned in it (check text overlays, captions, TikTok/Instagram descriptions, subtitles, posters, or scenes).
-                Return ONLY a valid raw JSON object without markdown formatting or extra text:
-                {"title": "Original or widely known title for search", "year": 2020, "type": "movie"}
-                Rules:
-                - "title": exact title string (prefer English/original title if recognizable, otherwise Ukrainian/displayed title).
-                - "year": integer release year if known/visible, or null.
-                - "type": "movie" or "tv" (or null if uncertain).
+                Analyze this screenshot and identify the PRIMARY movie, TV series, or animated film featured in the post/screenshot (check headlines, posters, captions, TikTok/Instagram/Telegram text overlays, or scenes).
+                CRITICAL RULES:
+                1. "title": Extract the literal title of the PRIMARY movie/series featured in the screenshot as written on screen (in Ukrainian if written in Ukrainian, otherwise displayed language).
+                2. "originalTitle": Provide its official English or original international title (if known or recognizable; otherwise null).
+                3. IGNORE prequels, sequels, franchises, or earlier movies mentioned ONLY as context or comparison! For example, if a post says "Сиквел «Одного разу в Голлівуді» — «Нові злощасні пригоди Кліффа Бута»", you MUST extract "title": "Нові злощасні пригоди Кліффа Бута", "originalTitle": "The Adventures of Cliff Booth" — NEVER the 2019 prequel!
+                4. "year": Integer release year ONLY if explicitly stated for the PRIMARY title or 100% unambiguous; otherwise return null (NEVER guess or copy a prequel's year!).
+                5. "mediaType": "movie" or "tv".
+                Return ONLY a valid raw JSON object matching the schema.
             """.trimIndent()
+
+            val extractionSchema = buildExtractionObjectSchema()
 
             val callResult = executeWithFallback(
                 apiKey = cleanKey,
@@ -192,8 +196,9 @@ class GeminiApiService(
                         )
                         val genConfig = JSONObject()
                             .put("temperature", 0.1)
-                            .put("maxOutputTokens", 150)
+                            .put("maxOutputTokens", 220)
                             .put("responseMimeType", "application/json")
+                            .put("responseSchema", extractionSchema)
                         if (includeThinkingConfig) {
                             genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
                         }
@@ -207,7 +212,7 @@ class GeminiApiService(
             val totalMs = SystemClock.elapsedRealtime() - totalStartMs
             AppLogger.info(
                 LogSource.GEMINI,
-                "Розпізнано (${callResult.model}, HTTP ${callResult.code}, ${callResult.durationMs} мс, всього $totalMs мс): \"${parsed.title}\" (${parsed.year ?: "—"}, ${parsed.type ?: "auto"})"
+                "Розпізнано (${callResult.model}, HTTP ${callResult.code}, ${callResult.durationMs} мс, всього $totalMs мс): \"${parsed.title}\" / orig=\"${parsed.originalTitle ?: "—"}\" (${parsed.year ?: "—"}, ${parsed.type ?: "auto"})"
             )
             parsed
         }.onFailure { err ->
@@ -240,19 +245,22 @@ class GeminiApiService(
             )
 
             val prompt = """
-                Extract all movie, TV series, cartoon, or anime titles mentioned in the text below.
-                Return ONLY a valid raw JSON array without markdown formatting or extra text:
-                [{"title": "Original or widely known title for search", "year": 2020, "type": "movie"}]
+                Extract all PRIMARY movie, TV series, cartoon, or anime titles recommended or featured in the text below.
                 Rules:
-                - "title": exact title string (prefer English/original title if recognizable, otherwise Ukrainian/displayed title).
-                - "year": integer release year if explicitly mentioned or unambiguous, or null.
-                - "type": "movie" or "tv" (or null if uncertain).
-                - Preserve order of appearance and deduplicate repeated titles.
-                - If no movie, TV series, cartoon, or anime titles are present, return [].
+                - "title": literal title string as written (Ukrainian or displayed language).
+                - "originalTitle": English/original title if known, or null.
+                - "year": integer release year ONLY if explicitly mentioned or unambiguous, otherwise null.
+                - "mediaType": "movie" or "tv".
+                - Preserve order of appearance, deduplicate repeated titles, and ignore prequels mentioned only as context.
+                - If no movie/series titles are present, return [].
 
                 Text:
                 $trimmed
             """.trimIndent()
+
+            val arraySchema = JSONObject()
+                .put("type", "ARRAY")
+                .put("items", buildExtractionObjectSchema())
 
             val callResult = executeWithFallback(
                 apiKey = cleanKey,
@@ -269,8 +277,9 @@ class GeminiApiService(
                         )
                         val genConfig = JSONObject()
                             .put("temperature", 0.1)
-                            .put("maxOutputTokens", 1024)
+                            .put("maxOutputTokens", 1200)
                             .put("responseMimeType", "application/json")
+                            .put("responseSchema", arraySchema)
                         if (includeThinkingConfig) {
                             genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
                         }
@@ -642,17 +651,16 @@ class GeminiApiService(
     }
 
     /**
-     * Mode 3 (Рекомендації): recommends 5–8 titles from the user's library (LIBRARY_ONLY)
-     * or hybrid library + Google Search grounding (LIBRARY_AND_WEB) using a compact
-     * pipe-delimited library index and live temporal context.
+     * Unified Gemini AI Recommendations (no google_search grounding -> zero HTTP 429 grounding quota errors).
+     * Returns structured JSON `{ "fromLibrary": [...], "fromImdb": [...] }` using `gemini-2.5-flash`
+     * with compact pipe-delimited library index and live temporal context.
      */
-    suspend fun generateRecommendations(
+    suspend fun generateUnifiedRecommendations(
         userPrompt: String,
         films: List<FilmEntity>,
-        sourceMode: RecommendationSourceMode,
         temporalContext: String,
         apiKey: String
-    ): Result<List<GeminiRecommendationItem>> = withContext(Dispatchers.IO) {
+    ): Result<UnifiedRecommendationsRaw> = withContext(Dispatchers.IO) {
         val totalStartMs = SystemClock.elapsedRealtime()
         runCatching {
             val cleanKey = apiKey.trim()
@@ -662,12 +670,6 @@ class GeminiApiService(
             val trimmedPrompt = userPrompt.trim().take(1500)
             require(trimmedPrompt.isNotBlank()) { "Опишіть, що хочете подивитись" }
 
-            if (sourceMode == RecommendationSourceMode.LIBRARY_ONLY) {
-                require(films.isNotEmpty()) {
-                    "Ваша бібліотека поки порожня. Додайте фільми або перемкніться на «Бібліотека + Інтернет»."
-                }
-            }
-
             // Narrow to TV series when the prompt specifically asks about TV episodes/specials to save tokens
             val lowerPrompt = trimmedPrompt.lowercase()
             val episodeKeywords = listOf("серії", "серія", "серій", "епізод", "спешл", "шоу", "серіал")
@@ -675,14 +677,14 @@ class GeminiApiService(
             val tvFilms = films.filter { it.mediaType.equals("tv", ignoreCase = true) }
             val sourcePool = if (isEpisodeSpecific && tvFilms.isNotEmpty()) tvFilms else films
 
-            // Prioritize wishlisted («Бажане») and unwatched titles, capped to stay comfortably under ~4.5k input tokens
+            // Prioritize wishlisted («Бажане») and unwatched titles, capped to stay comfortably under ~4.5k tokens
             val orderedFilms = sourcePool
                 .sortedWith(
                     compareByDescending<FilmEntity> { it.isFavorite }
                         .thenBy { it.isWatched }
                         .thenByDescending { it.displayRating ?: 0.0 }
                 )
-                .take(380)
+                .take(360)
 
             val libraryIndex = buildString {
                 appendLine("id|title (year)|mediaType|genres|rating|tabName|isFavorite")
@@ -708,50 +710,22 @@ class GeminiApiService(
                 }
             }
 
-            val useWebGrounding = sourceMode == RecommendationSourceMode.LIBRARY_AND_WEB
             AppLogger.info(
                 LogSource.GEMINI,
-                "Помічник (Рекомендації, mode=$sourceMode, items=${orderedFilms.size}, web=$useWebGrounding): \"${trimmedPrompt.take(100)}\""
+                "Рекомендації (unified, items=${orderedFilms.size}): \"${trimmedPrompt.take(100)}\""
             )
-
-            val modeRules = if (useWebGrounding) {
-                """
-                MODE: LIBRARY + INTERNET (Google Search grounding enabled).
-                - Analyze BOTH the user's library index AND search the web when helpful (for example: exact Christmas/Halloween/holiday or special episode numbers & titles for TV shows in the user's library, OR strong external movie/series recommendations not yet in the library).
-                - When recommending a title that exists in the library index, set "libraryId" to its exact id from the index.
-                - When recommending an external title NOT in the library index, set "libraryId" to null and provide an accurate "originalTitle" (English/original) and "year" so the app can find it on TMDB.
-                - When specific episodes are relevant (e.g. holiday/themed episodes of a show), fill "episodes" with a concise Ukrainian list like "Сезон 2 Серія 11, Сезон 5 Серія 9"; otherwise set "episodes" to null.
-                """.trimIndent()
-            } else {
-                """
-                MODE: MY LIBRARY ONLY.
-                - Recommend 5 to 8 titles STRICTLY from the user's library index below (never invent titles outside the index).
-                - Every object MUST have "libraryId" set to the EXACT "id" column value from the index.
-                - Prioritize unwatched tabs (like "Подивитись") and wishlisted items (isFavorite=1) unless the user asks about watched shows, rewatches, or specific episodes of their shows.
-                - When recommending specific episodes of a show from the index, fill "episodes" concisely in Ukrainian; otherwise set "episodes" to null.
-                """.trimIndent()
-            }
 
             val systemInstructionText = """
                 You are Кінотека's personal Ukrainian cinema & TV recommendation assistant.
                 $temporalContext
-                Use the current date, day of week, time of day, and season/holiday context naturally whenever the user's request is open-ended or seasonal.
-                Always write "reason" (and "episodes" if present) in natural, concise Ukrainian (1-2 short sentences max for "reason", using "застосунок" if needed, zero Russianisms).
-                $modeRules
+                Use the current date, day of week, time of day, and season/holiday context naturally whenever the request is open-ended or seasonal.
+                Always write "reason" (1-2 concise sentences) and "episodes" (when relevant) in natural Ukrainian (zero Russianisms).
 
-                OUTPUT FORMAT (STRICT):
-                Return ONLY a raw JSON array of 5 to 8 objects (no markdown fences, no commentary before or after):
-                [
-                  {
-                    "libraryId": "movie_123",
-                    "title": "Українська назва",
-                    "originalTitle": "Original Title",
-                    "year": 2022,
-                    "mediaType": "movie",
-                    "reason": "Коротке пояснення українською, чому саме це підійде зараз.",
-                    "episodes": null
-                  }
-                ]
+                TASK:
+                Return a JSON object with TWO arrays:
+                1. "fromLibrary": 3 to 5 best matching items STRICTLY from the user's library index below (use exact "libraryId" from the "id" column; prioritize unwatched tabs & isFavorite=1 unless user asks about watched shows/episodes). If the user's library has no good matches or is empty, return [].
+                2. "fromImdb": 3 to 5 strong external movie/series recommendations NOT already in the user's library index (set "libraryId": null, provide accurate "originalTitle" in English/original and accurate integer "year" for TMDB lookup).
+                - When recommending specific holiday/special episodes of a show, populate "episodes" (e.g. "Сезон 2 Серія 11, Сезон 5 Серія 9"); otherwise set "episodes": null.
             """.trimIndent()
 
             val userMessageText = buildString {
@@ -761,119 +735,387 @@ class GeminiApiService(
                 append(libraryIndex)
             }
 
-            fun buildRecommendationPayload(
-                includeThinkingConfig: Boolean,
-                includeSearchTool: Boolean
-            ): JSONObject = JSONObject().apply {
-                put(
-                    "systemInstruction",
-                    JSONObject().put(
-                        "parts",
-                        JSONArray().put(JSONObject().put("text", systemInstructionText))
-                    )
+            val recItemSchema = JSONObject()
+                .put("type", "OBJECT")
+                .put(
+                    "properties",
+                    JSONObject()
+                        .put("libraryId", JSONObject().put("type", "STRING").put("nullable", true))
+                        .put("title", JSONObject().put("type", "STRING"))
+                        .put("originalTitle", JSONObject().put("type", "STRING").put("nullable", true))
+                        .put("year", JSONObject().put("type", "INTEGER").put("nullable", true))
+                        .put("mediaType", JSONObject().put("type", "STRING").put("enum", JSONArray().put("movie").put("tv")))
+                        .put("reason", JSONObject().put("type", "STRING"))
+                        .put("episodes", JSONObject().put("type", "STRING").put("nullable", true))
                 )
-                put(
-                    "contents",
-                    JSONArray().put(
-                        JSONObject().put(
-                            "parts",
-                            JSONArray().put(JSONObject().put("text", userMessageText))
-                        )
-                    )
-                )
-                if (includeSearchTool) {
-                    put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
-                }
-                val genConfig = JSONObject()
-                    .put("temperature", 0.45)
-                    .put("maxOutputTokens", 1800)
-                // Gemini REST API can reject responseMimeType=application/json combined with google_search tool
-                if (!includeSearchTool) {
-                    genConfig.put("responseMimeType", "application/json")
-                }
-                if (includeThinkingConfig) {
-                    genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-                }
-                put("generationConfig", genConfig)
-            }
+                .put("required", JSONArray().put("title").put("mediaType").put("reason"))
 
-            val callResult = try {
-                executeWithFallback(
-                    apiKey = cleanKey,
-                    payloadBuilder = { includeThinking ->
-                        buildRecommendationPayload(
-                            includeThinkingConfig = includeThinking,
-                            includeSearchTool = useWebGrounding
-                        )
-                    }
+            val responseSchema = JSONObject()
+                .put("type", "OBJECT")
+                .put(
+                    "properties",
+                    JSONObject()
+                        .put("fromLibrary", JSONObject().put("type", "ARRAY").put("items", recItemSchema))
+                        .put("fromImdb", JSONObject().put("type", "ARRAY").put("items", recItemSchema))
                 )
-            } catch (err: Exception) {
-                if (useWebGrounding && err.message?.contains("400") == true) {
-                    AppLogger.warn(
-                        LogSource.GEMINI,
-                        "google_search grounding відхилено (HTTP 400) — повторний запит у стандартному режимі"
-                    )
-                    executeWithFallback(
-                        apiKey = cleanKey,
-                        payloadBuilder = { includeThinking ->
-                            buildRecommendationPayload(
-                                includeThinkingConfig = includeThinking,
-                                includeSearchTool = false
+                .put("required", JSONArray().put("fromLibrary").put("fromImdb"))
+
+            val callResult = executeWithFallback(
+                apiKey = cleanKey,
+                payloadBuilder = { includeThinkingConfig ->
+                    JSONObject().apply {
+                        put(
+                            "systemInstruction",
+                            JSONObject().put(
+                                "parts",
+                                JSONArray().put(JSONObject().put("text", systemInstructionText))
                             )
+                        )
+                        put(
+                            "contents",
+                            JSONArray().put(
+                                JSONObject().put(
+                                    "parts",
+                                    JSONArray().put(JSONObject().put("text", userMessageText))
+                                )
+                            )
+                        )
+                        val genConfig = JSONObject()
+                            .put("temperature", 0.45)
+                            .put("maxOutputTokens", 1800)
+                            .put("responseMimeType", "application/json")
+                            .put("responseSchema", responseSchema)
+                        if (includeThinkingConfig) {
+                            genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
                         }
-                    )
-                } else {
-                    throw err
+                        put("generationConfig", genConfig)
+                    }
                 }
-            }
+            )
 
             val rawText = extractCandidateText(callResult.body)
-            val parsed = parseRecommendationArray(rawText, films, strictLibraryOnly = !useWebGrounding)
+            val parsed = parseUnifiedRecommendations(rawText, films)
             val totalMs = SystemClock.elapsedRealtime() - totalStartMs
             AppLogger.info(
                 LogSource.GEMINI,
-                "Помічник (Рекомендації) за $totalMs мс (${callResult.model}): ${parsed.size} рекомендацій"
+                "Рекомендації (unified) за $totalMs мс (${callResult.model}): бібліотека=${parsed.fromLibrary.size}, IMDb=${parsed.fromImdb.size}"
             )
-            require(parsed.isNotEmpty()) {
-                "Gemini не повернув жодної рекомендації за цим запитом. Спробуйте переформулювати."
+            require(parsed.fromLibrary.isNotEmpty() || parsed.fromImdb.isNotEmpty()) {
+                "Gemini не повернув рекомендацій за цим запитом. Спробуйте переформулювати."
             }
             parsed
         }.onFailure { err ->
             val totalMs = SystemClock.elapsedRealtime() - totalStartMs
             AppLogger.error(
                 LogSource.GEMINI,
-                "Помилка помічника (Рекомендації) за $totalMs мс: ${err.message}",
+                "Помилка рекомендацій за $totalMs мс: ${err.message}",
                 err
             )
         }
     }
 
-    private fun parseRecommendationArray(
-        rawText: String,
-        libraryFilms: List<FilmEntity>,
-        strictLibraryOnly: Boolean
-    ): List<GeminiRecommendationItem> {
-        val cleaned = stripMarkdownCodeFence(rawText)
-        val arrStart = cleaned.indexOf('[')
-        val arrEnd = cleaned.lastIndexOf(']')
-
-        val jsonArr: JSONArray? = when {
-            arrStart >= 0 && arrEnd > arrStart ->
-                runCatching { JSONArray(cleaned.substring(arrStart, arrEnd + 1)) }.getOrNull()
-            else -> {
-                val objStart = cleaned.indexOf('{')
-                val objEnd = cleaned.lastIndexOf('}')
-                if (objStart >= 0 && objEnd > objStart) {
-                    runCatching {
-                        val root = JSONObject(cleaned.substring(objStart, objEnd + 1))
-                        root.optJSONArray("recommendations")
-                            ?: root.optJSONArray("items")
-                            ?: root.optJSONArray("results")
-                    }.getOrNull()
-                } else null
+    /**
+     * Plot Description Search («✨ Знайти за сюжетом»):
+     * Identifies top 1–3 matching movies or TV series from a scene/plot description.
+     */
+    suspend fun searchByPlotDescription(
+        plotDescription: String,
+        apiKey: String
+    ): Result<List<PlotSearchMatch>> = withContext(Dispatchers.IO) {
+        val totalStartMs = SystemClock.elapsedRealtime()
+        runCatching {
+            val cleanKey = apiKey.trim()
+            require(cleanKey.isNotBlank()) {
+                "Gemini API-ключ не задано. Додайте його в Налаштуваннях -> API-ключі."
             }
+            val cleanPlot = plotDescription.trim().take(1000)
+            require(cleanPlot.isNotBlank()) { "Введіть опис сюжету для пошуку" }
+
+            AppLogger.info(LogSource.GEMINI, "Пошук за сюжетом: \"${cleanPlot.take(100)}\"")
+
+            val prompt = """
+                Identify the top 1 to 3 most likely movies, TV series, or cartoons matching the user's plot or scene description below.
+                Rules:
+                - "title": Ukrainian title (or widely known title).
+                - "originalTitle": exact English or original title for TMDB search.
+                - "year": integer release year if known, else null.
+                - "mediaType": "movie" or "tv".
+                - "matchReason": 1 concise Ukrainian sentence explaining why it matches the description.
+                Return ONLY a JSON array matching the schema.
+
+                Description:
+                $cleanPlot
+            """.trimIndent()
+
+            val itemSchema = JSONObject()
+                .put("type", "OBJECT")
+                .put(
+                    "properties",
+                    JSONObject()
+                        .put("title", JSONObject().put("type", "STRING"))
+                        .put("originalTitle", JSONObject().put("type", "STRING").put("nullable", true))
+                        .put("year", JSONObject().put("type", "INTEGER").put("nullable", true))
+                        .put("mediaType", JSONObject().put("type", "STRING").put("enum", JSONArray().put("movie").put("tv")))
+                        .put("matchReason", JSONObject().put("type", "STRING"))
+                )
+                .put("required", JSONArray().put("title").put("mediaType").put("matchReason"))
+            val arraySchema = JSONObject().put("type", "ARRAY").put("items", itemSchema)
+
+            val callResult = executeWithFallback(
+                apiKey = cleanKey,
+                payloadBuilder = { includeThinkingConfig ->
+                    JSONObject().apply {
+                        put(
+                            "contents",
+                            JSONArray().put(
+                                JSONObject().put(
+                                    "parts",
+                                    JSONArray().put(JSONObject().put("text", prompt))
+                                )
+                            )
+                        )
+                        val genConfig = JSONObject()
+                            .put("temperature", 0.2)
+                            .put("maxOutputTokens", 700)
+                            .put("responseMimeType", "application/json")
+                            .put("responseSchema", arraySchema)
+                        if (includeThinkingConfig) {
+                            genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                        }
+                        put("generationConfig", genConfig)
+                    }
+                }
+            )
+
+            val cleaned = sanitizeMalformedJson(stripMarkdownCodeFence(extractCandidateText(callResult.body)))
+            val arrStart = cleaned.indexOf('[')
+            val arrEnd = cleaned.lastIndexOf(']')
+            val jsonArr = if (arrStart >= 0 && arrEnd > arrStart) {
+                runCatching { JSONArray(cleaned.substring(arrStart, arrEnd + 1)) }.getOrNull()
+            } else null
+
+            val results = mutableListOf<PlotSearchMatch>()
+            if (jsonArr != null) {
+                for (i in 0 until jsonArr.length()) {
+                    val obj = jsonArr.optJSONObject(i) ?: continue
+                    val title = obj.optString("title", "").trim()
+                    if (title.isBlank()) continue
+                    val orig = obj.optString("originalTitle", "").trim()
+                        .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                    val year = parseSafeYear(obj)
+                    val mediaType = obj.optString("mediaType", "movie").trim().lowercase()
+                        .takeIf { it == "movie" || it == "tv" } ?: "movie"
+                    val reason = obj.optString("matchReason", "").trim()
+                    results.add(
+                        PlotSearchMatch(
+                            title = title,
+                            originalTitle = orig,
+                            year = year,
+                            mediaType = mediaType,
+                            matchReason = reason
+                        )
+                    )
+                }
+            }
+            val totalMs = SystemClock.elapsedRealtime() - totalStartMs
+            AppLogger.info(
+                LogSource.GEMINI,
+                "Пошук за сюжетом за $totalMs мс (${callResult.model}): знайдено ${results.size} збігів"
+            )
+            results.take(3)
+        }.onFailure { err ->
+            val totalMs = SystemClock.elapsedRealtime() - totalStartMs
+            AppLogger.error(LogSource.GEMINI, "Помилка пошуку за сюжетом за $totalMs мс: ${err.message}", err)
         }
-        if (jsonArr == null) return emptyList()
+    }
+
+    /**
+     * Generates 2–3 short Ukrainian atmospheric Vibe Tags (2–3 words each) for a movie/series once.
+     */
+    suspend fun generateVibeTags(
+        film: FilmEntity,
+        apiKey: String
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanKey = apiKey.trim()
+            require(cleanKey.isNotBlank()) { "Gemini API-ключ не задано" }
+
+            val genresText = film.genres.take(4).joinToString(", ")
+            val shortSynopsis = (film.overview.takeIf { it.isNotBlank() } ?: film.overviewEn.orEmpty()).take(260)
+            val prompt = """
+                Generate 2 to 3 ultra-short Ukrainian atmospheric vibe tags (2 to 3 words each, NO hashtags, NO emojis) describing the mood, pacing, or signature feel of this ${if (film.mediaType == "tv") "TV series" else "movie"}.
+                Examples: "Непередбачуваний фінал", "Затишна осінь", "Напружений трилер", "Сімейне тепло", "Стильний нуар".
+                Do NOT repeat generic genre names alone.
+                Title: ${film.titleUk} (${film.originalTitle}, ${film.year ?: "—"})
+                Genres: $genresText
+                Synopsis: $shortSynopsis
+                Return ONLY a JSON array of 2 to 3 short Ukrainian strings.
+            """.trimIndent()
+
+            val schema = JSONObject()
+                .put("type", "ARRAY")
+                .put("items", JSONObject().put("type", "STRING"))
+
+            val callResult = executeWithFallback(
+                apiKey = cleanKey,
+                payloadBuilder = { includeThinkingConfig ->
+                    JSONObject().apply {
+                        put(
+                            "contents",
+                            JSONArray().put(
+                                JSONObject().put(
+                                    "parts",
+                                    JSONArray().put(JSONObject().put("text", prompt))
+                                )
+                            )
+                        )
+                        val genConfig = JSONObject()
+                            .put("temperature", 0.5)
+                            .put("maxOutputTokens", 140)
+                            .put("responseMimeType", "application/json")
+                            .put("responseSchema", schema)
+                        if (includeThinkingConfig) {
+                            genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                        }
+                        put("generationConfig", genConfig)
+                    }
+                }
+            )
+
+            val cleaned = sanitizeMalformedJson(stripMarkdownCodeFence(extractCandidateText(callResult.body)))
+            val arrStart = cleaned.indexOf('[')
+            val arrEnd = cleaned.lastIndexOf(']')
+            val arr = if (arrStart >= 0 && arrEnd > arrStart) {
+                runCatching { JSONArray(cleaned.substring(arrStart, arrEnd + 1)) }.getOrNull()
+            } else null
+
+            val tags = mutableListOf<String>()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val tag = arr.optString(i, "")
+                        .replace("#", "")
+                        .replace("✨", "")
+                        .trim()
+                    if (tag.length in 3..36 && tags.none { it.equals(tag, ignoreCase = true) }) {
+                        tags.add(tag)
+                    }
+                }
+            }
+            AppLogger.info(LogSource.GEMINI, "Вайб-теги для «${film.titleUk}»: ${tags.joinToString(", ")}")
+            tags.take(3)
+        }
+    }
+
+    /**
+     * Anti-Recommendations («Не рекомендую»): compares target film against user's watched & favorite
+     * history (called ONLY when watchedCount >= 15) and returns 2–3 candid Ukrainian reasons why it might not fit.
+     */
+    suspend fun generateAntiRecommendations(
+        film: FilmEntity,
+        watchedFilms: List<FilmEntity>,
+        favoriteFilms: List<FilmEntity>,
+        apiKey: String
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
+        val totalStartMs = SystemClock.elapsedRealtime()
+        runCatching {
+            val cleanKey = apiKey.trim()
+            require(cleanKey.isNotBlank()) {
+                "Gemini API-ключ не задано. Додайте його в Налаштуваннях -> API-ключі."
+            }
+
+            val watchedCompact = watchedFilms
+                .sortedByDescending { it.displayRating ?: 0.0 }
+                .take(80)
+                .joinToString("\n") { f ->
+                    "${f.titleUk} (${f.year ?: "-"})|${f.genres.take(2).joinToString(",")}|${f.displayRating?.let { String.format(Locale.US, "%.1f", it) } ?: "-"}${if (f.isRewatch) "|rewatch" else ""}"
+                }
+            val favCompact = favoriteFilms
+                .take(40)
+                .joinToString("\n") { f ->
+                    "${f.titleUk} (${f.year ?: "-"})|${f.genres.take(2).joinToString(",")}"
+                }
+
+            val prompt = """
+                You are an honest, insightful Ukrainian film critic helping a user decide whether to SKIP this title.
+                Target title: ${film.titleUk} (${film.originalTitle}, ${film.year ?: "—"}), type=${film.mediaType}, genres=${film.genres.joinToString(", ")}, rating=${film.displayRating ?: "—"}.
+                Overview: ${(film.overview.ifBlank { film.overviewEn.orEmpty() }).take(320)}
+
+                User's Watched history (Переглянуті):
+                $watchedCompact
+
+                User's Wishlist (Бажане):
+                $favCompact
+
+                Task:
+                Give 2 to 3 specific, candid, constructive reasons in natural Ukrainian (each 1-2 short sentences, zero Russianisms) why this movie/series might NOT suit this specific user's taste based on their watched & wishlisted patterns (pacing, tone, genre mismatch, length, predictability, etc.).
+                Return ONLY a JSON array of 2 to 3 Ukrainian strings.
+            """.trimIndent()
+
+            val schema = JSONObject()
+                .put("type", "ARRAY")
+                .put("items", JSONObject().put("type", "STRING"))
+
+            val callResult = executeWithFallback(
+                apiKey = cleanKey,
+                payloadBuilder = { includeThinkingConfig ->
+                    JSONObject().apply {
+                        put(
+                            "contents",
+                            JSONArray().put(
+                                JSONObject().put(
+                                    "parts",
+                                    JSONArray().put(JSONObject().put("text", prompt))
+                                )
+                            )
+                        )
+                        val genConfig = JSONObject()
+                            .put("temperature", 0.45)
+                            .put("maxOutputTokens", 500)
+                            .put("responseMimeType", "application/json")
+                            .put("responseSchema", schema)
+                        if (includeThinkingConfig) {
+                            genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                        }
+                        put("generationConfig", genConfig)
+                    }
+                }
+            )
+
+            val cleaned = sanitizeMalformedJson(stripMarkdownCodeFence(extractCandidateText(callResult.body)))
+            val arrStart = cleaned.indexOf('[')
+            val arrEnd = cleaned.lastIndexOf(']')
+            val arr = if (arrStart >= 0 && arrEnd > arrStart) {
+                runCatching { JSONArray(cleaned.substring(arrStart, arrEnd + 1)) }.getOrNull()
+            } else null
+
+            val reasons = mutableListOf<String>()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val r = arr.optString(i, "").trim()
+                    if (r.isNotBlank()) reasons.add(r)
+                }
+            }
+            val totalMs = SystemClock.elapsedRealtime() - totalStartMs
+            AppLogger.info(LogSource.GEMINI, "Антирекомендації для «${film.titleUk}» за $totalMs мс: ${reasons.size} причин")
+            require(reasons.isNotEmpty()) { "Не вдалося сформувати аналіз для цієї стрічки" }
+            reasons.take(3)
+        }.onFailure { err ->
+            AppLogger.error(LogSource.GEMINI, "Помилка антирекомендацій: ${err.message}", err)
+        }
+    }
+
+    private fun parseUnifiedRecommendations(
+        rawText: String,
+        libraryFilms: List<FilmEntity>
+    ): UnifiedRecommendationsRaw {
+        val cleaned = sanitizeMalformedJson(stripMarkdownCodeFence(rawText))
+        val objStart = cleaned.indexOf('{')
+        val objEnd = cleaned.lastIndexOf('}')
+        if (objStart < 0 || objEnd <= objStart) {
+            return UnifiedRecommendationsRaw()
+        }
+        val root = runCatching { JSONObject(cleaned.substring(objStart, objEnd + 1)) }.getOrNull()
+            ?: return UnifiedRecommendationsRaw()
 
         val filmsById = libraryFilms.associateBy { it.id }
         val filmsByNormTitle = libraryFilms.associateBy { it.titleUk.trim().lowercase() }
@@ -881,59 +1123,59 @@ class GeminiApiService(
             .filter { it.originalTitle.isNotBlank() }
             .associateBy { it.originalTitle.trim().lowercase() }
 
-        val out = mutableListOf<GeminiRecommendationItem>()
-        val seenKeys = mutableSetOf<String>()
+        fun parseBucket(arr: JSONArray?, strictLibrary: Boolean): List<GeminiRecommendationItem> {
+            if (arr == null) return emptyList()
+            val out = mutableListOf<GeminiRecommendationItem>()
+            val seenKeys = mutableSetOf<String>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val rawLibId = obj.optString("libraryId", "").trim()
+                    .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                val rawTitle = obj.optString("title", "").trim()
+                val rawOrig = obj.optString("originalTitle", "").trim()
+                    .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                val rawYear = parseSafeYear(obj)
+                val rawMediaType = obj.optString("mediaType", "").trim().lowercase()
+                    .takeIf { it == "movie" || it == "tv" }
+                val reason = obj.optString("reason", "").trim()
+                val episodes = obj.optString("episodes", "").trim()
+                    .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
 
-        for (i in 0 until jsonArr.length()) {
-            val obj = jsonArr.optJSONObject(i) ?: continue
-            val rawLibId = obj.optString("libraryId", "").trim()
-                .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
-            val rawTitle = obj.optString("title", "").trim()
-            val rawOrig = obj.optString("originalTitle", "").trim()
-                .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
-            val rawYear = if (obj.has("year") && !obj.isNull("year")) {
-                when (val y = obj.opt("year")) {
-                    is Number -> y.toInt().takeIf { it in 1880..2100 }
-                    is String -> y.trim().toIntOrNull()?.takeIf { it in 1880..2100 }
-                    else -> null
+                val matchedFilm = rawLibId?.let { filmsById[it] }
+                    ?: rawTitle.takeIf { it.isNotBlank() }?.let { filmsByNormTitle[it.lowercase()] }
+                    ?: rawOrig?.let { filmsByNormOrig[it.lowercase()] }
+
+                if (strictLibrary && matchedFilm == null) continue
+                if (!strictLibrary && matchedFilm != null) continue
+
+                val finalTitle = matchedFilm?.titleUk ?: rawTitle.ifBlank { rawOrig.orEmpty() }
+                if (finalTitle.isBlank()) continue
+
+                val item = GeminiRecommendationItem(
+                    libraryId = matchedFilm?.id,
+                    title = finalTitle,
+                    originalTitle = matchedFilm?.originalTitle?.takeIf { it.isNotBlank() } ?: rawOrig,
+                    year = matchedFilm?.year ?: rawYear,
+                    mediaType = matchedFilm?.mediaType ?: rawMediaType ?: "movie",
+                    reason = reason,
+                    episodes = episodes
+                )
+                if (seenKeys.add(item.stableKey)) {
+                    out.add(item)
                 }
-            } else null
-            val rawMediaType = obj.optString("mediaType", "").trim().lowercase()
-                .takeIf { it == "movie" || it == "tv" }
-            val reason = obj.optString("reason", "").trim()
-            val episodes = obj.optString("episodes", "").trim()
-                .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
-
-            // Resolve library film match by exact libraryId or normalized title/originalTitle fallback
-            val matchedFilm = rawLibId?.let { filmsById[it] }
-                ?: rawTitle.takeIf { it.isNotBlank() }?.let { filmsByNormTitle[it.lowercase()] }
-                ?: rawOrig?.let { filmsByNormOrig[it.lowercase()] }
-
-            if (strictLibraryOnly && matchedFilm == null) continue
-
-            val finalTitle = matchedFilm?.titleUk ?: rawTitle.ifBlank { rawOrig.orEmpty() }
-            if (finalTitle.isBlank()) continue
-
-            val item = GeminiRecommendationItem(
-                libraryId = matchedFilm?.id,
-                title = finalTitle,
-                originalTitle = matchedFilm?.originalTitle?.takeIf { it.isNotBlank() } ?: rawOrig,
-                year = matchedFilm?.year ?: rawYear,
-                mediaType = matchedFilm?.mediaType ?: rawMediaType ?: "movie",
-                reason = reason,
-                episodes = episodes
-            )
-            if (seenKeys.add(item.stableKey)) {
-                out.add(item)
             }
+            return out.take(6)
         }
-        return out.take(8)
+
+        val fromLibrary = parseBucket(root.optJSONArray("fromLibrary"), strictLibrary = true)
+        val fromImdb = parseBucket(root.optJSONArray("fromImdb"), strictLibrary = false)
+        return UnifiedRecommendationsRaw(fromLibrary = fromLibrary, fromImdb = fromImdb)
     }
 
     /**
-     * Executes against primary [PRIMARY_MODEL] (without thinkingConfig).
-     * Automatically falls back once to [FALLBACK_MODEL] (with thinkingConfig: { thinkingBudget: 0 })
-     * on HTTP 404 / 429 / 503 or timeout.
+     * Executes against primary [PRIMARY_MODEL] (`gemini-2.5-flash`).
+     * Retries once after a brief backoff on transient HTTP 429, strips `responseSchema` if HTTP 400
+     * rejects schema, and falls back to [FALLBACK_MODEL] (`gemini-2.0-flash`) on HTTP 404/429/503 or timeout.
      */
     private fun executeWithFallback(
         apiKey: String,
@@ -942,13 +1184,34 @@ class GeminiApiService(
         var primaryResult: HttpCallResult? = null
         var primaryTimeoutErr: Exception? = null
 
+        fun sendWithSchemaGuard(model: String, includeThinking: Boolean): HttpCallResult {
+            val payload = payloadBuilder(includeThinking)
+            var res = executeSingleModelRequest(model, apiKey, payload)
+            if (res.code == 400 && (
+                    res.body.contains("thinkingConfig", ignoreCase = true) ||
+                        res.body.contains("responseSchema", ignoreCase = true) ||
+                        res.body.contains("response_schema", ignoreCase = true)
+                    )
+            ) {
+                val stripped = JSONObject(payload.toString())
+                stripped.optJSONObject("generationConfig")?.apply {
+                    remove("thinkingConfig")
+                    remove("responseSchema")
+                }
+                AppLogger.warn(LogSource.GEMINI, "model=$model HTTP 400 відхилив schema/thinkingConfig — повторний запит без них")
+                res = executeSingleModelRequest(model, apiKey, stripped)
+            }
+            return res
+        }
+
         val primaryStart = SystemClock.elapsedRealtime()
         try {
-            primaryResult = executeSingleModelRequest(
-                model = PRIMARY_MODEL,
-                apiKey = apiKey,
-                payload = payloadBuilder(false)
-            )
+            primaryResult = sendWithSchemaGuard(PRIMARY_MODEL, includeThinking = true)
+            if (primaryResult.code == 429) {
+                AppLogger.warn(LogSource.GEMINI, "model=$PRIMARY_MODEL HTTP 429 — коротка пауза 750 мс перед повторною спробою")
+                runCatching { Thread.sleep(750L) }
+                primaryResult = sendWithSchemaGuard(PRIMARY_MODEL, includeThinking = true)
+            }
         } catch (e: Exception) {
             val elapsed = SystemClock.elapsedRealtime() - primaryStart
             if (isTimeoutException(e)) {
@@ -980,24 +1243,8 @@ class GeminiApiService(
             )
         }
 
-        // Fallback attempt on gemini-3.8-flash with thinkingBudget = 0
-        var fallbackResult = executeSingleModelRequest(
-            model = FALLBACK_MODEL,
-            apiKey = apiKey,
-            payload = payloadBuilder(true)
-        )
-        if (fallbackResult.code == 400 && fallbackResult.body.contains("thinkingConfig", ignoreCase = true)) {
-            AppLogger.warn(
-                LogSource.GEMINI,
-                "model=$FALLBACK_MODEL HTTP 400 відхилив thinkingConfig — повторний запит без thinkingConfig"
-            )
-            fallbackResult = executeSingleModelRequest(
-                model = FALLBACK_MODEL,
-                apiKey = apiKey,
-                payload = payloadBuilder(false)
-            )
-        }
-
+        // Fallback attempt on gemini-2.0-flash (no thinkingConfig)
+        val fallbackResult = sendWithSchemaGuard(FALLBACK_MODEL, includeThinking = false)
         if (!fallbackResult.isSuccessful) {
             throw buildHttpError(fallbackResult)
         }
@@ -1077,59 +1324,116 @@ class GeminiApiService(
         return cleaned
     }
 
+    private fun buildExtractionObjectSchema(): JSONObject = JSONObject()
+        .put("type", "OBJECT")
+        .put(
+            "properties",
+            JSONObject()
+                .put("title", JSONObject().put("type", "STRING"))
+                .put("originalTitle", JSONObject().put("type", "STRING").put("nullable", true))
+                .put("year", JSONObject().put("type", "INTEGER").put("nullable", true))
+                .put("mediaType", JSONObject().put("type", "STRING").put("enum", JSONArray().put("movie").put("tv")))
+        )
+        .put("required", JSONArray().put("title").put("mediaType"))
+
+    private fun parseSafeYear(obj: JSONObject): Int? {
+        if (!obj.has("year") || obj.isNull("year")) return null
+        return when (val y = obj.opt("year")) {
+            is Number -> y.toInt().takeIf { it in 1880..2100 }
+            is String -> y.trim().toIntOrNull()?.takeIf { it in 1880..2100 }
+            else -> null
+        }
+    }
+
+    /**
+     * Repairs common malformed JSON outputs emitted by LLMs (e.g., keyless integer values like
+     * `{"title": "Dune", 2021, "type": "movie"}` or trailing commas) before org.json parsing.
+     */
+    private fun sanitizeMalformedJson(raw: String): String {
+        var s = raw.trim()
+        // Fix keyless 4-digit year token after comma inside an object: `, 2019,` -> `, "year": 2019,`
+        s = Regex(""",\s*((?:18|19|20)\d{2})\s*(?=[,}])""").replace(s) { m ->
+            """, "year": ${m.groupValues[1]}"""
+        }
+        // Fix trailing commas before } or ]
+        s = Regex(""",\s*([}\]])""").replace(s, "$1")
+        return s
+    }
+
     private fun parseExtractionObject(obj: JSONObject): GeminiExtractionResult? {
         val title = obj.optString("title", "").trim()
-        if (title.isBlank()) return null
+        val orig = obj.optString("originalTitle", "").trim()
+            .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+        val finalTitle = title.ifBlank { orig.orEmpty() }
+        if (finalTitle.isBlank()) return null
 
-        val year = if (obj.has("year") && !obj.isNull("year")) {
-            when (val y = obj.opt("year")) {
-                is Number -> y.toInt().takeIf { it in 1880..2100 }
-                is String -> y.trim().toIntOrNull()?.takeIf { it in 1880..2100 }
-                else -> null
-            }
-        } else null
-
-        val type = obj.optString("type", "").trim().lowercase().takeIf { it == "movie" || it == "tv" }
-        return GeminiExtractionResult(title = title, year = year, type = type)
+        val year = parseSafeYear(obj)
+        val rawType = obj.optString("mediaType", "").ifBlank { obj.optString("type", "") }
+        val type = rawType.trim().lowercase().takeIf { it == "movie" || it == "tv" }
+        return GeminiExtractionResult(
+            title = finalTitle,
+            originalTitle = orig,
+            year = year,
+            type = type
+        )
     }
 
     private fun parseGeminiJsonObject(rawText: String): GeminiExtractionResult {
-        var cleaned = stripMarkdownCodeFence(rawText)
+        var cleaned = sanitizeMalformedJson(stripMarkdownCodeFence(rawText))
         val start = cleaned.indexOf('{')
         val end = cleaned.lastIndexOf('}')
         if (start >= 0 && end > start) {
             cleaned = cleaned.substring(start, end + 1)
         }
-        val obj = JSONObject(cleaned)
-        return parseExtractionObject(obj)
-            ?: throw IllegalStateException("Gemini не зміг визначити назву фільму на зображенні")
+        val parsedObj = runCatching { JSONObject(cleaned) }.getOrNull()
+        val fromObj = parsedObj?.let { parseExtractionObject(it) }
+        if (fromObj != null) return fromObj
+
+        // Regex fallback so malformed JSON never leaks raw JSONException / java.lang.Integer stack traces
+        val titleMatch = Regex(""""title"\s*:\s*"([^"]+)"""").find(cleaned)?.groupValues?.getOrNull(1)?.trim()
+        val origMatch = Regex(""""originalTitle"\s*:\s*"([^"]+)"""").find(cleaned)?.groupValues?.getOrNull(1)?.trim()
+        val yearMatch = Regex(""""year"\s*:\s*(\d{4})""").find(cleaned)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val typeMatch = Regex(""""(?:mediaType|type)"\s*:\s*"(movie|tv)"""").find(cleaned)?.groupValues?.getOrNull(1)
+        if (!titleMatch.isNullOrBlank()) {
+            return GeminiExtractionResult(
+                title = titleMatch,
+                originalTitle = origMatch?.takeIf { it.isNotBlank() },
+                year = yearMatch?.takeIf { it in 1880..2100 },
+                type = typeMatch
+            )
+        }
+        throw IllegalStateException("Не вдалося розпізнати фільм або серіал на зображенні")
     }
 
     private fun parseGeminiJsonArray(rawText: String): List<GeminiExtractionResult> {
-        val cleaned = stripMarkdownCodeFence(rawText)
+        val cleaned = sanitizeMalformedJson(stripMarkdownCodeFence(rawText))
         val arrStart = cleaned.indexOf('[')
         val arrEnd = cleaned.lastIndexOf(']')
 
         val items = mutableListOf<GeminiExtractionResult>()
         if (arrStart >= 0 && arrEnd > arrStart) {
-            val arr = JSONArray(cleaned.substring(arrStart, arrEnd + 1))
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                parseExtractionObject(obj)?.let { items.add(it) }
+            val arr = runCatching { JSONArray(cleaned.substring(arrStart, arrEnd + 1)) }.getOrNull()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    parseExtractionObject(obj)?.let { items.add(it) }
+                }
             }
         } else {
             val objStart = cleaned.indexOf('{')
             val objEnd = cleaned.lastIndexOf('}')
             if (objStart >= 0 && objEnd > objStart) {
-                val root = JSONObject(cleaned.substring(objStart, objEnd + 1))
-                val nested = root.optJSONArray("movies") ?: root.optJSONArray("items")
-                if (nested != null) {
-                    for (i in 0 until nested.length()) {
-                        val obj = nested.optJSONObject(i) ?: continue
-                        parseExtractionObject(obj)?.let { items.add(it) }
+                val root = runCatching { JSONObject(cleaned.substring(objStart, objEnd + 1)) }.getOrNull()
+                if (root != null) {
+                    val nested = root.optJSONArray("movies") ?: root.optJSONArray("items")
+                    if (nested != null) {
+                        for (i in 0 until nested.length()) {
+                            val obj = nested.optJSONObject(i) ?: continue
+                            parseExtractionObject(obj)?.let { items.add(it) }
+                        }
+                    } else {
+                        parseExtractionObject(root)?.let { items.add(it) }
                     }
-                } else {
-                    parseExtractionObject(root)?.let { items.add(it) }
                 }
             }
         }

@@ -564,6 +564,11 @@ class FirebaseManager(private val context: Context) {
         val customLists = (doc.get("customLists") as? List<*>)
             ?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } }
             ?: emptyList()
+        val vibeTags = (doc.get("vibeTags") as? List<*>)
+            ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotBlank() } }
+            ?.distinct()
+            ?.take(3)
+            ?: emptyList()
 
         val rawOverview = doc.getString("overview").orEmpty()
         val sanitizedOverview = if (Formatters.hasUkrainianOverview(rawOverview)) rawOverview else ""
@@ -603,7 +608,8 @@ class FirebaseManager(private val context: Context) {
             collectionId = doc.getLong("collectionId")?.toInt()?.takeIf { it > 0 },
             collectionName = doc.getString("collectionName")?.takeIf { it.isNotBlank() },
             theatricalReleaseDate = doc.getString("theatricalReleaseDate")?.takeIf { it.isNotBlank() },
-            digitalReleaseDate = doc.getString("digitalReleaseDate")?.takeIf { it.isNotBlank() }
+            digitalReleaseDate = doc.getString("digitalReleaseDate")?.takeIf { it.isNotBlank() },
+            vibeTags = vibeTags
         )
     }.getOrNull()
 
@@ -638,7 +644,8 @@ class FirebaseManager(private val context: Context) {
         "collectionId" to film.collectionId,
         "collectionName" to film.collectionName,
         "theatricalReleaseDate" to film.theatricalReleaseDate,
-        "digitalReleaseDate" to film.digitalReleaseDate
+        "digitalReleaseDate" to film.digitalReleaseDate,
+        "vibeTags" to film.vibeTags
     )
 
     private fun parseSharedListDocument(doc: DocumentSnapshot): CustomListEntity? {

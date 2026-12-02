@@ -40,9 +40,11 @@ import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.ThumbDownOffAlt
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -118,6 +120,7 @@ fun FilmDetailPagerScreen(
     val otherUsers by viewModel.otherRegisteredUsers.collectAsState()
     val usersByUid by viewModel.usersByUid.collectAsState()
     val hasGeminiKey by viewModel.hasGeminiKey.collectAsState()
+    val watchedCount by viewModel.watchedCount.collectAsState()
     val collectionDetailsMap by viewModel.collectionDetailsMap.collectAsState()
     val loadingCollectionIds by viewModel.loadingCollectionIds.collectAsState()
     val inlineImdbState by viewModel.inlineImdbState.collectAsState()
@@ -193,6 +196,11 @@ fun FilmDetailPagerScreen(
                     viewModel.loadCollectionDetails(collectionId)
                 }
             }
+            LaunchedEffect(film.id, isInLibrary, hasGeminiKey) {
+                if (isInLibrary && film.vibeTags.isEmpty() && hasGeminiKey) {
+                    viewModel.ensureVibeTags(film)
+                }
+            }
             FilmDetailPage(
                 film = film,
                 resolvedAuthorName = resolvedAuthorName,
@@ -200,6 +208,7 @@ fun FilmDetailPagerScreen(
                 availableCustomLists = customLists.map { it.name },
                 otherUsers = otherUsers,
                 hasGeminiKey = hasGeminiKey,
+                watchedCount = watchedCount,
                 collectionDetails = collectionId?.let { collectionDetailsMap[it] },
                 isLoadingCollection = collectionId != null && loadingCollectionIds.contains(collectionId),
                 personalFilmsById = filmsById.filterValues { it.isPersonal },
@@ -267,6 +276,7 @@ fun FilmDetailPagerScreen(
                 onSearchStreaming = { uk, orig, yr ->
                     viewModel.searchStreamingLinks(uk, orig, yr)
                 },
+                onFetchAntiRecommendations = { viewModel.fetchAntiRecommendations(film) },
                 onDelete = { viewModel.deleteFilm(film) }
             )
         }
@@ -316,6 +326,7 @@ private fun FilmDetailPage(
     availableCustomLists: List<String>,
     otherUsers: List<AppUser>,
     hasGeminiKey: Boolean,
+    watchedCount: Int,
     collectionDetails: TmdbCollectionDetails?,
     isLoadingCollection: Boolean,
     personalFilmsById: Map<String, FilmEntity>,
@@ -334,6 +345,7 @@ private fun FilmDetailPage(
     onAddCollectionPart: (TmdbSearchResult) -> Unit,
     showWhereToWatchButton: Boolean,
     onSearchStreaming: suspend (titleUk: String, originalTitle: String?, year: Int?) -> List<StreamingSearchResult>,
+    onFetchAntiRecommendations: suspend () -> Result<List<String>>,
     onDelete: () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
@@ -351,6 +363,10 @@ private fun FilmDetailPage(
     var isTranslating by remember(film.id) { mutableStateOf(false) }
     var showFullscreenPoster by remember(film.id) { mutableStateOf(false) }
     var showWhereToWatch by remember(film.id) { mutableStateOf(false) }
+    var showAntiRecDialog by remember(film.id) { mutableStateOf(false) }
+    var isLoadingAntiRec by remember(film.id) { mutableStateOf(false) }
+    var antiRecReasons by remember(film.id) { mutableStateOf<List<String>?>(null) }
+    var antiRecError by remember(film.id) { mutableStateOf<String?>(null) }
 
     val listsModified = draftLists != film.customLists.toSet()
 
@@ -460,7 +476,7 @@ private fun FilmDetailPage(
                     }
                 }
 
-                if (film.genres.isNotEmpty()) {
+                if (film.genres.isNotEmpty() || film.vibeTags.isNotEmpty()) {
                     Spacer(Modifier.height(2.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -471,6 +487,37 @@ private fun FilmDetailPage(
                                 genre = genre,
                                 onClick = { onGenreClick(genre) }
                             )
+                        }
+                        film.vibeTags.forEach { vibeTag ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                                ),
+                                tonalElevation = 0.dp,
+                                shadowElevation = 0.dp
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = vibeTag,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -884,33 +931,58 @@ private fun FilmDetailPage(
             }
         }
 
-        // 4.5. Franchise Collection Section: «Частини серії (переглянуто X з Y)»
-        if (film.collectionId != null) {
+        // 4.5. Franchise Watch Order Section: «Порядок перегляду» (strictly hidden for standalone titles)
+        val collectionParts = collectionDetails?.parts.orEmpty()
+        val showWatchOrderCard = film.collectionId != null && (isLoadingCollection || collectionParts.size > 1)
+        if (showWatchOrderCard) {
             Spacer(Modifier.height(14.dp))
-            val parts = collectionDetails?.parts.orEmpty()
+            val parts = collectionParts
             val totalParts = parts.size
             val watchedParts = parts.count { part -> personalFilmsById[part.compositeId]?.isWatched == true }
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val headerText = if (totalParts > 0) {
-                        "Частини серії (переглянуто $watchedParts з $totalParts)"
-                    } else {
-                        film.collectionName ?: "Частини серії"
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Порядок перегляду",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            val subtitleText = buildString {
+                                film.collectionName?.takeIf { it.isNotBlank() }?.let {
+                                    append(it)
+                                    if (totalParts > 0) append(" · ")
+                                }
+                                if (totalParts > 0) {
+                                    append("переглянуто $watchedParts з $totalParts")
+                                }
+                            }
+                            if (subtitleText.isNotBlank()) {
+                                Text(
+                                    text = subtitleText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
-                    Text(
-                        text = headerText,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
 
                     if (isLoadingCollection && parts.isEmpty()) {
                         Row(
@@ -942,6 +1014,23 @@ private fun FilmDetailPage(
                                     .padding(vertical = 4.dp, horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (isCurrent) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    tonalElevation = 0.dp,
+                                    shadowElevation = 0.dp
+                                ) {
+                                    Text(
+                                        text = "#${idx + 1}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isCurrent) MaterialTheme.colorScheme.onPrimary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
                                 PosterImage(
                                     posterUrl = part.posterUrl,
                                     title = part.title,
@@ -950,15 +1039,37 @@ private fun FilmDetailPage(
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = part.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isCurrent) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = part.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isCurrent) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (isCurrent) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = MaterialTheme.colorScheme.primaryContainer,
+                                                tonalElevation = 0.dp,
+                                                shadowElevation = 0.dp
+                                            ) {
+                                                Text(
+                                                    text = "Поточний",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1016,6 +1127,8 @@ private fun FilmDetailPage(
             }
         }
 
+        val showAntiRecButton = watchedCount >= 15 && hasGeminiKey
+
         if (isInLibrary) {
             Spacer(Modifier.height(20.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1025,7 +1138,7 @@ private fun FilmDetailPage(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 24.dp),
+                    .padding(bottom = if (showAntiRecButton) 12.dp else 24.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1049,8 +1162,164 @@ private fun FilmDetailPage(
                     )
                 }
             }
-        } else {
+        } else if (!showAntiRecButton) {
             Spacer(Modifier.height(24.dp))
+        } else {
+            Spacer(Modifier.height(18.dp))
+        }
+
+        // 6. Anti-Recommendations («Не рекомендую») — strictly shown only when >= 15 watched & Gemini key configured
+        if (showAntiRecButton) {
+            val antiShape = RoundedCornerShape(12.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = antiShape,
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier
+                        .clip(antiShape)
+                        .clickable {
+                            showAntiRecDialog = true
+                            if (antiRecReasons == null && !isLoadingAntiRec) {
+                                isLoadingAntiRec = true
+                                antiRecError = null
+                                scope.launch {
+                                    onFetchAntiRecommendations().fold(
+                                        onSuccess = { reasons ->
+                                            antiRecReasons = reasons
+                                            isLoadingAntiRec = false
+                                        },
+                                        onFailure = { err ->
+                                            antiRecError = err.message ?: "Не вдалося отримати аналіз Gemini"
+                                            isLoadingAntiRec = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ThumbDownOffAlt,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Не рекомендую",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Anti-Recommendations Dialog («Чому може не підійти»)
+    if (showAntiRecDialog) {
+        Dialog(onDismissRequest = { showAntiRecDialog = false }) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ThumbDownOffAlt,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "Чому може не підійти",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    when {
+                        isLoadingAntiRec -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Text(
+                                    text = "Gemini аналізує ваш смак…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        !antiRecError.isNullOrBlank() -> {
+                            Text(
+                                text = antiRecError!!,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+
+                        !antiRecReasons.isNullOrEmpty() -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                antiRecReasons!!.forEach { reason ->
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Text(
+                                            text = "•",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                        Text(
+                                            text = reason,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(onClick = { showAntiRecDialog = false }) {
+                            Text("Закрити")
+                        }
+                    }
+                }
+            }
         }
     }
 

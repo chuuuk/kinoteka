@@ -3,6 +3,7 @@ package ua.kinoteka.app.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -24,6 +25,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -46,9 +49,7 @@ import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -67,7 +68,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -75,25 +78,31 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import ua.kinoteka.app.data.model.BuiltInTabs
 import ua.kinoteka.app.ui.viewmodel.LibraryTab
 import kotlin.math.abs
 
 /**
- * Horizontal tabs row with conflict-free Telegram-style long-press reordering & tab actions:
- * - Tap selects the tab; normal horizontal swipes scroll the LazyRow smoothly.
- * - Long-pressing ANY tab chip immediately locks LazyRow scrolling (`userScrollEnabled = draggedTabId == null`)
- *   and initiates smooth horizontal drag-and-drop reordering across all tabs (built-in + custom/shared).
- * - Releasing a long-press without horizontal movement opens the tab actions DropdownMenu
- *   («Зробити головною», «Перейменувати», «Спільний доступ», «Видалити вкладку») — NEVER triggers
- *   movie multi-select mode.
- * - While dragging near left/right boundaries (accounting for the pinned '+' and AI buttons),
- *   a smooth frame loop auto-scrolls the LazyRow and compensates `dragOffsetX` so the dragged chip
- *   stays locked under the user's finger without jumping or snapping back.
+ * Horizontal tabs row holding ONLY tabs + pinned '+' button (Gemini ✨ moved inside search capsule).
+ * - Long-pressing any tab locks LazyRow scrolling and initiates smooth drag-and-drop with:
+ *   - 55% neighbor width crossing threshold + `dragOffsetX` compensation (prevents chain-reaction swaps)
+ *   - Immediate `rowState.requestScrollToItem` anchor lock on swap (prevents sideways jump)
+ *   - Elevated visual feedback (`zIndex = 1f`, `scale = 1.04f`, `1.5.dp` `primary` border)
+ * - Stationary long-press opens a custom `Popup` context menu anchored below the tab with guaranteed
+ *   `16.dp` safe horizontal screen-edge margins and smooth `MutableTransitionState` scale+fade animations,
+ *   including tab-specific Gemini actions (`✨ Наповнити` + `✨ Автосортувати` on `Подивитись`,
+ *   `✨ Наповнити` on custom tabs).
  */
 @Composable
 fun ReorderableTabRow(
@@ -111,10 +120,9 @@ fun ReorderableTabRow(
     onShareCustomTab: (LibraryTab) -> Unit,
     onDeleteTab: (LibraryTab) -> Unit,
     onAddTabClick: () -> Unit,
-    showGeminiButton: Boolean = false,
-    onGeminiFillClick: () -> Unit = {},
-    onGeminiAutoSortClick: () -> Unit = {},
-    onGeminiRecommendationsClick: () -> Unit = {},
+    showGeminiActionsInMenu: Boolean = true,
+    onGeminiFillTab: (LibraryTab) -> Unit = {},
+    onGeminiAutoSortWatchlist: () -> Unit = {},
     rowState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
@@ -137,9 +145,11 @@ fun ReorderableTabRow(
     val colorSpec = remember { tween<Color>(durationMillis = 180, easing = FastOutSlowInEasing) }
     val itemPlacementSpec = remember { tween<IntOffset>(durationMillis = 220, easing = FastOutSlowInEasing) }
     val itemSpacingPx = with(density) { 8.dp.toPx() }
-    val trailingReserveDp = if (showGeminiButton) 120.dp else 74.dp
+    val trailingReserveDp = 74.dp
     val pinnedRightReservePx = with(density) { trailingReserveDp.toPx() }
     val edgeAutoScrollZonePx = with(density) { 36.dp.toPx() }
+    val popupEdgeMarginPx = with(density) { 16.dp.roundToPx() }
+    val popupVerticalGapPx = with(density) { 6.dp.roundToPx() }
 
     fun trySwapDraggedTab(activeId: String) {
         val currentList = latestTabs
@@ -150,12 +160,15 @@ fun ReorderableTabRow(
         val curInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == activeId } ?: return
         val draggedCenter = curInfo.offset + curInfo.size / 2f + dragOffsetX
 
-        // Swap with right neighbor when crossing its midpoint
-        if (curIdx < currentList.lastIndex) {
+        // Swap with right neighbor only after crossing >= 55% of neighbor's width (prevents chain-reaction swaps)
+        if (curIdx < currentList.lastIndex && dragOffsetX > 0f) {
             val rightTab = currentList[curIdx + 1]
             val rightInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == rightTab.id }
-            if (rightInfo != null && draggedCenter > rightInfo.offset + rightInfo.size / 2f) {
+            if (rightInfo != null && draggedCenter >= rightInfo.offset + rightInfo.size * 0.55f) {
+                val anchorIndex = rowState.firstVisibleItemIndex
+                val anchorOffset = rowState.firstVisibleItemScrollOffset
                 latestOnMoveTab(curIdx, curIdx + 1)
+                rowState.requestScrollToItem(anchorIndex, anchorOffset)
                 dragOffsetX -= (rightInfo.size + itemSpacingPx)
                 didReorderCurrentDrag = true
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -163,12 +176,15 @@ fun ReorderableTabRow(
             }
         }
 
-        // Swap with left neighbor when crossing its midpoint
-        if (curIdx > 0) {
+        // Swap with left neighbor only after crossing >= 55% of neighbor's width from right edge (<= 45% mark)
+        if (curIdx > 0 && dragOffsetX < 0f) {
             val leftTab = currentList[curIdx - 1]
             val leftInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == leftTab.id }
-            if (leftInfo != null && draggedCenter < leftInfo.offset + leftInfo.size / 2f) {
+            if (leftInfo != null && draggedCenter <= leftInfo.offset + leftInfo.size * 0.45f) {
+                val anchorIndex = rowState.firstVisibleItemIndex
+                val anchorOffset = rowState.firstVisibleItemScrollOffset
                 latestOnMoveTab(curIdx, curIdx - 1)
+                rowState.requestScrollToItem(anchorIndex, anchorOffset)
                 dragOffsetX += (leftInfo.size + itemSpacingPx)
                 didReorderCurrentDrag = true
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -177,7 +193,6 @@ fun ReorderableTabRow(
     }
 
     // Smooth continuous edge auto-scroll while dragging near left or right boundary
-    // (accounting for the trailing '+' and AI buttons so the dragged tab never gets blocked or resets)
     LaunchedEffect(draggedTabId, pinnedRightReservePx) {
         val activeId = draggedTabId ?: return@LaunchedEffect
         while (isActive && draggedTabId == activeId) {
@@ -204,7 +219,6 @@ fun ReorderableTabRow(
                 if (scrollDelta != 0f) {
                     val consumed = rowState.scrollBy(scrollDelta)
                     if (consumed != 0f) {
-                        // Keep the dragged chip locked under the user's finger as items scroll underneath
                         dragOffsetX += consumed
                         trySwapDraggedTab(activeId)
                     }
@@ -244,8 +258,7 @@ fun ReorderableTabRow(
         }
     }
 
-    // Only auto-scroll the horizontal tab bar when the active selectedTabId actually changes
-    // (never reset scroll position when opening/closing tab menus, dialogs, or renaming/sharing tabs)
+    // Only auto-scroll horizontal tab bar when active selectedTabId actually changes
     var lastScrolledTabId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(selectedTabId) {
         if (draggedTabId != null) return@LaunchedEffect
@@ -331,6 +344,11 @@ fun ReorderableTabRow(
                     label = "tabCount"
                 )
 
+                val menuTransitionState = remember(tab.id) { MutableTransitionState(false) }
+                LaunchedEffect(menuOpenTabId == tab.id) {
+                    menuTransitionState.targetState = (menuOpenTabId == tab.id)
+                }
+
                 Box(
                     modifier = Modifier
                         .zIndex(if (isDragging) 1f else 0f)
@@ -370,7 +388,6 @@ fun ReorderableTabRow(
                                     val down = awaitFirstDown(requireUnconsumed = false)
                                     val longPress = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
 
-                                    // Long-press confirmed: lock LazyRow scroll and begin tab drag-and-drop
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     menuOpenTabId = null
                                     draggedTabId = tab.id
@@ -415,7 +432,6 @@ fun ReorderableTabRow(
 
                                         if (completedNormally) {
                                             if (!didReorder && totalMovedPx < tapSlopPx) {
-                                                // Stationary long-press without dragging -> open tab actions menu
                                                 latestOnDragCancel(false)
                                                 menuOpenTabId = tab.id
                                             } else {
@@ -474,148 +490,149 @@ fun ReorderableTabRow(
                         }
                     }
 
-                    // Anchored rounded popup bubble (20dp corners) on stationary long-press
-                    DropdownMenu(
-                        expanded = menuOpenTabId == tab.id,
-                        onDismissRequest = { menuOpenTabId = null },
-                        shape = RoundedCornerShape(20.dp),
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shadowElevation = 6.dp
-                    ) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "Редагувати",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Edit,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            },
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                            onClick = {
-                                menuOpenTabId = null
-                                onEditTab(tab)
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = if (tab.isMain) "Головна вкладка" else "Зробити головною",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (tab.isMain) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurface
-                                )
-                            },
-                            enabled = !tab.isMain,
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Home,
-                                    contentDescription = null,
-                                    tint = if (tab.isMain) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            },
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                            onClick = {
-                                menuOpenTabId = null
-                                onSetMainTab(tab)
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "Перейменувати",
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.Edit,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            },
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                            onClick = {
-                                menuOpenTabId = null
-                                onRenameTab(tab)
-                            }
-                        )
-                        if (!tab.isBuiltIn) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "Спільний доступ",
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Group,
-                                        contentDescription = null,
-                                        tint = if (tab.isShared) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                                onClick = {
-                                    menuOpenTabId = null
-                                    onShareCustomTab(tab)
-                                }
+                    // Custom Popup context menu with guaranteed 16.dp horizontal screen-edge margins & smooth scale+fade animation
+                    if (menuTransitionState.currentState || menuTransitionState.targetState) {
+                        val positionProvider = remember(popupEdgeMarginPx, popupVerticalGapPx) {
+                            SafeEdgeTabMenuPositionProvider(
+                                edgeMarginPx = popupEdgeMarginPx,
+                                verticalGapPx = popupVerticalGapPx
                             )
                         }
-                        if (tabs.size > 1) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "Видалити вкладку",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Delete,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                                onClick = {
-                                    menuOpenTabId = null
-                                    onDeleteTab(tab)
+                        Popup(
+                            popupPositionProvider = positionProvider,
+                            onDismissRequest = { menuOpenTabId = null },
+                            properties = PopupProperties(focusable = true)
+                        ) {
+                            AnimatedVisibility(
+                                visibleState = menuTransitionState,
+                                enter = fadeIn(tween(180, easing = FastOutSlowInEasing)) + scaleIn(
+                                    animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                    initialScale = 0.92f,
+                                    transformOrigin = TransformOrigin(0.2f, 0f)
+                                ),
+                                exit = fadeOut(tween(140, easing = FastOutSlowInEasing)) + scaleOut(
+                                    animationSpec = tween(140, easing = FastOutSlowInEasing),
+                                    targetScale = 0.92f,
+                                    transformOrigin = TransformOrigin(0.2f, 0f)
+                                )
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    tonalElevation = 0.dp,
+                                    shadowElevation = 0.dp,
+                                    modifier = Modifier.widthIn(min = 216.dp, max = 264.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(vertical = 6.dp)
+                                    ) {
+                                        val isWatchlist = tab.id == BuiltInTabs.WATCHLIST_ID
+                                        val showFill = showGeminiActionsInMenu && (isWatchlist || !tab.isBuiltIn)
+                                        val showAutoSort = showGeminiActionsInMenu && isWatchlist
+
+                                        if (showFill) {
+                                            TabContextMenuRow(
+                                                label = "Наповнити",
+                                                icon = Icons.Rounded.AutoAwesome,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                emphasized = true,
+                                                onClick = {
+                                                    menuOpenTabId = null
+                                                    onGeminiFillTab(tab)
+                                                }
+                                            )
+                                        }
+                                        if (showAutoSort) {
+                                            TabContextMenuRow(
+                                                label = "Автосортувати",
+                                                icon = Icons.Rounded.AutoFixHigh,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                emphasized = true,
+                                                onClick = {
+                                                    menuOpenTabId = null
+                                                    onGeminiAutoSortWatchlist()
+                                                }
+                                            )
+                                        }
+                                        if (showFill || showAutoSort) {
+                                            HorizontalDivider(
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                                modifier = Modifier.padding(vertical = 4.dp)
+                                            )
+                                        }
+
+                                        TabContextMenuRow(
+                                            label = "Редагувати",
+                                            icon = Icons.Rounded.Edit,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            onClick = {
+                                                menuOpenTabId = null
+                                                onEditTab(tab)
+                                            }
+                                        )
+                                        TabContextMenuRow(
+                                            label = if (tab.isMain) "Головна вкладка" else "Зробити головною",
+                                            icon = Icons.Rounded.Home,
+                                            tint = if (tab.isMain) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            enabled = !tab.isMain,
+                                            textColor = if (tab.isMain) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurface,
+                                            onClick = {
+                                                menuOpenTabId = null
+                                                onSetMainTab(tab)
+                                            }
+                                        )
+                                        TabContextMenuRow(
+                                            label = "Перейменувати",
+                                            icon = Icons.Outlined.Edit,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            onClick = {
+                                                menuOpenTabId = null
+                                                onRenameTab(tab)
+                                            }
+                                        )
+                                        if (!tab.isBuiltIn) {
+                                            TabContextMenuRow(
+                                                label = "Спільний доступ",
+                                                icon = Icons.Rounded.Group,
+                                                tint = if (tab.isShared) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                onClick = {
+                                                    menuOpenTabId = null
+                                                    onShareCustomTab(tab)
+                                                }
+                                            )
+                                        }
+                                        if (tabs.size > 1) {
+                                            TabContextMenuRow(
+                                                label = "Видалити вкладку",
+                                                icon = Icons.Outlined.Delete,
+                                                tint = MaterialTheme.colorScheme.error,
+                                                textColor = MaterialTheme.colorScheme.error,
+                                                onClick = {
+                                                    menuOpenTabId = null
+                                                    onDeleteTab(tab)
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
-                            )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Pinned right-edge '+' and optional '✨' Gemini button with smooth horizontal gradient fade
+        // Pinned right-edge '+' button ONLY (Gemini ✨ lives inside search bar capsule)
         val addInteractionSource = remember { MutableInteractionSource() }
         val addPressed by addInteractionSource.collectIsPressedAsState()
         val addScale by animateFloatAsState(
             targetValue = if (addPressed) 0.96f else 1f,
             animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
             label = "addTabScale"
-        )
-        val geminiInteractionSource = remember { MutableInteractionSource() }
-        val geminiPressed by geminiInteractionSource.collectIsPressedAsState()
-        val geminiScale by animateFloatAsState(
-            targetValue = if (geminiPressed) 0.96f else 1f,
-            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-            label = "geminiTabScale"
         )
         Row(
             modifier = Modifier
@@ -633,12 +650,11 @@ fun ReorderableTabRow(
                         )
                     )
             )
-            Row(
+            Box(
                 modifier = Modifier
                     .background(headerSurfaceColor)
                     .padding(end = 14.dp, top = 2.dp, bottom = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                contentAlignment = Alignment.Center
             ) {
                 Surface(
                     shape = tabShape,
@@ -668,124 +684,66 @@ fun ReorderableTabRow(
                         )
                     }
                 }
-
-                AnimatedVisibility(
-                    visible = showGeminiButton,
-                    enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
-                        scaleIn(initialScale = 0.8f, animationSpec = tween(200, easing = FastOutSlowInEasing)),
-                    exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
-                        scaleOut(targetScale = 0.8f, animationSpec = tween(160, easing = FastOutSlowInEasing))
-                ) {
-                    var geminiMenuExpanded by remember { mutableStateOf(false) }
-                    Box {
-                        Surface(
-                            shape = tabShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .graphicsLayer {
-                                    scaleX = geminiScale
-                                    scaleY = geminiScale
-                                }
-                                .clip(tabShape)
-                                .clickable(
-                                    interactionSource = geminiInteractionSource,
-                                    indication = LocalIndication.current,
-                                    onClick = { geminiMenuExpanded = true }
-                                )
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = "Помічник Gemini",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-
-                        DropdownMenu(
-                            expanded = geminiMenuExpanded,
-                            onDismissRequest = { geminiMenuExpanded = false },
-                            shape = RoundedCornerShape(16.dp),
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            tonalElevation = 0.dp,
-                            shadowElevation = 0.dp,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                        ) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "Наповнити",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                                onClick = {
-                                    geminiMenuExpanded = false
-                                    onGeminiFillClick()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "Автосортування",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoFixHigh,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                                onClick = {
-                                    geminiMenuExpanded = false
-                                    onGeminiAutoSortClick()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "Рекомендації",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                                onClick = {
-                                    geminiMenuExpanded = false
-                                    onGeminiRecommendationsClick()
-                                }
-                            )
-                        }
-                    }
-                }
             }
         }
+    }
+}
+
+private class SafeEdgeTabMenuPositionProvider(
+    private val edgeMarginPx: Int,
+    private val verticalGapPx: Int
+) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize
+    ): IntOffset {
+        val maxX = (windowSize.width - popupContentSize.width - edgeMarginPx).coerceAtLeast(edgeMarginPx)
+        val x = anchorBounds.left.coerceIn(edgeMarginPx, maxX)
+        val belowY = anchorBounds.bottom + verticalGapPx
+        val maxY = (windowSize.height - popupContentSize.height - edgeMarginPx).coerceAtLeast(edgeMarginPx)
+        val y = if (belowY <= maxY) {
+            belowY
+        } else {
+            (anchorBounds.top - popupContentSize.height - verticalGapPx).coerceAtLeast(edgeMarginPx)
+        }
+        return IntOffset(x, y)
+    }
+}
+
+@Composable
+private fun TabContextMenuRow(
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+    enabled: Boolean = true,
+    emphasized: Boolean = false,
+    textColor: Color = MaterialTheme.colorScheme.onSurface,
+    onClick: () -> Unit
+) {
+    val rowShape = RoundedCornerShape(10.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp)
+            .clip(rowShape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Normal,
+            color = textColor
+        )
     }
 }

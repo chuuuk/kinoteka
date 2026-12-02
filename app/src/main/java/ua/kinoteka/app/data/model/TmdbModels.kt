@@ -120,6 +120,7 @@ data class TmdbDiscoverQuery(
 
 data class GeminiExtractionResult(
     val title: String,
+    val originalTitle: String? = null,
     val year: Int? = null,
     val type: String? = null // "movie" or "tv" or null
 )
@@ -154,11 +155,6 @@ data class GeminiFillSummary(
     val notFoundTitles: List<String>
 )
 
-enum class RecommendationSourceMode {
-    LIBRARY_ONLY,
-    LIBRARY_AND_WEB
-}
-
 data class GeminiRecommendationItem(
     val libraryId: String? = null,
     val title: String,
@@ -171,4 +167,37 @@ data class GeminiRecommendationItem(
     val stableKey: String
         get() = libraryId?.takeIf { it.isNotBlank() }
             ?: "${mediaType}_${title.trim().lowercase()}_${year ?: 0}"
+}
+
+data class UnifiedRecommendationsRaw(
+    val fromLibrary: List<GeminiRecommendationItem> = emptyList(),
+    val fromImdb: List<GeminiRecommendationItem> = emptyList()
+)
+
+data class ResolvedExternalRecommendation(
+    val item: GeminiRecommendationItem,
+    val tmdb: TmdbSearchResult
+)
+
+data class UnifiedRecommendationsResolved(
+    val fromLibrary: List<GeminiRecommendationItem> = emptyList(),
+    val fromImdb: List<ResolvedExternalRecommendation> = emptyList()
+)
+
+data class PlotSearchMatch(
+    val title: String,
+    val originalTitle: String? = null,
+    val year: Int? = null,
+    val mediaType: String = "movie",
+    val matchReason: String = ""
+)
+
+data class ResolvedPlotMatch(
+    val match: PlotSearchMatch,
+    val libraryFilmId: String? = null,
+    val tmdbResult: TmdbSearchResult? = null
+) {
+    val stableKey: String
+        get() = libraryFilmId ?: tmdbResult?.compositeId
+            ?: "${match.mediaType}_${match.title.trim().lowercase()}_${match.year ?: 0}"
 }

@@ -6,6 +6,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,12 +35,14 @@ import ua.kinoteka.app.data.model.GeminiExtractionResult
 import ua.kinoteka.app.data.model.GeminiFillSummary
 import ua.kinoteka.app.data.model.GeminiRecommendationItem
 import ua.kinoteka.app.data.model.MediaCategory
-import ua.kinoteka.app.data.model.RecommendationSourceMode
+import ua.kinoteka.app.data.model.ResolvedExternalRecommendation
+import ua.kinoteka.app.data.model.ResolvedPlotMatch
 import ua.kinoteka.app.data.model.TmdbCollectionDetails
 import ua.kinoteka.app.data.model.TmdbCollectionSearchResult
 import ua.kinoteka.app.data.model.TmdbDetailedItem
 import ua.kinoteka.app.data.model.TmdbDiscoverQuery
 import ua.kinoteka.app.data.model.TmdbSearchResult
+import ua.kinoteka.app.data.model.UnifiedRecommendationsResolved
 import ua.kinoteka.app.data.preferences.PreferencesRepository
 import ua.kinoteka.app.data.preferences.UserPreferences
 import okhttp3.OkHttpClient
@@ -92,6 +97,8 @@ class KinotekaRepository(
     private var sharedListsCache: Map<String, CustomListEntity> = emptyMap()
     private var hasReceivedPersonalServerSnap = false
     private val collectionDetailsCache = ConcurrentHashMap<Int, TmdbCollectionDetails>()
+    private val vibeTagsInFlight = ConcurrentHashMap<String, Boolean>()
+    private val antiRecsCache = ConcurrentHashMap<String, List<String>>()
     private var collectionBackfillStarted = false
     @Volatile
     private var lastLocalTabOrderSaveAtMs: Long = 0L
@@ -1752,60 +1759,165 @@ class KinotekaRepository(
     }
 
     /**
-     * Gemini AI Recommendations — Mode 3 (Рекомендації):
-     * Recommends 5–8 items from the user's library (LIBRARY_ONLY) or hybrid library + Google Search
-     * (LIBRARY_AND_WEB) with live temporal context.
+     * Unified Gemini AI Recommendations: returns `{ fromLibrary, fromImdb }` using `gemini-2.5-flash`
+     * (zero `google_search` grounding -> no HTTP 429 grounding errors), resolves `fromImdb` in parallel
+     * via TMDB and excludes items already saved in the user's personal library.
      */
-    suspend fun getGeminiRecommendations(
+    suspend fun getUnifiedGeminiRecommendations(
         userPrompt: String,
-        films: List<FilmEntity>,
-        sourceMode: RecommendationSourceMode
-    ): Result<List<GeminiRecommendationItem>> {
+        films: List<FilmEntity>
+    ): Result<UnifiedRecommendationsResolved> = runCatching {
         val temporalContext = RecommendationChipProvider.buildTemporalContext()
-        return geminiApi.generateRecommendations(
+        val raw = geminiApi.generateUnifiedRecommendations(
             userPrompt = userPrompt,
             films = films,
-            sourceMode = sourceMode,
             temporalContext = temporalContext,
             apiKey = effectiveGeminiKey()
+        ).getOrThrow()
+
+        val personalFilms = films.filter { it.isPersonal }
+        val libCompositeIds = personalFilms.map { it.id }.toSet()
+        val libTmdbTyped = personalFilms.map { "${it.mediaType.lowercase()}_${it.tmdbId}" }.toSet()
+        val tmdbKey = effectiveTmdbKey()
+
+        val resolvedImdb = if (raw.fromImdb.isNotEmpty() && tmdbKey.isNotBlank()) {
+            coroutineScope {
+                raw.fromImdb.map { rec ->
+                    async {
+                        val queryStr = rec.originalTitle?.takeIf { it.isNotBlank() } ?: rec.title
+                        val matches = runCatching {
+                            val typed = tmdbApi.searchTyped(queryStr, rec.mediaType, rec.year, tmdbKey)
+                            typed.ifEmpty { tmdbApi.searchMulti(queryStr, tmdbKey, yearHint = rec.year) }
+                        }.getOrDefault(emptyList()).ifEmpty {
+                            runCatching { tmdbApi.searchMulti(rec.title, tmdbKey, yearHint = rec.year) }
+                                .getOrDefault(emptyList())
+                        }
+                        val best = matches.firstOrNull {
+                            it.mediaType.equals(rec.mediaType, ignoreCase = true) && (rec.year == null || it.year == rec.year)
+                        } ?: matches.firstOrNull { rec.year != null && it.year == rec.year }
+                            ?: matches.firstOrNull()
+                        if (best != null &&
+                            !libCompositeIds.contains(best.compositeId) &&
+                            !libTmdbTyped.contains(best.compositeId.lowercase())
+                        ) {
+                            ResolvedExternalRecommendation(item = rec, tmdb = best)
+                        } else {
+                            null
+                        }
+                    }
+                }.awaitAll().filterNotNull().distinctBy { it.tmdb.compositeId }
+            }
+        } else {
+            emptyList()
+        }
+
+        UnifiedRecommendationsResolved(
+            fromLibrary = raw.fromLibrary,
+            fromImdb = resolvedImdb
         )
     }
 
     /**
-     * Resolves an external Gemini recommendation on TMDB (preferring originalTitle + year + mediaType)
-     * and adds it to the user's library in one tap.
+     * Search by Plot / Scene Description («✨ Знайти за сюжетом»):
+     * Identifies top 1–3 titles via Gemini and resolves them in parallel against local library & TMDB.
      */
-    suspend fun addRecommendedItemFromTmdb(
-        item: GeminiRecommendationItem,
-        customLists: List<String> = emptyList()
-    ): Result<FilmEntity> = runCatching {
+    suspend fun searchByPlotWithGemini(
+        plotQuery: String,
+        films: List<FilmEntity>
+    ): Result<List<ResolvedPlotMatch>> = runCatching {
+        val matches = geminiApi.searchByPlotDescription(
+            plotDescription = plotQuery,
+            apiKey = effectiveGeminiKey()
+        ).getOrThrow()
+        if (matches.isEmpty()) return@runCatching emptyList()
+
+        val personalById = films.filter { it.isPersonal }.associateBy { it.id }
         val tmdbKey = effectiveTmdbKey()
-        val searchQuery = item.originalTitle?.takeIf { it.isNotBlank() } ?: item.title
-        val matches = runCatching {
-            val typed = tmdbApi.searchTyped(searchQuery, item.mediaType, item.year, tmdbKey)
-            typed.ifEmpty { tmdbApi.searchMulti(searchQuery, tmdbKey, yearHint = item.year) }
-        }.getOrDefault(emptyList()).ifEmpty {
-            tmdbApi.searchMulti(item.title, tmdbKey, yearHint = item.year)
-        }
 
-        val best = matches.firstOrNull {
-            it.mediaType.equals(item.mediaType, ignoreCase = true) && (item.year == null || it.year == item.year)
-        } ?: matches.firstOrNull { item.year != null && it.year == item.year }
-            ?: matches.firstOrNull()
-            ?: throw IllegalStateException("Не вдалося знайти «${item.title}» в IMDb")
+        coroutineScope {
+            matches.map { match ->
+                async {
+                    val primaryQ = match.originalTitle?.takeIf { it.isNotBlank() } ?: match.title
+                    val tmdbHits = if (tmdbKey.isNotBlank()) {
+                        runCatching {
+                            val typed = tmdbApi.searchTyped(primaryQ, match.mediaType, match.year, tmdbKey)
+                            typed.ifEmpty { tmdbApi.searchMulti(primaryQ, tmdbKey, yearHint = match.year) }
+                        }.getOrDefault(emptyList()).ifEmpty {
+                            runCatching { tmdbApi.searchMulti(match.title, tmdbKey, yearHint = match.year) }
+                                .getOrDefault(emptyList())
+                        }
+                    } else emptyList()
 
-        val existing = filmDao.getById(best.compositeId)
-        if (existing != null && existing.isPersonal) {
-            existing
-        } else {
-            addFilmFromTmdb(
-                tmdbId = best.tmdbId,
-                mediaType = best.mediaType,
-                isWatched = false,
-                isRewatch = false,
-                customLists = customLists
-            ).getOrThrow()
+                    val bestTmdb = tmdbHits.firstOrNull {
+                        it.mediaType.equals(match.mediaType, ignoreCase = true) && (match.year == null || it.year == match.year)
+                    } ?: tmdbHits.firstOrNull { match.year != null && it.year == match.year }
+                        ?: tmdbHits.firstOrNull()
+
+                    val savedFilm = bestTmdb?.let { personalById[it.compositeId] }
+                        ?: personalById.values.firstOrNull { f ->
+                            f.titleUk.equals(match.title, ignoreCase = true) ||
+                                (match.originalTitle != null && f.originalTitle.equals(match.originalTitle, ignoreCase = true))
+                        }
+
+                    ResolvedPlotMatch(
+                        match = match,
+                        libraryFilmId = savedFilm?.id,
+                        tmdbResult = bestTmdb
+                    )
+                }
+            }.awaitAll().distinctBy { it.stableKey }
         }
+    }
+
+    /**
+     * Generates and persists 2–3 short Ukrainian Vibe Tags once per saved film when Gemini key is configured.
+     */
+    suspend fun ensureVibeTagsForFilm(film: FilmEntity): List<String> {
+        if (!film.isPersonal || film.vibeTags.isNotEmpty()) return film.vibeTags
+        val geminiKey = effectiveGeminiKey()
+        if (geminiKey.isBlank()) return emptyList()
+        if (vibeTagsInFlight.putIfAbsent(film.id, true) != null) return emptyList()
+        return try {
+            val latest = filmDao.getById(film.id) ?: return emptyList()
+            if (latest.vibeTags.isNotEmpty()) return latest.vibeTags
+            val generated = geminiApi.generateVibeTags(latest, geminiKey).getOrDefault(emptyList())
+            if (generated.isNotEmpty()) {
+                val updated = latest.copy(
+                    vibeTags = generated,
+                    updatedAt = System.currentTimeMillis()
+                )
+                syncMergeMutex.withLock {
+                    personalFilmsCache = personalFilmsCache + (updated.id to updated)
+                }
+                filmDao.upsert(updated)
+                syncFilmToCloudDestinations(updated)
+            }
+            generated
+        } finally {
+            vibeTagsInFlight.remove(film.id)
+        }
+    }
+
+    /**
+     * Cached Anti-Recommendations («Не рекомендую») — requires >= 15 watched items.
+     */
+    suspend fun getAntiRecommendationsForFilm(
+        film: FilmEntity,
+        watchedFilms: List<FilmEntity>,
+        favoriteFilms: List<FilmEntity>
+    ): Result<List<String>> {
+        if (watchedFilms.size < 15) {
+            return Result.failure(IllegalStateException("Потрібно щонайменше 15 переглянутих стрічок для аналізу"))
+        }
+        antiRecsCache[film.id]?.let { return Result.success(it) }
+        val res = geminiApi.generateAntiRecommendations(
+            film = film,
+            watchedFilms = watchedFilms,
+            favoriteFilms = favoriteFilms,
+            apiKey = effectiveGeminiKey()
+        )
+        res.onSuccess { reasons -> antiRecsCache[film.id] = reasons }
+        return res
     }
 
     suspend fun analyzeSharedScreenshot(
@@ -1823,14 +1935,39 @@ class KinotekaRepository(
                 readFailureReason = readFailureReason
             ).getOrThrow()
 
-            val results = if (extracted.type != null) {
-                val typed = tmdbApi.searchTyped(extracted.title, extracted.type, extracted.year, tmdbKey)
-                typed.ifEmpty { tmdbApi.searchMulti(extracted.title, tmdbKey) }
-            } else {
-                tmdbApi.searchMulti(extracted.title, tmdbKey)
+            // Parallel bilingual TMDB lookup using BOTH literal Ukrainian title and English/original title
+            val combined = coroutineScope {
+                val primaryTitleDef = async {
+                    runCatching {
+                        if (extracted.type != null) {
+                            val typed = tmdbApi.searchTyped(extracted.title, extracted.type, extracted.year, tmdbKey)
+                            typed.ifEmpty { tmdbApi.searchMulti(extracted.title, tmdbKey, yearHint = extracted.year) }
+                        } else {
+                            tmdbApi.searchMulti(extracted.title, tmdbKey, yearHint = extracted.year)
+                        }
+                    }.getOrDefault(emptyList())
+                }
+                val origTitleDef = extracted.originalTitle
+                    ?.takeIf { it.isNotBlank() && !it.equals(extracted.title, ignoreCase = true) }
+                    ?.let { orig ->
+                        async {
+                            runCatching {
+                                if (extracted.type != null) {
+                                    val typed = tmdbApi.searchTyped(orig, extracted.type, extracted.year, tmdbKey)
+                                    typed.ifEmpty { tmdbApi.searchMulti(orig, tmdbKey, yearHint = extracted.year) }
+                                } else {
+                                    tmdbApi.searchMulti(orig, tmdbKey, yearHint = extracted.year)
+                                }
+                            }.getOrDefault(emptyList())
+                        }
+                    }
+
+                val ukHits = primaryTitleDef.await()
+                val origHits = origTitleDef?.await().orEmpty()
+                (origHits + ukHits).distinctBy { it.compositeId }
             }
 
-            extracted to results.take(3)
+            extracted to combined.take(4)
         }
 
     suspend fun analyzeSharedText(

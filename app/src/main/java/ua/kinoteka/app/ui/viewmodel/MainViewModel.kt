@@ -32,7 +32,8 @@ import ua.kinoteka.app.data.model.FirebaseCustomConfig
 import ua.kinoteka.app.data.model.GeminiFillSummary
 import ua.kinoteka.app.data.model.GeminiRecommendationItem
 import ua.kinoteka.app.data.model.MediaCategory
-import ua.kinoteka.app.data.model.RecommendationSourceMode
+import ua.kinoteka.app.data.model.ResolvedExternalRecommendation
+import ua.kinoteka.app.data.model.ResolvedPlotMatch
 import ua.kinoteka.app.data.model.SearchQueryParser
 import ua.kinoteka.app.data.model.SortDirection
 import ua.kinoteka.app.data.model.SortField
@@ -158,11 +159,18 @@ data class GeminiAssistantUiState(
 
 data class GeminiRecommendationsUiState(
     val query: String = "",
-    val sourceMode: RecommendationSourceMode = RecommendationSourceMode.LIBRARY_ONLY,
     val isLoading: Boolean = false,
-    val results: List<GeminiRecommendationItem> = emptyList(),
+    val fromLibrary: List<GeminiRecommendationItem> = emptyList(),
+    val fromImdb: List<ResolvedExternalRecommendation> = emptyList(),
     val addingKeys: Set<String> = emptySet(),
     val addedFilmIdsByKey: Map<String, String> = emptyMap(),
+    val error: String? = null
+)
+
+data class PlotSearchUiState(
+    val query: String = "",
+    val isLoading: Boolean = false,
+    val results: List<ResolvedPlotMatch> = emptyList(),
     val error: String? = null
 )
 
@@ -271,6 +279,10 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     val allFilmIds: StateFlow<Set<String>> = allFilms
         .map { list -> list.filter { it.isPersonal }.map { it.id }.toSet() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    val watchedCount: StateFlow<Int> = allFilms
+        .map { list -> list.count { it.isPersonal && it.isWatched } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     val customLists: StateFlow<List<CustomListEntity>> = repository.customLists
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -497,12 +509,15 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     private val _bulkImportState = MutableStateFlow(BulkImportUiState())
     val bulkImportState: StateFlow<BulkImportUiState> = _bulkImportState.asStateFlow()
 
-    // --- Gemini List Assistant & AI Recommendations ---
+    // --- Gemini List Assistant, AI Recommendations & Plot Search ---
     private val _geminiAssistantState = MutableStateFlow(GeminiAssistantUiState())
     val geminiAssistantState: StateFlow<GeminiAssistantUiState> = _geminiAssistantState.asStateFlow()
 
     private val _recommendationsState = MutableStateFlow(GeminiRecommendationsUiState())
     val recommendationsState: StateFlow<GeminiRecommendationsUiState> = _recommendationsState.asStateFlow()
+
+    private val _plotSearchState = MutableStateFlow(PlotSearchUiState())
+    val plotSearchState: StateFlow<PlotSearchUiState> = _plotSearchState.asStateFlow()
 
     // --- OTA Updates ---
     private val _otaState = MutableStateFlow(OtaUpdateUiState())
@@ -878,6 +893,9 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         _searchQuery.value = query
         if (query.trim().length < 2) {
             _inlineImdbState.value = TmdbSearchUiState()
+        }
+        if (_plotSearchState.value.query != query.trim()) {
+            _plotSearchState.value = PlotSearchUiState()
         }
     }
 
@@ -1860,7 +1878,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         }
     }
 
-    fun runGeminiAutoSort() {
+    fun runGeminiAutoSort(onlyUncategorizedWatchlist: Boolean = false) {
         viewModelScope.launch {
             val tabNames = orderedCustomLists.value.map { it.name }
             if (tabNames.isEmpty()) {
@@ -1870,11 +1888,17 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                 )
                 return@launch
             }
-            val films = allFilms.value.filter { it.isPersonal }
+            val allPersonal = allFilms.value.filter { it.isPersonal }
+            val films = if (onlyUncategorizedWatchlist) {
+                val watchlistUncategorized = allPersonal.filter { !it.isWatched && it.customLists.isEmpty() }
+                watchlistUncategorized.ifEmpty { allPersonal.filter { !it.isWatched } }
+            } else {
+                allPersonal
+            }
             if (films.isEmpty()) {
                 _geminiAssistantState.value = GeminiAssistantUiState(
                     isLoading = false,
-                    error = "У вашій бібліотеці поки немає фільмів для сортування."
+                    error = "У вкладці «Подивитись» поки немає нерозподілених фільмів для сортування."
                 )
                 return@launch
             }
@@ -1919,20 +1943,13 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         }
     }
 
-    // --- Gemini AI Recommendations ---
+    // --- Unified Gemini AI Recommendations ---
 
     fun resetRecommendationsState() {
         _recommendationsState.value = GeminiRecommendationsUiState()
     }
 
-    fun setRecommendationSourceMode(mode: RecommendationSourceMode) {
-        _recommendationsState.update { it.copy(sourceMode = mode, error = null) }
-    }
-
-    fun runGeminiRecommendations(
-        prompt: String,
-        sourceMode: RecommendationSourceMode = _recommendationsState.value.sourceMode
-    ) {
+    fun runGeminiRecommendations(prompt: String) {
         val clean = prompt.trim()
         if (clean.isBlank()) return
         viewModelScope.launch {
@@ -1940,22 +1957,21 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
             _recommendationsState.update {
                 it.copy(
                     query = clean,
-                    sourceMode = sourceMode,
                     isLoading = true,
                     error = null
                 )
             }
-            val res = repository.getGeminiRecommendations(
+            val res = repository.getUnifiedGeminiRecommendations(
                 userPrompt = clean,
-                films = films,
-                sourceMode = sourceMode
+                films = films
             )
             res.fold(
-                onSuccess = { items ->
+                onSuccess = { resolved ->
                     _recommendationsState.update {
                         it.copy(
                             isLoading = false,
-                            results = items,
+                            fromLibrary = resolved.fromLibrary,
+                            fromImdb = resolved.fromImdb,
                             error = null
                         )
                     }
@@ -1972,16 +1988,24 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         }
     }
 
-    fun addRecommendationToLibrary(
-        item: GeminiRecommendationItem,
+    fun addExternalRecommendationToLibrary(
+        resolved: ResolvedExternalRecommendation,
         customLists: List<String> = emptyList(),
+        isFavorite: Boolean = false,
         onResult: (Result<FilmEntity>) -> Unit = {}
     ) {
-        val key = item.stableKey
+        val key = resolved.tmdb.compositeId
         if (_recommendationsState.value.addingKeys.contains(key)) return
         viewModelScope.launch {
             _recommendationsState.update { it.copy(addingKeys = it.addingKeys + key) }
-            val res = repository.addRecommendedItemFromTmdb(item, customLists)
+            val res = repository.addFilmFromTmdb(
+                tmdbId = resolved.tmdb.tmdbId,
+                mediaType = resolved.tmdb.mediaType,
+                isWatched = false,
+                isRewatch = false,
+                isFavorite = isFavorite,
+                customLists = customLists
+            )
             res.fold(
                 onSuccess = { added ->
                     _recommendationsState.update {
@@ -1997,6 +2021,56 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
             )
             onResult(res)
         }
+    }
+
+    // --- Plot Description Search («✨ Знайти за сюжетом») ---
+
+    fun clearPlotSearch() {
+        _plotSearchState.value = PlotSearchUiState()
+    }
+
+    fun runPlotSearch(query: String) {
+        val clean = query.trim()
+        if (clean.isBlank()) return
+        if (_plotSearchState.value.isLoading && _plotSearchState.value.query == clean) return
+        viewModelScope.launch {
+            _plotSearchState.value = PlotSearchUiState(query = clean, isLoading = true)
+            val res = repository.searchByPlotWithGemini(clean, allFilms.value)
+            if (_searchQuery.value.trim() != clean) return@launch
+            res.fold(
+                onSuccess = { list ->
+                    _plotSearchState.value = PlotSearchUiState(
+                        query = clean,
+                        isLoading = false,
+                        results = list,
+                        error = if (list.isEmpty()) "Не вдалося визначити стрічку за цим описом" else null
+                    )
+                },
+                onFailure = { err ->
+                    _plotSearchState.value = PlotSearchUiState(
+                        query = clean,
+                        isLoading = false,
+                        error = err.message ?: "Помилка пошуку за сюжетом"
+                    )
+                }
+            )
+        }
+    }
+
+    // --- Vibe Tags & Anti-Recommendations ---
+
+    fun ensureVibeTags(film: FilmEntity) {
+        if (!film.isPersonal || film.vibeTags.isNotEmpty() || !hasGeminiKey.value) return
+        viewModelScope.launch {
+            repository.ensureVibeTagsForFilm(film)
+        }
+    }
+
+    suspend fun fetchAntiRecommendations(film: FilmEntity): Result<List<String>> {
+        val personal = allFilms.value.filter { it.isPersonal }
+        val watched = personal.filter { it.isWatched }
+        val favorites = personal.filter { it.isFavorite }
+        return repository.getAntiRecommendationsForFilm(film, watched, favorites)
     }
 
     // --- Manual Search ---
