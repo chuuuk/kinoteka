@@ -105,26 +105,11 @@ class GeminiApiService(
 
             val result = executeWithFallback(
                 apiKey = cleanKey,
-                payloadBuilder = { includeThinkingConfig ->
-                    JSONObject().apply {
-                        put(
-                            "contents",
-                            JSONArray().put(
-                                JSONObject().put(
-                                    "parts",
-                                    JSONArray().put(JSONObject().put("text", "Reply with OK"))
-                                )
-                            )
-                        )
-                        val genConfig = JSONObject()
-                            .put("temperature", 0.1)
-                            .put("maxOutputTokens", 150)
-                        if (includeThinkingConfig) {
-                            genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-                        }
-                        put("generationConfig", genConfig)
-                    }
-                }
+                payload = buildTextRequestPayload(
+                    text = "Reply with OK",
+                    expectJson = false,
+                    temperature = 0.2
+                )
             )
 
             val responseText = extractCandidateText(result.body).ifBlank { "(порожня відповідь)" }
@@ -173,44 +158,28 @@ class GeminiApiService(
                 3. IGNORE prequels, sequels, franchises, or earlier movies mentioned ONLY as context or comparison! For example, if a post says "Сиквел «Одного разу в Голлівуді» — «Нові злощасні пригоди Кліффа Бута»", you MUST extract "title": "Нові злощасні пригоди Кліффа Бута", "originalTitle": "The Adventures of Cliff Booth" — NEVER the 2019 prequel!
                 4. "year": Integer release year ONLY if explicitly stated for the PRIMARY title or 100% unambiguous; otherwise return null (NEVER guess or copy a prequel's year!).
                 5. "mediaType": "movie" or "tv".
-                Return ONLY a valid raw JSON object matching the schema.
+                Return ONLY a valid raw JSON object with these exact keys (no markdown fences or extra text):
+                {"title": "Primary Title", "originalTitle": "English Title or null", "year": 2024, "mediaType": "movie"}
             """.trimIndent()
 
-            val extractionSchema = buildExtractionObjectSchema()
+            val imageParts = JSONArray()
+                .put(JSONObject().put("text", prompt))
+                .put(
+                    JSONObject().put(
+                        "inlineData",
+                        JSONObject()
+                            .put("mimeType", "image/jpeg")
+                            .put("data", encoded.base64)
+                    )
+                )
 
             val callResult = executeWithFallback(
                 apiKey = cleanKey,
-                payloadBuilder = { includeThinkingConfig ->
-                    JSONObject().apply {
-                        put(
-                            "contents",
-                            JSONArray().put(
-                                JSONObject().put(
-                                    "parts",
-                                    JSONArray()
-                                        .put(JSONObject().put("text", prompt))
-                                        .put(
-                                            JSONObject().put(
-                                                "inline_data",
-                                                JSONObject()
-                                                    .put("mime_type", "image/jpeg")
-                                                    .put("data", encoded.base64)
-                                            )
-                                        )
-                                )
-                            )
-                        )
-                        val genConfig = JSONObject()
-                            .put("temperature", 0.1)
-                            .put("maxOutputTokens", 300)
-                            .put("responseMimeType", "application/json")
-                            .put("responseSchema", extractionSchema)
-                        if (includeThinkingConfig) {
-                            genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-                        }
-                        put("generationConfig", genConfig)
-                    }
-                }
+                payload = buildRequestPayload(
+                    userParts = imageParts,
+                    expectJson = true,
+                    temperature = 0.6
+                )
             )
 
             val text = extractCandidateText(callResult.body)
@@ -252,6 +221,8 @@ class GeminiApiService(
 
             val prompt = """
                 Extract all PRIMARY movie, TV series, cartoon, or anime titles recommended or featured in the text below.
+                Return ONLY a valid raw JSON array (no markdown fences or extra text) of objects with these exact keys:
+                [{"title": "Displayed Title", "originalTitle": "English Title or null", "year": 2024, "mediaType": "movie"}]
                 Rules:
                 - "title": literal title string as written (Ukrainian or displayed language).
                 - "originalTitle": English/original title if known, or null.
@@ -264,34 +235,13 @@ class GeminiApiService(
                 $trimmed
             """.trimIndent()
 
-            val arraySchema = JSONObject()
-                .put("type", "ARRAY")
-                .put("items", buildExtractionObjectSchema())
-
             val callResult = executeWithFallback(
                 apiKey = cleanKey,
-                payloadBuilder = { includeThinkingConfig ->
-                    JSONObject().apply {
-                        put(
-                            "contents",
-                            JSONArray().put(
-                                JSONObject().put(
-                                    "parts",
-                                    JSONArray().put(JSONObject().put("text", prompt))
-                                )
-                            )
-                        )
-                        val genConfig = JSONObject()
-                            .put("temperature", 0.1)
-                            .put("maxOutputTokens", 1200)
-                            .put("responseMimeType", "application/json")
-                            .put("responseSchema", arraySchema)
-                        if (includeThinkingConfig) {
-                            genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-                        }
-                        put("generationConfig", genConfig)
-                    }
-                }
+                payload = buildTextRequestPayload(
+                    text = prompt,
+                    expectJson = true,
+                    temperature = 0.6
+                )
             )
 
             val text = extractCandidateText(callResult.body)
@@ -402,24 +352,11 @@ class GeminiApiService(
 
             val callResult = executeWithFallback(
                 apiKey = cleanKey,
-                payloadBuilder = { includeThinkingConfig ->
-                    JSONObject().apply {
-                        put(
-                            "contents",
-                            JSONArray().put(
-                                JSONObject().put(
-                                    "parts",
-                                    JSONArray().put(JSONObject().put("text", prompt))
-                                )
-                            )
-                        )
-                        val genConfig = JSONObject().put("temperature", 0.2)
-                        if (includeThinkingConfig) {
-                            genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-                        }
-                        put("generationConfig", genConfig)
-                    }
-                }
+                payload = buildTextRequestPayload(
+                    text = prompt,
+                    expectJson = false,
+                    temperature = 0.2
+                )
             )
 
             val translated = extractCandidateText(callResult.body)
@@ -478,27 +415,11 @@ class GeminiApiService(
 
             val callResult = executeWithFallback(
                 apiKey = cleanKey,
-                payloadBuilder = { includeThinkingConfig ->
-                    JSONObject().apply {
-                        put(
-                            "contents",
-                            JSONArray().put(
-                                JSONObject().put(
-                                    "parts",
-                                    JSONArray().put(JSONObject().put("text", prompt))
-                                )
-                            )
-                        )
-                        val genConfig = JSONObject()
-                            .put("temperature", 0.35)
-                            .put("maxOutputTokens", 1200)
-                            .put("responseMimeType", "application/json")
-                        if (includeThinkingConfig) {
-                            genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-                        }
-                        put("generationConfig", genConfig)
-                    }
-                }
+                payload = buildTextRequestPayload(
+                    text = prompt,
+                    expectJson = true,
+                    temperature = 0.6
+                )
             )
 
             val text = extractCandidateText(callResult.body)
@@ -587,31 +508,15 @@ class GeminiApiService(
 
             val callResult = executeWithFallback(
                 apiKey = cleanKey,
-                payloadBuilder = { includeThinkingConfig ->
-                    JSONObject().apply {
-                        put(
-                            "contents",
-                            JSONArray().put(
-                                JSONObject().put(
-                                    "parts",
-                                    JSONArray().put(JSONObject().put("text", prompt))
-                                )
-                            )
-                        )
-                        val genConfig = JSONObject()
-                            .put("temperature", 0.2)
-                            .put("maxOutputTokens", 2048)
-                            .put("responseMimeType", "application/json")
-                        if (includeThinkingConfig) {
-                            genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-                        }
-                        put("generationConfig", genConfig)
-                    }
-                }
+                payload = buildTextRequestPayload(
+                    text = prompt,
+                    expectJson = true,
+                    temperature = 0.6
+                )
             )
 
             val rawText = extractCandidateText(callResult.body)
-            val cleaned = stripMarkdownCodeFence(rawText)
+            val cleaned = sanitizeMalformedJson(stripMarkdownCodeFence(rawText))
             val objStart = cleaned.indexOf('{')
             val objEnd = cleaned.lastIndexOf('}')
             val jsonObj = if (objStart >= 0 && objEnd > objStart) {
@@ -728,10 +633,20 @@ class GeminiApiService(
                 Always write "reason" (1-2 concise sentences) and "episodes" (when relevant) in natural Ukrainian (zero Russianisms).
 
                 TASK:
-                Return a JSON object with TWO arrays:
+                Return ONLY a valid raw JSON object (no markdown fences or extra text) with these exact keys and structure:
+                {
+                  "fromLibrary": [
+                    {"libraryId": "movie_123", "title": "Назва українською", "originalTitle": "English Title", "year": 2020, "mediaType": "movie", "reason": "Коротке пояснення українською", "episodes": null}
+                  ],
+                  "fromImdb": [
+                    {"libraryId": null, "title": "Назва українською", "originalTitle": "English Title", "year": 2021, "mediaType": "tv", "reason": "Коротке пояснення українською", "episodes": "Сезон 2 Серія 11"}
+                  ]
+                }
+                RULES:
                 1. "fromLibrary": 3 to 5 best matching items STRICTLY from the user's library index below (use exact "libraryId" from the "id" column; prioritize unwatched tabs & isFavorite=1 unless user asks about watched shows/episodes). If the user's library has no good matches or is empty, return [].
                 2. "fromImdb": 3 to 5 strong external movie/series recommendations NOT already in the user's library index (set "libraryId": null, provide accurate "originalTitle" in English/original and accurate integer "year" for TMDB lookup).
-                - When recommending specific holiday/special episodes of a show, populate "episodes" (e.g. "Сезон 2 Серія 11, Сезон 5 Серія 9"); otherwise set "episodes": null.
+                3. "mediaType" must be strictly "movie" or "tv".
+                4. When recommending specific holiday/special episodes of a show, populate "episodes" (e.g. "Сезон 2 Серія 11, Сезон 5 Серія 9"); otherwise set "episodes": null.
             """.trimIndent()
 
             val userMessageText = buildString {
@@ -741,62 +656,14 @@ class GeminiApiService(
                 append(libraryIndex)
             }
 
-            val recItemSchema = JSONObject()
-                .put("type", "OBJECT")
-                .put(
-                    "properties",
-                    JSONObject()
-                        .put("libraryId", JSONObject().put("type", "STRING").put("nullable", true))
-                        .put("title", JSONObject().put("type", "STRING"))
-                        .put("originalTitle", JSONObject().put("type", "STRING").put("nullable", true))
-                        .put("year", JSONObject().put("type", "INTEGER").put("nullable", true))
-                        .put("mediaType", JSONObject().put("type", "STRING").put("enum", JSONArray().put("movie").put("tv")))
-                        .put("reason", JSONObject().put("type", "STRING"))
-                        .put("episodes", JSONObject().put("type", "STRING").put("nullable", true))
-                )
-                .put("required", JSONArray().put("title").put("mediaType").put("reason"))
-
-            val responseSchema = JSONObject()
-                .put("type", "OBJECT")
-                .put(
-                    "properties",
-                    JSONObject()
-                        .put("fromLibrary", JSONObject().put("type", "ARRAY").put("items", recItemSchema))
-                        .put("fromImdb", JSONObject().put("type", "ARRAY").put("items", recItemSchema))
-                )
-                .put("required", JSONArray().put("fromLibrary").put("fromImdb"))
-
             val callResult = executeWithFallback(
                 apiKey = cleanKey,
-                payloadBuilder = { includeThinkingConfig ->
-                    JSONObject().apply {
-                        put(
-                            "systemInstruction",
-                            JSONObject().put(
-                                "parts",
-                                JSONArray().put(JSONObject().put("text", systemInstructionText))
-                            )
-                        )
-                        put(
-                            "contents",
-                            JSONArray().put(
-                                JSONObject().put(
-                                    "parts",
-                                    JSONArray().put(JSONObject().put("text", userMessageText))
-                                )
-                            )
-                        )
-                        val genConfig = JSONObject()
-                            .put("temperature", 0.45)
-                            .put("maxOutputTokens", 1800)
-                            .put("responseMimeType", "application/json")
-                            .put("responseSchema", responseSchema)
-                        if (includeThinkingConfig) {
-                            genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-                        }
-                        put("generationConfig", genConfig)
-                    }
-                }
+                payload = buildTextRequestPayload(
+                    text = userMessageText,
+                    systemInstructionText = systemInstructionText,
+                    expectJson = true,
+                    temperature = 0.6
+                )
             )
 
             val rawText = extractCandidateText(callResult.body)
@@ -841,56 +708,26 @@ class GeminiApiService(
 
             val prompt = """
                 Identify the top 1 to 3 most likely movies, TV series, or cartoons matching the user's plot or scene description below.
+                Return ONLY a valid raw JSON array (no markdown fences or extra text) of objects with these exact keys:
+                [{"title": "Назва українською", "originalTitle": "English Title", "year": 2010, "mediaType": "movie", "matchReason": "Коротке пояснення українською"}]
                 Rules:
                 - "title": Ukrainian title (or widely known title).
-                - "originalTitle": exact English or original title for TMDB search.
+                - "originalTitle": exact English or original title for TMDB search (or null).
                 - "year": integer release year if known, else null.
                 - "mediaType": "movie" or "tv".
                 - "matchReason": 1 concise Ukrainian sentence explaining why it matches the description.
-                Return ONLY a JSON array matching the schema.
 
                 Description:
                 $cleanPlot
             """.trimIndent()
 
-            val itemSchema = JSONObject()
-                .put("type", "OBJECT")
-                .put(
-                    "properties",
-                    JSONObject()
-                        .put("title", JSONObject().put("type", "STRING"))
-                        .put("originalTitle", JSONObject().put("type", "STRING").put("nullable", true))
-                        .put("year", JSONObject().put("type", "INTEGER").put("nullable", true))
-                        .put("mediaType", JSONObject().put("type", "STRING").put("enum", JSONArray().put("movie").put("tv")))
-                        .put("matchReason", JSONObject().put("type", "STRING"))
-                )
-                .put("required", JSONArray().put("title").put("mediaType").put("matchReason"))
-            val arraySchema = JSONObject().put("type", "ARRAY").put("items", itemSchema)
-
             val callResult = executeWithFallback(
                 apiKey = cleanKey,
-                payloadBuilder = { includeThinkingConfig ->
-                    JSONObject().apply {
-                        put(
-                            "contents",
-                            JSONArray().put(
-                                JSONObject().put(
-                                    "parts",
-                                    JSONArray().put(JSONObject().put("text", prompt))
-                                )
-                            )
-                        )
-                        val genConfig = JSONObject()
-                            .put("temperature", 0.2)
-                            .put("maxOutputTokens", 700)
-                            .put("responseMimeType", "application/json")
-                            .put("responseSchema", arraySchema)
-                        if (includeThinkingConfig) {
-                            genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-                        }
-                        put("generationConfig", genConfig)
-                    }
-                }
+                payload = buildTextRequestPayload(
+                    text = prompt,
+                    expectJson = true,
+                    temperature = 0.6
+                )
             )
 
             val cleaned = sanitizeMalformedJson(stripMarkdownCodeFence(extractCandidateText(callResult.body)))
@@ -955,37 +792,17 @@ class GeminiApiService(
                 Title: ${film.titleUk} (${film.originalTitle}, ${film.year ?: "—"})
                 Genres: $genresText
                 Synopsis: $shortSynopsis
-                Return ONLY a JSON array of 2 to 3 short Ukrainian strings.
+                Return ONLY a valid raw JSON array of 2 to 3 short Ukrainian strings (no markdown fences or extra text), e.g.:
+                ["Непередбачуваний фінал", "Стильний нуар"]
             """.trimIndent()
-
-            val schema = JSONObject()
-                .put("type", "ARRAY")
-                .put("items", JSONObject().put("type", "STRING"))
 
             val callResult = executeWithFallback(
                 apiKey = cleanKey,
-                payloadBuilder = { includeThinkingConfig ->
-                    JSONObject().apply {
-                        put(
-                            "contents",
-                            JSONArray().put(
-                                JSONObject().put(
-                                    "parts",
-                                    JSONArray().put(JSONObject().put("text", prompt))
-                                )
-                            )
-                        )
-                        val genConfig = JSONObject()
-                            .put("temperature", 0.5)
-                            .put("maxOutputTokens", 140)
-                            .put("responseMimeType", "application/json")
-                            .put("responseSchema", schema)
-                        if (includeThinkingConfig) {
-                            genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-                        }
-                        put("generationConfig", genConfig)
-                    }
-                }
+                payload = buildTextRequestPayload(
+                    text = prompt,
+                    expectJson = true,
+                    temperature = 0.6
+                )
             )
 
             val cleaned = sanitizeMalformedJson(stripMarkdownCodeFence(extractCandidateText(callResult.body)))
@@ -1059,54 +876,17 @@ class GeminiApiService(
                 - Set "verdict": "mixed" and "verdictLabel": "Під настрій" when it's a partial match or depends on mood/expectations.
                 - Set "verdict": "not_recommend" and "verdictLabel": "Не рекомендую" ONLY when the title genuinely clashes with their preferences or risks disappointing them.
                 - Provide 2 to 3 concise, specific bullet points in natural Ukrainian (each 1–2 short sentences, zero Russianisms) in "reasons" explaining WHY it fits or WHY it might disappoint.
-                Return ONLY a valid JSON object matching the schema.
+                Return ONLY a valid raw JSON object (no markdown fences or extra text) with these exact keys:
+                {"verdict": "recommend", "verdictLabel": "Рекомендую", "reasons": ["Перша причина українською", "Друга причина українською"]}
             """.trimIndent()
-
-            val schema = JSONObject()
-                .put("type", "OBJECT")
-                .put(
-                    "properties",
-                    JSONObject()
-                        .put(
-                            "verdict",
-                            JSONObject()
-                                .put("type", "STRING")
-                                .put("enum", JSONArray().put("recommend").put("mixed").put("not_recommend"))
-                        )
-                        .put("verdictLabel", JSONObject().put("type", "STRING"))
-                        .put(
-                            "reasons",
-                            JSONObject()
-                                .put("type", "ARRAY")
-                                .put("items", JSONObject().put("type", "STRING"))
-                        )
-                )
-                .put("required", JSONArray().put("verdict").put("verdictLabel").put("reasons"))
 
             val callResult = executeWithFallback(
                 apiKey = cleanKey,
-                payloadBuilder = { includeThinkingConfig ->
-                    JSONObject().apply {
-                        put(
-                            "contents",
-                            JSONArray().put(
-                                JSONObject().put(
-                                    "parts",
-                                    JSONArray().put(JSONObject().put("text", prompt))
-                                )
-                            )
-                        )
-                        val genConfig = JSONObject()
-                            .put("temperature", 0.4)
-                            .put("maxOutputTokens", 650)
-                            .put("responseMimeType", "application/json")
-                            .put("responseSchema", schema)
-                        if (includeThinkingConfig) {
-                            genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-                        }
-                        put("generationConfig", genConfig)
-                    }
-                }
+                payload = buildTextRequestPayload(
+                    text = prompt,
+                    expectJson = true,
+                    temperature = 0.6
+                )
             )
 
             val cleaned = sanitizeMalformedJson(stripMarkdownCodeFence(extractCandidateText(callResult.body)))
@@ -1218,38 +998,67 @@ class GeminiApiService(
         return UnifiedRecommendationsRaw(fromLibrary = fromLibrary, fromImdb = fromImdb)
     }
 
+    private fun buildTextRequestPayload(
+        text: String,
+        systemInstructionText: String? = null,
+        expectJson: Boolean = true,
+        temperature: Double = 0.6
+    ): JSONObject = buildRequestPayload(
+        userParts = JSONArray().put(JSONObject().put("text", text)),
+        systemInstructionText = systemInstructionText,
+        expectJson = expectJson,
+        temperature = temperature
+    )
+
+    /**
+     * Builds a universally compatible `generateContent` JSON request payload for `gemini-3.5-flash-lite`
+     * and fallback models (strictly `systemInstruction`, `contents` with `role: "user"`, and clean
+     * `generationConfig` without `thinkingConfig` or `responseSchema`).
+     */
+    private fun buildRequestPayload(
+        userParts: JSONArray,
+        systemInstructionText: String? = null,
+        expectJson: Boolean = true,
+        temperature: Double = 0.6
+    ): JSONObject = JSONObject().apply {
+        if (!systemInstructionText.isNullOrBlank()) {
+            put(
+                "systemInstruction",
+                JSONObject().put(
+                    "parts",
+                    JSONArray().put(JSONObject().put("text", systemInstructionText))
+                )
+            )
+        }
+        put(
+            "contents",
+            JSONArray().put(
+                JSONObject()
+                    .put("role", "user")
+                    .put("parts", userParts)
+            )
+        )
+        put(
+            "generationConfig",
+            JSONObject().apply {
+                if (expectJson) {
+                    put("responseMimeType", "application/json")
+                }
+                put("temperature", temperature)
+            }
+        )
+    }
+
     /**
      * Executes against the ordered [MODEL_CHAIN] (`gemini-3.5-flash-lite` -> `gemini-3.5-flash` -> `gemini-2.5-flash-lite`).
-     * - Strips `responseSchema`/`thinkingConfig` and retries once if HTTP 400 explicitly rejects them.
      * - Retries once after a brief backoff on transient HTTP 429 before advancing to the next model.
      * - Automatically falls back to the next model on HTTP 404 (model unavailable), 429, 503, or timeout.
      * - Surfaces non-retryable errors (`400` bad request, `403` invalid/restricted key) directly without masking.
      */
     private fun executeWithFallback(
         apiKey: String,
-        payloadBuilder: (includeThinkingConfig: Boolean) -> JSONObject
+        payload: JSONObject
     ): HttpCallResult {
-        fun sendWithSchemaGuard(model: String, includeThinking: Boolean): HttpCallResult {
-            val payload = payloadBuilder(includeThinking)
-            var res = executeSingleModelRequest(model, apiKey, payload)
-            if (res.code == 400 && (
-                    res.body.contains("thinkingConfig", ignoreCase = true) ||
-                        res.body.contains("responseSchema", ignoreCase = true) ||
-                        res.body.contains("response_schema", ignoreCase = true) ||
-                        res.body.contains("Unknown name", ignoreCase = true)
-                    )
-            ) {
-                val stripped = JSONObject(payload.toString())
-                stripped.optJSONObject("generationConfig")?.apply {
-                    remove("thinkingConfig")
-                    remove("responseSchema")
-                }
-                AppLogger.warn(LogSource.GEMINI, "model=$model HTTP 400 відхилив schema/thinkingConfig — повторний запит без них")
-                res = executeSingleModelRequest(model, apiKey, stripped)
-            }
-            return res
-        }
-
         var lastResult: HttpCallResult? = null
         var lastTransientResult: HttpCallResult? = null
         var lastTimeoutErr: Exception? = null
@@ -1261,11 +1070,11 @@ class GeminiApiService(
             var res: HttpCallResult? = null
 
             try {
-                res = sendWithSchemaGuard(model, includeThinking = true)
+                res = executeSingleModelRequest(model, apiKey, payload)
                 if (res.code == 429) {
                     AppLogger.warn(LogSource.GEMINI, "model=$model HTTP 429 — коротка пауза 600 мс перед повторною спробою")
                     runCatching { Thread.sleep(600L) }
-                    res = sendWithSchemaGuard(model, includeThinking = true)
+                    res = executeSingleModelRequest(model, apiKey, payload)
                 }
             } catch (e: Exception) {
                 val elapsed = SystemClock.elapsedRealtime() - attemptStart
@@ -1401,18 +1210,6 @@ class GeminiApiService(
         }
         return cleaned
     }
-
-    private fun buildExtractionObjectSchema(): JSONObject = JSONObject()
-        .put("type", "OBJECT")
-        .put(
-            "properties",
-            JSONObject()
-                .put("title", JSONObject().put("type", "STRING"))
-                .put("originalTitle", JSONObject().put("type", "STRING").put("nullable", true))
-                .put("year", JSONObject().put("type", "INTEGER").put("nullable", true))
-                .put("mediaType", JSONObject().put("type", "STRING").put("enum", JSONArray().put("movie").put("tv")))
-        )
-        .put("required", JSONArray().put("title").put("mediaType"))
 
     private fun parseSafeYear(obj: JSONObject): Int? {
         if (!obj.has("year") || obj.isNull("year")) return null

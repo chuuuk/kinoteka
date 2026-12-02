@@ -1,6 +1,6 @@
 {
-    "versionCode":  32,
+    "versionCode":  33,
     "versionName":  "1.2.4",
     "apkUrl":  "https://github.com/chuuuk/kinoteka/releases/download/v1.2.4/kinoteka-1.2.4.apk",
-    "changelog":  "## ✨ Нове у v1.2.4\n• Оновлено основну модель Gemini API на gemini-3.5-flash-lite із ланцюжком fallback: gemini-3.5-flash-lite → gemini-3.5-flash → gemini-2.5-flash-lite.\n• Увімкнено автоматичний fallback при HTTP 404 (на додачу до HTTP 429/503 і таймаутів) та усунено дублювання тексту помилок у логах і діалогах."
+    "changelog":  "## ✨ Нове у v1.2.4\n• Оновлено основну модель Gemini API на gemini-3.5-flash-lite із ланцюжком fallback: gemini-3.5-flash-lite → gemini-3.5-flash → gemini-2.5-flash-lite.\n• Увімкнено автоматичний fallback при HTTP 404 (на додачу до HTTP 429/503 і таймаутів) та усунено дублювання тексту помилок у логах і діалогах.\n• Виправлено HTTP 400 INVALID_ARGUMENT для gemini-3.5-flash-lite: прибрано несумісні поля thinkingConfig і responseSchema з generationConfig у всіх запитах Gemini."
 }
