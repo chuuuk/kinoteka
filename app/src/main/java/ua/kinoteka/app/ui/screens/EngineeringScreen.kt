@@ -29,11 +29,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.TravelExplore
@@ -183,7 +183,12 @@ fun EngineeringScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "v1.2.4\n" +
+                    text = "v1.2.5\n" +
+                        "• Додано кнопку «✨ Чи підійде мені?» у шторці швидкого перегляду (між «Де подивитись» та «Видалити з бібліотеки», видима за 15+ переглянутих стрічок і наявності Gemini-ключа) зі спільним діалогом вердикту та кешуванням за ID фільму без зайвих токенів.\n" +
+                        "• Виправлено навігацію жестом «Назад» під час пошуку: покрокове зняття фокусу -> очищення пошукового запиту й повернення на вкладку бібліотеки замість закриття застосунку після повернення з картки фільму.\n" +
+                        "• Перероблено контекстне меню вкладок у 3 змістові групи: «ШІ» («Наповнити», «Автосортувати» для «Подивитись»), «Вкладка» (об'єднане «Налаштувати», «Зробити головною» / неактивна «Головна ✓», «Поділитися») та відокремлене червоне «Видалити вкладку»; на порожніх власних вкладках додано кнопку «✨ Наповнити».\n" +
+                        "• Проведено повний аудит іконок усього застосунку: усі залишкові Outlined/Default-іконки переведено на єдиний м'який стиль Icons.Rounded.* та Icons.AutoMirrored.Rounded.*.\n\n" +
+                        "v1.2.4\n" +
                         "• Оновлено основну модель Gemini на gemini-3.5-flash-lite з упорядкованим ланцюжком fallback: gemini-3.5-flash-lite → gemini-3.5-flash → gemini-2.5-flash-lite.\n" +
                         "• Додано автоматичний перехід на наступну модель у ланцюжку при HTTP 404 (застаріла/недоступна модель) на додачу до HTTP 429/503 і таймаутів, а також усунено дублювання тексту помилок у логах і діалогах.\n" +
                         "• Виправлено помилку HTTP 400 INVALID_ARGUMENT для gemini-3.5-flash-lite: прибрано несумісні поля thinkingConfig та responseSchema з generationConfig у всіх запитах Gemini та уніфіковано формат запитів.\n\n" +
@@ -515,7 +520,7 @@ fun EngineeringScreen(
                                             modifier = Modifier.weight(1f)
                                         )
                                         Icon(
-                                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                             contentDescription = "Відкрити у браузері",
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(16.dp)
@@ -580,7 +585,7 @@ fun EngineeringScreen(
                         Text("Тестування Gemini...")
                     } else {
                         Icon(
-                            imageVector = Icons.Outlined.Bolt,
+                            imageVector = Icons.Rounded.Bolt,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)
@@ -778,7 +783,7 @@ fun EngineeringScreen(
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.ContentCopy,
+                            imageVector = Icons.Rounded.ContentCopy,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
@@ -978,7 +983,7 @@ private fun EngineeringAccordionCard(
                     color = MaterialTheme.colorScheme.primary
                 )
                 Icon(
-                    imageVector = Icons.Rounded.ExpandMore,
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier

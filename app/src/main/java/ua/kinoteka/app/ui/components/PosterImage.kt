@@ -24,8 +24,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -174,8 +174,8 @@ fun ImdbRatingInline(
 
 /**
  * Inverted Eye Icon Logic (v0.0.5):
- * - Not Watched (Подивитись): open eye (Icons.Outlined.Visibility)
- * - Watched (Переглянуті): crossed-out eye (Icons.Outlined.VisibilityOff)
+ * - Not Watched (Подивитись): open eye (Icons.Rounded.Visibility)
+ * - Watched (Переглянуті): crossed-out eye (Icons.Rounded.VisibilityOff)
  */
 @Composable
 fun EyeToggleButton(
@@ -245,7 +245,7 @@ fun EyeToggleButton(
         contentAlignment = Alignment.Center
     ) {
         Icon(
-            imageVector = if (isWatched) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+            imageVector = if (isWatched) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
             contentDescription = if (isWatched) "Переглянуто" else "Подивитись",
             tint = contentColor,
             modifier = Modifier.size(18.dp)

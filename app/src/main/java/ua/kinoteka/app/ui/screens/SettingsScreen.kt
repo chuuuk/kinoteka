@@ -42,33 +42,32 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.HelpOutline
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.DeleteSweep
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.FileDownload
-import androidx.compose.material.icons.outlined.FileOpen
-import androidx.compose.material.icons.outlined.FileUpload
-import androidx.compose.material.icons.outlined.FolderCopy
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -638,7 +637,7 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.FileOpen,
+                        imageVector = Icons.Rounded.FileOpen,
                         contentDescription = null,
                         modifier = Modifier.size(17.dp)
                     )
@@ -660,7 +659,7 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.ContentCopy,
+                            imageVector = Icons.Rounded.ContentCopy,
                             contentDescription = null,
                             modifier = Modifier.size(17.dp)
                         )
@@ -678,7 +677,7 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.DeleteSweep,
+                            imageVector = Icons.Rounded.DeleteSweep,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.error,
                             modifier = Modifier.size(18.dp)
@@ -1022,7 +1021,7 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.FileUpload,
+                        imageVector = Icons.Rounded.FileUpload,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
@@ -1037,7 +1036,7 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.FolderCopy,
+                        imageVector = Icons.Rounded.FolderCopy,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
@@ -1059,7 +1058,7 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.FileDownload,
+                        imageVector = Icons.Rounded.FileDownload,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
@@ -1075,7 +1074,7 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.FileOpen,
+                        imageVector = Icons.Rounded.FileOpen,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
@@ -1110,7 +1109,7 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.History,
+                            imageVector = Icons.Rounded.History,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
@@ -1683,7 +1682,7 @@ fun SettingsScreen(
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
@@ -1980,7 +1979,7 @@ private fun SettingsAccordionCard(
                     )
                 }
                 Icon(
-                    imageVector = Icons.Rounded.ExpandMore,
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
@@ -2599,7 +2598,7 @@ private fun ManageListsSettingsDialog(
                                             modifier = Modifier.size(32.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Outlined.Edit,
+                                                imageVector = Icons.Rounded.Edit,
                                                 contentDescription = "Перейменувати",
                                                 modifier = Modifier.size(18.dp)
                                             )
@@ -2611,7 +2610,7 @@ private fun ManageListsSettingsDialog(
                                         modifier = Modifier.size(32.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Outlined.Delete,
+                                            imageVector = Icons.Rounded.DeleteOutline,
                                             contentDescription = "Видалити",
                                             tint = if (tabs.size > 1) MaterialTheme.colorScheme.error
                                             else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
@@ -2739,7 +2738,7 @@ private fun ApiKeyOverrideField(
                     }
                     IconButton(onClick = onHelpClick) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
+                            imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
                             contentDescription = "Довідка",
                             modifier = Modifier.size(19.dp)
                         )
@@ -2782,7 +2781,7 @@ private fun DndTimePill(
             horizontalArrangement = Arrangement.Center
         ) {
             Icon(
-                imageVector = Icons.Outlined.Schedule,
+                imageVector = Icons.Rounded.Schedule,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary.copy(alpha = contentAlpha),
                 modifier = Modifier.size(18.dp)

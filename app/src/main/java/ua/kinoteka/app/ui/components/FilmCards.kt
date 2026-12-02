@@ -45,18 +45,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import android.content.Intent
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.ThumbDownOffAlt
 import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -69,9 +73,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.window.Dialog
 import ua.kinoteka.app.data.model.AppUser
+import ua.kinoteka.app.data.model.TasteEvaluationResult
+import ua.kinoteka.app.data.model.TasteVerdict
 import ua.kinoteka.app.ui.screens.buildShareMovieText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -633,6 +642,7 @@ fun FilmQuickPreviewSheet(
     otherUsers: List<AppUser> = emptyList(),
     onSendInAppRecommendation: ((AppUser) -> Unit)? = null,
     onWhereToWatch: (() -> Unit)? = null,
+    onEvaluateTaste: (suspend () -> Result<TasteEvaluationResult>)? = null,
     onDeleteFromLibrary: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -644,6 +654,7 @@ fun FilmQuickPreviewSheet(
     var showShareMenu by remember { mutableStateOf(false) }
     var showUserPickerDialog by remember { mutableStateOf(false) }
     var showFullscreenPoster by remember { mutableStateOf(false) }
+    var showTasteDialog by remember(film.id) { mutableStateOf(false) }
 
     // Smoothly hide sheet completely before launching destination screen -> zero overlap or scrim ghosting
     fun dismissAndThen(afterDismiss: () -> Unit) {
@@ -981,7 +992,7 @@ fun FilmQuickPreviewSheet(
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
-                        imageVector = if (film.isWatched) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        imageVector = if (film.isWatched) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                         contentDescription = null,
                         modifier = Modifier.size(17.dp)
                     )
@@ -1008,7 +1019,7 @@ fun FilmQuickPreviewSheet(
                         }
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                         contentDescription = null,
                         modifier = Modifier.size(17.dp)
                     )
@@ -1048,6 +1059,13 @@ fun FilmQuickPreviewSheet(
                 }
             }
 
+            if (onEvaluateTaste != null) {
+                TasteCheckCapsuleButton(
+                    onClick = { showTasteDialog = true },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
             if (onDeleteFromLibrary != null) {
                 HorizontalDivider(
                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
@@ -1085,6 +1103,14 @@ fun FilmQuickPreviewSheet(
             previewPosterUrl = film.posterUrl,
             title = film.titleUk,
             onDismiss = { showFullscreenPoster = false }
+        )
+    }
+
+    if (showTasteDialog && onEvaluateTaste != null) {
+        TasteEvaluationDialog(
+            filmId = film.id,
+            onEvaluateTaste = onEvaluateTaste,
+            onDismiss = { showTasteDialog = false }
         )
     }
 
@@ -1178,3 +1204,241 @@ fun FilmQuickPreviewSheet(
         }
     }
 }
+
+@Composable
+fun TasteCheckCapsuleButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tasteShape = RoundedCornerShape(12.dp)
+    Surface(
+        shape = tasteShape,
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        modifier = modifier
+            .clip(tasteShape)
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = "Чи підійде мені?",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+fun TasteEvaluationDialog(
+    filmId: String,
+    onEvaluateTaste: suspend () -> Result<TasteEvaluationResult>,
+    onDismiss: () -> Unit
+) {
+    var isLoading by remember(filmId) { mutableStateOf(true) }
+    var result by remember(filmId) { mutableStateOf<TasteEvaluationResult?>(null) }
+    var error by remember(filmId) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(filmId) {
+        isLoading = true
+        error = null
+        onEvaluateTaste().fold(
+            onSuccess = { eval ->
+                result = eval
+                isLoading = false
+            },
+            onFailure = { err ->
+                error = err.message ?: "Не вдалося отримати аналіз Gemini"
+                isLoading = false
+            }
+        )
+    }
+
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "Чи підійде мені?",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                when {
+                    isLoading -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = "Gemini аналізує ваш смак…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    !error.isNullOrBlank() -> {
+                        Text(
+                            text = error!!,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    result != null -> {
+                        val eval = result!!
+                        val (pillBg, pillBorder, pillContent, pillIcon) = when (eval.verdict) {
+                            TasteVerdict.RECOMMEND -> {
+                                if (isDarkTheme) {
+                                    TastePillColors(
+                                        bg = Color(0xFF133322),
+                                        border = Color(0xFF4ADE80).copy(alpha = 0.38f),
+                                        content = Color(0xFF6EE7B7),
+                                        icon = Icons.Rounded.CheckCircle
+                                    )
+                                } else {
+                                    TastePillColors(
+                                        bg = Color(0xFFD8F3E5),
+                                        border = Color(0xFF2E8B57).copy(alpha = 0.35f),
+                                        content = Color(0xFF145A32),
+                                        icon = Icons.Rounded.CheckCircle
+                                    )
+                                }
+                            }
+
+                            TasteVerdict.MIXED -> {
+                                if (isDarkTheme) {
+                                    TastePillColors(
+                                        bg = Color(0xFF3A2A0B),
+                                        border = Color(0xFFFBBF24).copy(alpha = 0.38f),
+                                        content = Color(0xFFFCD34D),
+                                        icon = Icons.Rounded.AutoAwesome
+                                    )
+                                } else {
+                                    TastePillColors(
+                                        bg = Color(0xFFFEF3C7),
+                                        border = Color(0xFFD97706).copy(alpha = 0.35f),
+                                        content = Color(0xFF92400E),
+                                        icon = Icons.Rounded.AutoAwesome
+                                    )
+                                }
+                            }
+
+                            TasteVerdict.NOT_RECOMMEND -> TastePillColors(
+                                bg = MaterialTheme.colorScheme.errorContainer,
+                                border = MaterialTheme.colorScheme.error.copy(alpha = 0.35f),
+                                content = MaterialTheme.colorScheme.error,
+                                icon = Icons.Rounded.ThumbDownOffAlt
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = pillBg,
+                            border = BorderStroke(1.dp, pillBorder),
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = pillIcon,
+                                    contentDescription = null,
+                                    tint = pillContent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = eval.verdictLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = pillContent
+                                )
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            eval.reasons.forEach { reason ->
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Text(
+                                        text = "•",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = pillContent
+                                    )
+                                    Text(
+                                        text = reason,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Закрити")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class TastePillColors(
+    val bg: Color,
+    val border: Color,
+    val content: Color,
+    val icon: ImageVector
+)

@@ -64,27 +64,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -238,6 +238,7 @@ fun MainLibraryScreen(
     val discoverState by viewModel.discoverState.collectAsState()
     val discoverResults by viewModel.discoverResults.collectAsState()
     val hasGeminiKey by viewModel.hasGeminiKey.collectAsState()
+    val watchedCount by viewModel.watchedCount.collectAsState()
     val geminiAssistantState by viewModel.geminiAssistantState.collectAsState()
     val recommendationsState by viewModel.recommendationsState.collectAsState()
     val plotSearchState by viewModel.plotSearchState.collectAsState()
@@ -258,10 +259,21 @@ fun MainLibraryScreen(
     var isSearchFocused by remember { mutableStateOf(false) }
     var isSearchBarVisible by remember { mutableStateOf(true) }
 
-    // Second back gesture clears search focus when IME keyboard is already hidden instead of closing the app
-    BackHandler(enabled = isSearchFocused && !isImeVisible) {
-        focusManager.clearFocus()
-        isSearchFocused = false
+    // Step-by-step Back navigation hierarchy before ever closing the app:
+    // 1. IME visible -> system dismisses keyboard first (enabled = false while IME visible).
+    // 2. Search focused (IME hidden) -> clear focus.
+    // 3. Search query active -> clear query & plot search and return to active library tab.
+    BackHandler(enabled = !isImeVisible && (isSearchFocused || searchQuery.isNotEmpty())) {
+        when {
+            isSearchFocused -> {
+                focusManager.clearFocus()
+                isSearchFocused = false
+            }
+            searchQuery.isNotEmpty() -> {
+                viewModel.updateSearchQuery("")
+                viewModel.clearPlotSearch()
+            }
+        }
     }
 
     // Clear search focus on ON_STOP so returning from background never pops up the keyboard unexpectedly
@@ -480,6 +492,7 @@ fun MainLibraryScreen(
     var showGeminiKeyRequiredDialog by remember { mutableStateOf(false) }
     var shareTargetTab by remember { mutableStateOf<LibraryTab?>(null) }
     var renameTargetTab by remember { mutableStateOf<LibraryTab?>(null) }
+    var configureTargetTab by remember { mutableStateOf<LibraryTab?>(null) }
     var showBatchMoveDialog by remember { mutableStateOf(false) }
     var deleteTargetTab by remember { mutableStateOf<LibraryTab?>(null) }
     var showRefreshListConfirm by remember { mutableStateOf(false) }
@@ -677,7 +690,7 @@ fun MainLibraryScreen(
                                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Outlined.Edit,
+                                                    imageVector = Icons.Rounded.Edit,
                                                     contentDescription = null,
                                                     modifier = Modifier.size(16.dp)
                                                 )
@@ -708,7 +721,7 @@ fun MainLibraryScreen(
                                         if (activeTab != null) {
                                             IconButton(onClick = { renameTargetTab = activeTab }) {
                                                 Icon(
-                                                    imageVector = Icons.Outlined.Edit,
+                                                    imageVector = Icons.Rounded.Edit,
                                                     contentDescription = "Перейменувати",
                                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
@@ -727,7 +740,7 @@ fun MainLibraryScreen(
                                             }
                                         ) {
                                             Icon(
-                                                imageVector = if (allSelectedWatched) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                                imageVector = if (allSelectedWatched) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                                                 contentDescription = if (allSelectedWatched) "Позначити непереглянутими" else "Позначити переглянутими",
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -735,7 +748,7 @@ fun MainLibraryScreen(
                                         if (customLists.isNotEmpty()) {
                                             IconButton(onClick = { showBatchMoveDialog = true }) {
                                                 Icon(
-                                                    imageVector = Icons.AutoMirrored.Outlined.DriveFileMove,
+                                                    imageVector = Icons.AutoMirrored.Rounded.DriveFileMove,
                                                     contentDescription = "Додати у список",
                                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
@@ -789,7 +802,7 @@ fun MainLibraryScreen(
                                             }
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Outlined.Delete,
+                                                imageVector = Icons.Rounded.DeleteOutline,
                                                 contentDescription = "Видалити",
                                                 tint = MaterialTheme.colorScheme.error
                                             )
@@ -1028,7 +1041,7 @@ fun MainLibraryScreen(
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = Icons.Outlined.Tune,
+                                            imageVector = Icons.Rounded.Tune,
                                             contentDescription = "Фільтри",
                                             tint = filterIconTint
                                         )
@@ -1131,19 +1144,12 @@ fun MainLibraryScreen(
                             viewModel.setMainTab(tab.id)
                             activeBanner = ActionBannerModel.Info("Головна вкладка: «${tab.title}»")
                         },
-                        onEditTab = { tab ->
+                        onConfigureTab = { tab ->
                             focusManager.clearFocus()
                             keyboardController?.hide()
                             closeNotificationsPopover()
-                            if (tab.id == selectedTabId) {
-                                isEditMode = true
-                                selectedFilmIds = emptySet()
-                            } else {
-                                pendingEditTabId = tab.id
-                                scrollToTabById(tab.id)
-                            }
+                            configureTargetTab = tab
                         },
-                        onRenameTab = { tab -> renameTargetTab = tab },
                         onShareCustomTab = { tab -> shareTargetTab = tab },
                         onDeleteTab = { tab -> deleteTargetTab = tab },
                         onAddTabClick = { showQuickCreateListDialog = true },
@@ -1536,7 +1542,22 @@ fun MainLibraryScreen(
                                 isSearchBarVisible = true
                                 runCatching { searchFocusRequester.requestFocus() }
                                     .onFailure { onOpenSearchTmdb() }
-                            }
+                            },
+                            onGeminiFill = if (pageIsCustomTab && prefs.showGeminiTabButton) {
+                                {
+                                    focusManager.clearFocus()
+                                    keyboardController?.hide()
+                                    if (!hasGeminiKey) {
+                                        showGeminiKeyRequiredDialog = true
+                                    } else {
+                                        viewModel.resetGeminiAssistantState()
+                                        geminiFillTargetTabId = pageTab.id
+                                        geminiAutoSortOnlyWatchlist = false
+                                        geminiAssistantInitialMode = GeminiAssistantMode.FILL_LIST
+                                        showGeminiAssistantSheet = true
+                                    }
+                                }
+                            } else null
                         )
                     } else {
                         AnimatedContent(
@@ -2305,7 +2326,7 @@ fun MainLibraryScreen(
                                                         text = { Text("Перейти") },
                                                         leadingIcon = {
                                                             Icon(
-                                                                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                                                 contentDescription = null,
                                                                 modifier = Modifier.size(19.dp)
                                                             )
@@ -2368,7 +2389,7 @@ fun MainLibraryScreen(
                                                     },
                                                     leadingIcon = {
                                                         Icon(
-                                                            imageVector = Icons.Outlined.Delete,
+                                                            imageVector = Icons.Rounded.DeleteOutline,
                                                             contentDescription = null,
                                                             tint = MaterialTheme.colorScheme.error,
                                                             modifier = Modifier.size(19.dp)
@@ -2481,6 +2502,9 @@ fun MainLibraryScreen(
                 onOpenFullCard = { onOpenFilmDetail(snapshotIds, previewIndex, true) },
                 onWhereToWatch = if (prefs.showWhereToWatchButton) {
                     { whereToWatchFilm = previewFilm }
+                } else null,
+                onEvaluateTaste = if (watchedCount >= 15 && hasGeminiKey) {
+                    { viewModel.evaluateTasteForFilm(previewFilm) }
                 } else null,
                 onDeleteFromLibrary = {
                     val savedIndex = if (prefs.viewMode == ViewMode.LIST) {
@@ -2678,6 +2702,35 @@ fun MainLibraryScreen(
             onSave = { isShared, selectedUids ->
                 viewModel.updateCustomListSharing(tab.id, isShared, selectedUids)
                 shareTargetTab = null
+            }
+        )
+    }
+
+    // Unified Tab Settings Dialog («Налаштувати» — merges rename + edit contents)
+    configureTargetTab?.let { targetTab ->
+        TabSettingsDialog(
+            tab = targetTab,
+            onDismiss = { configureTargetTab = null },
+            onSaveName = { newName, onError ->
+                viewModel.renameTab(targetTab, newName) { res ->
+                    res.fold(
+                        onSuccess = {
+                            configureTargetTab = null
+                            activeBanner = ActionBannerModel.Info("Вкладку перейменовано: «${newName.trim()}»")
+                        },
+                        onFailure = { onError(it.message ?: "Помилка") }
+                    )
+                }
+            },
+            onEditContents = {
+                configureTargetTab = null
+                if (targetTab.id == selectedTabId) {
+                    isEditMode = true
+                    selectedFilmIds = emptySet()
+                } else {
+                    pendingEditTabId = targetTab.id
+                    scrollToTabById(targetTab.id)
+                }
             }
         )
     }
@@ -3140,7 +3193,7 @@ private fun SyncingLibraryPlaceholder() {
                 color = MaterialTheme.colorScheme.primary
             )
             Icon(
-                imageVector = Icons.Outlined.Movie,
+                imageVector = Icons.Rounded.Movie,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(28.dp)
@@ -3357,7 +3410,8 @@ private fun InlineImdbResultCard(
 private fun EmptyLibraryPlaceholder(
     hasQueryOrFilters: Boolean,
     onReset: () -> Unit,
-    onFocusSearch: () -> Unit
+    onFocusSearch: () -> Unit,
+    onGeminiFill: (() -> Unit)? = null
 ) {
     Column(
         modifier = Modifier
@@ -3367,7 +3421,7 @@ private fun EmptyLibraryPlaceholder(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(
-            imageVector = Icons.Outlined.Movie,
+            imageVector = Icons.Rounded.Movie,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
             modifier = Modifier.size(56.dp)
@@ -3395,16 +3449,195 @@ private fun EmptyLibraryPlaceholder(
                 Text("Скинути пошук і фільтри")
             }
         } else {
-            Button(
-                onClick = onFocusSearch,
-                shape = RoundedCornerShape(12.dp)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Знайти у IMDb")
+                if (onGeminiFill != null) {
+                    val fillShape = RoundedCornerShape(12.dp)
+                    Surface(
+                        shape = fillShape,
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp,
+                        modifier = Modifier
+                            .clip(fillShape)
+                            .clickable(onClick = onGeminiFill)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Наповнити",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+                Button(
+                    onClick = onFocusSearch,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Знайти у IMDb")
+                }
             }
         }
     }
+}
+
+@Composable
+private fun TabSettingsDialog(
+    tab: LibraryTab,
+    onDismiss: () -> Unit,
+    onSaveName: (String, (String) -> Unit) -> Unit,
+    onEditContents: () -> Unit
+) {
+    var nameValue by remember(tab.id, tab.title) { mutableStateOf(tab.title) }
+    var error by remember(tab.id) { mutableStateOf<String?>(null) }
+    var isSaving by remember(tab.id) { mutableStateOf(false) }
+    val hasNameChange = nameValue.trim().isNotEmpty() && nameValue.trim() != tab.title
+
+    AlertDialog(
+        onDismissRequest = { if (!isSaving) onDismiss() },
+        shape = RoundedCornerShape(16.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 0.dp,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Tune,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = "Налаштувати вкладку",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = nameValue,
+                    onValueChange = {
+                        if (!isSaving) {
+                            nameValue = it
+                            error = null
+                        }
+                    },
+                    enabled = !isSaving,
+                    label = { Text("Назва вкладки") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                AnimatedVisibility(visible = !isSaving && error != null) {
+                    Text(
+                        text = error.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+                val editRowShape = RoundedCornerShape(12.dp)
+                Surface(
+                    shape = editRowShape,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(editRowShape)
+                        .clickable(enabled = !isSaving, onClick = onEditContents)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Checklist,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Редагувати склад",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Вибрати фільми, змінити статус або видалити",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (isSaving) return@Button
+                    val trimmed = nameValue.trim()
+                    if (trimmed.isEmpty() || trimmed == tab.title) {
+                        onDismiss()
+                        return@Button
+                    }
+                    isSaving = true
+                    error = null
+                    onSaveName(trimmed) { errMsg ->
+                        isSaving = false
+                        error = errMsg
+                    }
+                },
+                enabled = !isSaving && nameValue.isNotBlank(),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text(
+                    when {
+                        isSaving -> "Збереження..."
+                        hasNameChange -> "Зберегти"
+                        else -> "Готово"
+                    }
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !isSaving,
+                onClick = onDismiss
+            ) {
+                Text("Скасувати")
+            }
+        }
+    )
 }
 
 @Composable

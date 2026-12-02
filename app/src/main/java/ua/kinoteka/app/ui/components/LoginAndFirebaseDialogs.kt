@@ -18,10 +18,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CloudUpload
-import androidx.compose.material.icons.outlined.FileOpen
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -146,8 +146,8 @@ fun LoginDialog(
                     trailingIcon = {
                         IconButton(onClick = { passwordVisible = !passwordVisible }) {
                             Icon(
-                                imageVector = if (passwordVisible) Icons.Outlined.VisibilityOff
-                                else Icons.Outlined.Visibility,
+                                imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff
+                                else Icons.Rounded.Visibility,
                                 contentDescription = if (passwordVisible) "Сховати пароль" else "Показати пароль"
                             )
                         }
@@ -210,7 +210,7 @@ fun LoginDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.FileOpen,
+                        imageVector = Icons.Rounded.FileOpen,
                         contentDescription = null,
                         modifier = Modifier.size(17.dp)
                     )
@@ -306,7 +306,7 @@ fun UniversalConfigDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.FileOpen,
+                        imageVector = Icons.Rounded.FileOpen,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
@@ -448,7 +448,7 @@ fun CustomFirebaseDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.CloudUpload,
+                        imageVector = Icons.Rounded.CloudUpload,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )

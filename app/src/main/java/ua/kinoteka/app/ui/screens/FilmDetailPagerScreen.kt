@@ -32,21 +32,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Replay
-import androidx.compose.material.icons.outlined.Translate
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.ThumbDownOffAlt
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -77,8 +75,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -92,7 +88,6 @@ import kotlinx.coroutines.launch
 import ua.kinoteka.app.data.local.FilmEntity
 import ua.kinoteka.app.data.model.AppUser
 import ua.kinoteka.app.data.model.TasteEvaluationResult
-import ua.kinoteka.app.data.model.TasteVerdict
 import ua.kinoteka.app.data.model.TmdbCollectionDetails
 import ua.kinoteka.app.data.model.TmdbSearchResult
 import ua.kinoteka.app.data.remote.StreamingSearchResult
@@ -104,6 +99,8 @@ import ua.kinoteka.app.ui.components.GenreTagChip
 import ua.kinoteka.app.ui.components.ImdbRatingInline
 import ua.kinoteka.app.ui.components.KinotekaActionBannerHost
 import ua.kinoteka.app.ui.components.PosterImage
+import ua.kinoteka.app.ui.components.TasteCheckCapsuleButton
+import ua.kinoteka.app.ui.components.TasteEvaluationDialog
 import ua.kinoteka.app.ui.components.WhereToWatchBottomSheet
 import ua.kinoteka.app.ui.viewmodel.MainViewModel
 import ua.kinoteka.app.util.Formatters
@@ -369,9 +366,6 @@ private fun FilmDetailPage(
     var showFullscreenPoster by remember(film.id) { mutableStateOf(false) }
     var showWhereToWatch by remember(film.id) { mutableStateOf(false) }
     var showTasteDialog by remember(film.id) { mutableStateOf(false) }
-    var isLoadingTaste by remember(film.id) { mutableStateOf(false) }
-    var tasteResult by remember(film.id) { mutableStateOf<TasteEvaluationResult?>(null) }
-    var tasteError by remember(film.id) { mutableStateOf<String?>(null) }
 
     val listsModified = draftLists != film.customLists.toSet()
 
@@ -567,7 +561,7 @@ private fun FilmDetailPage(
             if (isInLibrary) {
                 QuickActionButton(
                     label = if (film.isWatched) "Подивитись" else "Переглянутий",
-                    icon = if (film.isWatched) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                    icon = if (film.isWatched) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                     active = film.isWatched,
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -580,7 +574,7 @@ private fun FilmDetailPage(
             val listsCount = if (isInLibrary) film.customLists.size else draftLists.size
             QuickActionButton(
                 label = if (listsCount > 0) "Добірки ($listsCount)" else "Добірки",
-                icon = Icons.Outlined.BookmarkBorder,
+                icon = Icons.Rounded.BookmarkBorder,
                 active = showListsEditor || listsCount > 0,
                 onClick = { showListsEditor = !showListsEditor },
                 modifier = Modifier.weight(1f)
@@ -594,7 +588,7 @@ private fun FilmDetailPage(
             ) {
                 QuickActionButton(
                     label = "Трейлер",
-                    icon = Icons.Outlined.PlayArrow,
+                    icon = Icons.Rounded.PlayArrow,
                     active = false,
                     onClick = {
                         val key = resolvedTrailerKey ?: return@QuickActionButton
@@ -820,7 +814,7 @@ private fun FilmDetailPage(
                     .padding(top = 10.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Replay,
+                    imageVector = Icons.Rounded.Replay,
                     contentDescription = null,
                     tint = if (film.isRewatch) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -912,7 +906,7 @@ private fun FilmDetailPage(
                                 Text("Переклад...", style = MaterialTheme.typography.labelSmall)
                             } else {
                                 Icon(
-                                    imageVector = Icons.Outlined.Translate,
+                                    imageVector = Icons.Rounded.Translate,
                                     contentDescription = null,
                                     modifier = Modifier.size(14.dp)
                                 )
@@ -1155,7 +1149,7 @@ private fun FilmDetailPage(
                 )
                 TextButton(onClick = { showDeleteConfirm = true }) {
                     Icon(
-                        imageVector = Icons.Outlined.Delete,
+                        imageVector = Icons.Rounded.DeleteOutline,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(18.dp)
@@ -1175,231 +1169,26 @@ private fun FilmDetailPage(
 
         // 6. Personalized Taste Evaluation («✨ Чи підійде мені?») — strictly shown only when >= 15 watched & Gemini key configured
         if (showTasteCheckButton) {
-            val tasteShape = RoundedCornerShape(12.dp)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 24.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Surface(
-                    shape = tasteShape,
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-                    tonalElevation = 0.dp,
-                    shadowElevation = 0.dp,
-                    modifier = Modifier
-                        .clip(tasteShape)
-                        .clickable {
-                            showTasteDialog = true
-                            if (tasteResult == null && !isLoadingTaste) {
-                                isLoadingTaste = true
-                                tasteError = null
-                                scope.launch {
-                                    onEvaluateTaste().fold(
-                                        onSuccess = { evaluation ->
-                                            tasteResult = evaluation
-                                            isLoadingTaste = false
-                                        },
-                                        onFailure = { err ->
-                                            tasteError = err.message ?: "Не вдалося отримати аналіз Gemini"
-                                            isLoadingTaste = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "Чи підійде мені?",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
+                TasteCheckCapsuleButton(
+                    onClick = { showTasteDialog = true }
+                )
             }
         }
     }
 
     // Personalized Taste Evaluation Dialog («Чи підійде мені?»)
     if (showTasteDialog) {
-        val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
-        Dialog(onDismissRequest = { showTasteDialog = false }) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                tonalElevation = 0.dp,
-                shadowElevation = 0.dp
-            ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = "Чи підійде мені?",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-
-                    when {
-                        isLoadingTaste -> {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            ) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                Text(
-                                    text = "Gemini аналізує ваш смак…",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        !tasteError.isNullOrBlank() -> {
-                            Text(
-                                text = tasteError!!,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
-
-                        tasteResult != null -> {
-                            val result = tasteResult!!
-                            val (pillBg, pillBorder, pillContent, pillIcon) = when (result.verdict) {
-                                TasteVerdict.RECOMMEND -> {
-                                    if (isDarkTheme) {
-                                        TastePillColors(
-                                            bg = Color(0xFF133322),
-                                            border = Color(0xFF4ADE80).copy(alpha = 0.38f),
-                                            content = Color(0xFF6EE7B7),
-                                            icon = Icons.Rounded.CheckCircle
-                                        )
-                                    } else {
-                                        TastePillColors(
-                                            bg = Color(0xFFD8F3E5),
-                                            border = Color(0xFF2E8B57).copy(alpha = 0.35f),
-                                            content = Color(0xFF145A32),
-                                            icon = Icons.Rounded.CheckCircle
-                                        )
-                                    }
-                                }
-
-                                TasteVerdict.MIXED -> {
-                                    if (isDarkTheme) {
-                                        TastePillColors(
-                                            bg = Color(0xFF3A2A0B),
-                                            border = Color(0xFFFBBF24).copy(alpha = 0.38f),
-                                            content = Color(0xFFFCD34D),
-                                            icon = Icons.Rounded.AutoAwesome
-                                        )
-                                    } else {
-                                        TastePillColors(
-                                            bg = Color(0xFFFEF3C7),
-                                            border = Color(0xFFD97706).copy(alpha = 0.35f),
-                                            content = Color(0xFF92400E),
-                                            icon = Icons.Rounded.AutoAwesome
-                                        )
-                                    }
-                                }
-
-                                TasteVerdict.NOT_RECOMMEND -> TastePillColors(
-                                    bg = MaterialTheme.colorScheme.errorContainer,
-                                    border = MaterialTheme.colorScheme.error.copy(alpha = 0.35f),
-                                    content = MaterialTheme.colorScheme.error,
-                                    icon = Icons.Rounded.ThumbDownOffAlt
-                                )
-                            }
-
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = pillBg,
-                                border = BorderStroke(1.dp, pillBorder),
-                                tonalElevation = 0.dp,
-                                shadowElevation = 0.dp
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = pillIcon,
-                                        contentDescription = null,
-                                        tint = pillContent,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = result.verdictLabel,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = pillContent
-                                    )
-                                }
-                            }
-
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                result.reasons.forEach { reason ->
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.Top
-                                    ) {
-                                        Text(
-                                            text = "•",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = pillContent
-                                        )
-                                        Text(
-                                            text = reason,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        TextButton(onClick = { showTasteDialog = false }) {
-                            Text("Закрити")
-                        }
-                    }
-                }
-            }
-        }
+        TasteEvaluationDialog(
+            filmId = film.id,
+            onEvaluateTaste = onEvaluateTaste,
+            onDismiss = { showTasteDialog = false }
+        )
     }
 
     // In-App Recommendation Recipient Picker Dialog
@@ -1632,10 +1421,3 @@ internal fun buildShareMovieText(film: FilmEntity): String {
 
     return sb.toString()
 }
-
-private data class TastePillColors(
-    val bg: Color,
-    val border: Color,
-    val content: Color,
-    val icon: androidx.compose.ui.graphics.vector.ImageVector
-)

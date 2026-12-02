@@ -32,7 +32,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocalFireDepartment
@@ -335,7 +335,7 @@ fun InlineFilterPanel(
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Explore,
+                                imageVector = Icons.Rounded.Explore,
                                 contentDescription = null,
                                 tint = if (filterState.notInLibraryMode) {
                                     MaterialTheme.colorScheme.primary

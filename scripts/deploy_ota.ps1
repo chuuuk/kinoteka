@@ -55,7 +55,7 @@ $TagName = "v$VersionName"
 $DirectApkUrl = "https://github.com/$GitHubUser/$ReleasesRepo/releases/download/$TagName/$ApkFileName"
 
 if ([string]::IsNullOrWhiteSpace($Changelog)) {
-    $Changelog = "## ✨ Нове у v1.2.4`n• Оновлено основну модель Gemini API на gemini-3.5-flash-lite із ланцюжком fallback: gemini-3.5-flash-lite → gemini-3.5-flash → gemini-2.5-flash-lite.`n• Увімкнено автоматичний fallback при HTTP 404 (на додачу до HTTP 429/503 і таймаутів) та усунено дублювання тексту помилок у логах і діалогах.`n• Виправлено HTTP 400 INVALID_ARGUMENT для gemini-3.5-flash-lite: прибрано несумісні поля thinkingConfig і responseSchema з generationConfig у всіх запитах Gemini."
+    $Changelog = "## ✨ Нове у v1.2.5`n• Додано «✨ Чи підійде мені?» у швидкому перегляді фільму (від 15 переглянутих стрічок, зі спільним кешем вердикту без зайвих токенів).`n• Виправлено жест «Назад» під час пошуку: покроково знімає фокус і очищає пошуковий запит із поверненням на вкладку замість закриття застосунку.`n• Перероблено контекстне меню вкладок у 3 групи («ШІ», «Вкладка» з об'єднаним «Налаштувати», небезпечна дія «Видалити вкладку») та додано кнопку «✨ Наповнити» на порожніх власних вкладках.`n• Уніфіковано всі іконки застосунку в єдиний заокруглений стиль Icons.Rounded.*."
 }
 
 # 3. Prepare hosting/public (strictly JSON-only, never .apk to remain Spark-plan compatible)

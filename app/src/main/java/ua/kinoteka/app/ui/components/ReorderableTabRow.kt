@@ -41,14 +41,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -115,8 +116,7 @@ fun ReorderableTabRow(
     onTabDragEnd: (draggedTabId: String, finalIndex: Int, didReorder: Boolean) -> Unit,
     onTabDragCancel: (didReorder: Boolean) -> Unit,
     onSetMainTab: (LibraryTab) -> Unit,
-    onEditTab: (LibraryTab) -> Unit,
-    onRenameTab: (LibraryTab) -> Unit,
+    onConfigureTab: (LibraryTab) -> Unit,
     onShareCustomTab: (LibraryTab) -> Unit,
     onDeleteTab: (LibraryTab) -> Unit,
     onAddTabClick: () -> Unit,
@@ -522,93 +522,105 @@ fun ReorderableTabRow(
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                     tonalElevation = 0.dp,
                                     shadowElevation = 0.dp,
-                                    modifier = Modifier.widthIn(min = 216.dp, max = 264.dp)
+                                    modifier = Modifier.widthIn(min = 244.dp, max = 286.dp)
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(vertical = 6.dp)
+                                        modifier = Modifier.padding(vertical = 8.dp)
                                     ) {
                                         val isWatchlist = tab.id == BuiltInTabs.WATCHLIST_ID
                                         val showFill = showGeminiActionsInMenu && (isWatchlist || !tab.isBuiltIn)
                                         val showAutoSort = showGeminiActionsInMenu && isWatchlist
+                                        val neutralIconTint = MaterialTheme.colorScheme.onSurfaceVariant
 
-                                        if (showFill) {
-                                            TabContextMenuRow(
-                                                label = "Наповнити",
-                                                icon = Icons.Rounded.AutoAwesome,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                emphasized = true,
-                                                onClick = {
-                                                    menuOpenTabId = null
-                                                    onGeminiFillTab(tab)
-                                                }
-                                            )
-                                        }
-                                        if (showAutoSort) {
-                                            TabContextMenuRow(
-                                                label = "Автосортувати",
-                                                icon = Icons.Rounded.AutoFixHigh,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                emphasized = true,
-                                                onClick = {
-                                                    menuOpenTabId = null
-                                                    onGeminiAutoSortWatchlist()
-                                                }
-                                            )
-                                        }
+                                        // Group 1 — «ШІ»
                                         if (showFill || showAutoSort) {
+                                            TabContextMenuSectionHeader(title = "ШІ")
+                                            if (showFill) {
+                                                TabContextMenuRow(
+                                                    label = "Наповнити",
+                                                    subtitle = "Додати фільми за темою",
+                                                    icon = Icons.Rounded.AutoAwesome,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    emphasized = true,
+                                                    onClick = {
+                                                        menuOpenTabId = null
+                                                        onGeminiFillTab(tab)
+                                                    }
+                                                )
+                                            }
+                                            if (showAutoSort) {
+                                                TabContextMenuRow(
+                                                    label = "Автосортувати",
+                                                    subtitle = "Розкласти фільми за настроєм і жанром",
+                                                    icon = Icons.Rounded.AutoFixHigh,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    emphasized = true,
+                                                    onClick = {
+                                                        menuOpenTabId = null
+                                                        onGeminiAutoSortWatchlist()
+                                                    }
+                                                )
+                                            }
                                             HorizontalDivider(
-                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                                                modifier = Modifier.padding(vertical = 4.dp)
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                             )
                                         }
 
+                                        // Group 2 — «Вкладка» (uniform monochrome grey onSurfaceVariant icons)
+                                        TabContextMenuSectionHeader(title = "Вкладка")
                                         TabContextMenuRow(
-                                            label = "Редагувати",
-                                            icon = Icons.Rounded.Edit,
-                                            tint = MaterialTheme.colorScheme.primary,
+                                            label = "Налаштувати",
+                                            subtitle = "Назва, значок, склад",
+                                            icon = Icons.Rounded.Tune,
+                                            tint = neutralIconTint,
                                             onClick = {
                                                 menuOpenTabId = null
-                                                onEditTab(tab)
+                                                onConfigureTab(tab)
                                             }
                                         )
-                                        TabContextMenuRow(
-                                            label = if (tab.isMain) "Головна вкладка" else "Зробити головною",
-                                            icon = Icons.Rounded.Home,
-                                            tint = if (tab.isMain) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            enabled = !tab.isMain,
-                                            textColor = if (tab.isMain) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.onSurface,
-                                            onClick = {
-                                                menuOpenTabId = null
-                                                onSetMainTab(tab)
-                                            }
-                                        )
-                                        TabContextMenuRow(
-                                            label = "Перейменувати",
-                                            icon = Icons.Outlined.Edit,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            onClick = {
-                                                menuOpenTabId = null
-                                                onRenameTab(tab)
-                                            }
-                                        )
+                                        if (tab.isMain) {
+                                            TabContextMenuRow(
+                                                label = "Головна",
+                                                icon = Icons.Rounded.Check,
+                                                tint = neutralIconTint.copy(alpha = 0.6f),
+                                                textColor = neutralIconTint.copy(alpha = 0.72f),
+                                                enabled = false,
+                                                onClick = {}
+                                            )
+                                        } else {
+                                            TabContextMenuRow(
+                                                label = "Зробити головною",
+                                                icon = Icons.Rounded.Home,
+                                                tint = neutralIconTint,
+                                                onClick = {
+                                                    menuOpenTabId = null
+                                                    onSetMainTab(tab)
+                                                }
+                                            )
+                                        }
                                         if (!tab.isBuiltIn) {
                                             TabContextMenuRow(
-                                                label = "Спільний доступ",
-                                                icon = Icons.Rounded.Group,
-                                                tint = if (tab.isShared) MaterialTheme.colorScheme.primary
-                                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                label = "Поділитися",
+                                                icon = Icons.Rounded.Share,
+                                                tint = neutralIconTint,
                                                 onClick = {
                                                     menuOpenTabId = null
                                                     onShareCustomTab(tab)
                                                 }
                                             )
                                         }
+
+                                        // Group 3 — Dangerous Action (extra vertical spacing + subtle divider)
                                         if (tabs.size > 1) {
+                                            Spacer(Modifier.height(4.dp))
+                                            HorizontalDivider(
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                            )
                                             TabContextMenuRow(
                                                 label = "Видалити вкладку",
-                                                icon = Icons.Outlined.Delete,
+                                                icon = Icons.Rounded.DeleteOutline,
                                                 tint = MaterialTheme.colorScheme.error,
                                                 textColor = MaterialTheme.colorScheme.error,
                                                 onClick = {
@@ -713,10 +725,22 @@ private class SafeEdgeTabMenuPositionProvider(
 }
 
 @Composable
+private fun TabContextMenuSectionHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
+    )
+}
+
+@Composable
 private fun TabContextMenuRow(
     label: String,
     icon: ImageVector,
     tint: Color,
+    subtitle: String? = null,
     enabled: Boolean = true,
     emphasized: Boolean = false,
     textColor: Color = MaterialTheme.colorScheme.onSurface,
@@ -729,7 +753,7 @@ private fun TabContextMenuRow(
             .padding(horizontal = 6.dp)
             .clip(rowShape)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = if (subtitle != null) 8.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -739,11 +763,20 @@ private fun TabContextMenuRow(
             tint = tint,
             modifier = Modifier.size(20.dp)
         )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Normal,
-            color = textColor
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Medium,
+                color = textColor
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
