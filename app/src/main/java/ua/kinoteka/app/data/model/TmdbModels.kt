@@ -201,3 +201,23 @@ data class ResolvedPlotMatch(
         get() = libraryFilmId ?: tmdbResult?.compositeId
             ?: "${match.mediaType}_${match.title.trim().lowercase()}_${match.year ?: 0}"
 }
+
+enum class TasteVerdict(val apiValue: String, val defaultLabelUk: String) {
+    RECOMMEND("recommend", "Рекомендую"),
+    MIXED("mixed", "Під настрій"),
+    NOT_RECOMMEND("not_recommend", "Не рекомендую");
+
+    companion object {
+        fun fromApi(raw: String): TasteVerdict = when (raw.trim().lowercase()) {
+            "recommend", "recommended", "yes" -> RECOMMEND
+            "not_recommend", "not_recommended", "skip", "no" -> NOT_RECOMMEND
+            else -> MIXED
+        }
+    }
+}
+
+data class TasteEvaluationResult(
+    val verdict: TasteVerdict,
+    val verdictLabel: String,
+    val reasons: List<String>
+)

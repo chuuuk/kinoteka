@@ -37,6 +37,7 @@ import ua.kinoteka.app.data.model.GeminiRecommendationItem
 import ua.kinoteka.app.data.model.MediaCategory
 import ua.kinoteka.app.data.model.ResolvedExternalRecommendation
 import ua.kinoteka.app.data.model.ResolvedPlotMatch
+import ua.kinoteka.app.data.model.TasteEvaluationResult
 import ua.kinoteka.app.data.model.TmdbCollectionDetails
 import ua.kinoteka.app.data.model.TmdbCollectionSearchResult
 import ua.kinoteka.app.data.model.TmdbDetailedItem
@@ -98,7 +99,7 @@ class KinotekaRepository(
     private var hasReceivedPersonalServerSnap = false
     private val collectionDetailsCache = ConcurrentHashMap<Int, TmdbCollectionDetails>()
     private val vibeTagsInFlight = ConcurrentHashMap<String, Boolean>()
-    private val antiRecsCache = ConcurrentHashMap<String, List<String>>()
+    private val tasteEvalCache = ConcurrentHashMap<String, TasteEvaluationResult>()
     private var collectionBackfillStarted = false
     @Volatile
     private var lastLocalTabOrderSaveAtMs: Long = 0L
@@ -1899,24 +1900,24 @@ class KinotekaRepository(
     }
 
     /**
-     * Cached Anti-Recommendations («Не рекомендую») — requires >= 15 watched items.
+     * Cached Personalized Taste Evaluation («✨ Чи підійде мені?») — requires >= 15 watched items.
      */
-    suspend fun getAntiRecommendationsForFilm(
+    suspend fun evaluateTasteForFilm(
         film: FilmEntity,
         watchedFilms: List<FilmEntity>,
         favoriteFilms: List<FilmEntity>
-    ): Result<List<String>> {
+    ): Result<TasteEvaluationResult> {
         if (watchedFilms.size < 15) {
             return Result.failure(IllegalStateException("Потрібно щонайменше 15 переглянутих стрічок для аналізу"))
         }
-        antiRecsCache[film.id]?.let { return Result.success(it) }
-        val res = geminiApi.generateAntiRecommendations(
+        tasteEvalCache[film.id]?.let { return Result.success(it) }
+        val res = geminiApi.evaluateTasteMatch(
             film = film,
             watchedFilms = watchedFilms,
             favoriteFilms = favoriteFilms,
             apiKey = effectiveGeminiKey()
         )
-        res.onSuccess { reasons -> antiRecsCache[film.id] = reasons }
+        res.onSuccess { evaluation -> tasteEvalCache[film.id] = evaluation }
         return res
     }
 

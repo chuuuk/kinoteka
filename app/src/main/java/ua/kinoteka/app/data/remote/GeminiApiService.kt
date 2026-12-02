@@ -21,6 +21,8 @@ import ua.kinoteka.app.data.model.BuiltInTabs
 import ua.kinoteka.app.data.model.GeminiExtractionResult
 import ua.kinoteka.app.data.model.GeminiRecommendationItem
 import ua.kinoteka.app.data.model.PlotSearchMatch
+import ua.kinoteka.app.data.model.TasteEvaluationResult
+import ua.kinoteka.app.data.model.TasteVerdict
 import ua.kinoteka.app.data.model.UnifiedRecommendationsRaw
 import ua.kinoteka.app.util.AppLogger
 import ua.kinoteka.app.util.LogSource
@@ -41,7 +43,7 @@ class GeminiApiService(
 
     companion object {
         private const val PRIMARY_MODEL = "gemini-2.5-flash"
-        private const val FALLBACK_MODEL = "gemini-2.0-flash"
+        private const val FALLBACK_MODEL = "gemini-2.5-flash-lite"
         private const val BASE_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
         private const val HEADER_API_KEY = "X-goog-api-key"
         private const val MAX_IMAGE_DIM = 800
@@ -196,7 +198,7 @@ class GeminiApiService(
                         )
                         val genConfig = JSONObject()
                             .put("temperature", 0.1)
-                            .put("maxOutputTokens", 220)
+                            .put("maxOutputTokens", 300)
                             .put("responseMimeType", "application/json")
                             .put("responseSchema", extractionSchema)
                         if (includeThinkingConfig) {
@@ -1007,15 +1009,16 @@ class GeminiApiService(
     }
 
     /**
-     * Anti-Recommendations («Не рекомендую»): compares target film against user's watched & favorite
-     * history (called ONLY when watchedCount >= 15) and returns 2–3 candid Ukrainian reasons why it might not fit.
+     * Personalized Taste Evaluation («✨ Чи підійде мені?»): compares target film against user's
+     * watched & favorite history (called ONLY when watchedCount >= 15) and returns an honest
+     * structured verdict (`recommend` | `mixed` | `not_recommend`) plus 2–3 specific Ukrainian reasons.
      */
-    suspend fun generateAntiRecommendations(
+    suspend fun evaluateTasteMatch(
         film: FilmEntity,
         watchedFilms: List<FilmEntity>,
         favoriteFilms: List<FilmEntity>,
         apiKey: String
-    ): Result<List<String>> = withContext(Dispatchers.IO) {
+    ): Result<TasteEvaluationResult> = withContext(Dispatchers.IO) {
         val totalStartMs = SystemClock.elapsedRealtime()
         runCatching {
             val cleanKey = apiKey.trim()
@@ -1036,7 +1039,7 @@ class GeminiApiService(
                 }
 
             val prompt = """
-                You are an honest, insightful Ukrainian film critic helping a user decide whether to SKIP this title.
+                You are an honest, insightful Ukrainian film & TV taste advisor helping a user evaluate whether this title matches their personal taste.
                 Target title: ${film.titleUk} (${film.originalTitle}, ${film.year ?: "—"}), type=${film.mediaType}, genres=${film.genres.joinToString(", ")}, rating=${film.displayRating ?: "—"}.
                 Overview: ${(film.overview.ifBlank { film.overviewEn.orEmpty() }).take(320)}
 
@@ -1047,13 +1050,34 @@ class GeminiApiService(
                 $favCompact
 
                 Task:
-                Give 2 to 3 specific, candid, constructive reasons in natural Ukrainian (each 1-2 short sentences, zero Russianisms) why this movie/series might NOT suit this specific user's taste based on their watched & wishlisted patterns (pacing, tone, genre mismatch, length, predictability, etc.).
-                Return ONLY a JSON array of 2 to 3 Ukrainian strings.
+                Objectively evaluate how well this title fits this user's taste profile (patterns in genres, tone, pacing, ratings, rewatches, and wishlist):
+                - Set "verdict": "recommend" and "verdictLabel": "Рекомендую" when the title strongly aligns with their taste.
+                - Set "verdict": "mixed" and "verdictLabel": "Під настрій" when it's a partial match or depends on mood/expectations.
+                - Set "verdict": "not_recommend" and "verdictLabel": "Не рекомендую" ONLY when the title genuinely clashes with their preferences or risks disappointing them.
+                - Provide 2 to 3 concise, specific bullet points in natural Ukrainian (each 1–2 short sentences, zero Russianisms) in "reasons" explaining WHY it fits or WHY it might disappoint.
+                Return ONLY a valid JSON object matching the schema.
             """.trimIndent()
 
             val schema = JSONObject()
-                .put("type", "ARRAY")
-                .put("items", JSONObject().put("type", "STRING"))
+                .put("type", "OBJECT")
+                .put(
+                    "properties",
+                    JSONObject()
+                        .put(
+                            "verdict",
+                            JSONObject()
+                                .put("type", "STRING")
+                                .put("enum", JSONArray().put("recommend").put("mixed").put("not_recommend"))
+                        )
+                        .put("verdictLabel", JSONObject().put("type", "STRING"))
+                        .put(
+                            "reasons",
+                            JSONObject()
+                                .put("type", "ARRAY")
+                                .put("items", JSONObject().put("type", "STRING"))
+                        )
+                )
+                .put("required", JSONArray().put("verdict").put("verdictLabel").put("reasons"))
 
             val callResult = executeWithFallback(
                 apiKey = cleanKey,
@@ -1069,8 +1093,8 @@ class GeminiApiService(
                             )
                         )
                         val genConfig = JSONObject()
-                            .put("temperature", 0.45)
-                            .put("maxOutputTokens", 500)
+                            .put("temperature", 0.4)
+                            .put("maxOutputTokens", 650)
                             .put("responseMimeType", "application/json")
                             .put("responseSchema", schema)
                         if (includeThinkingConfig) {
@@ -1082,25 +1106,43 @@ class GeminiApiService(
             )
 
             val cleaned = sanitizeMalformedJson(stripMarkdownCodeFence(extractCandidateText(callResult.body)))
-            val arrStart = cleaned.indexOf('[')
-            val arrEnd = cleaned.lastIndexOf(']')
-            val arr = if (arrStart >= 0 && arrEnd > arrStart) {
-                runCatching { JSONArray(cleaned.substring(arrStart, arrEnd + 1)) }.getOrNull()
+            val objStart = cleaned.indexOf('{')
+            val objEnd = cleaned.lastIndexOf('}')
+            val root = if (objStart >= 0 && objEnd > objStart) {
+                runCatching { JSONObject(cleaned.substring(objStart, objEnd + 1)) }.getOrNull()
             } else null
 
+            val verdict = TasteVerdict.fromApi(root?.optString("verdict", "mixed").orEmpty())
+            val rawLabel = root?.optString("verdictLabel", "")?.trim().orEmpty()
+            val verdictLabel = when {
+                rawLabel.equals("Рекомендую", ignoreCase = true) ||
+                    rawLabel.equals("Під настрій", ignoreCase = true) ||
+                    rawLabel.equals("Не рекомендую", ignoreCase = true) -> rawLabel
+                else -> verdict.defaultLabelUk
+            }
+
+            val reasonsArr = root?.optJSONArray("reasons")
             val reasons = mutableListOf<String>()
-            if (arr != null) {
-                for (i in 0 until arr.length()) {
-                    val r = arr.optString(i, "").trim()
+            if (reasonsArr != null) {
+                for (i in 0 until reasonsArr.length()) {
+                    val r = reasonsArr.optString(i, "").trim()
                     if (r.isNotBlank()) reasons.add(r)
                 }
             }
+
             val totalMs = SystemClock.elapsedRealtime() - totalStartMs
-            AppLogger.info(LogSource.GEMINI, "Антирекомендації для «${film.titleUk}» за $totalMs мс: ${reasons.size} причин")
+            AppLogger.info(
+                LogSource.GEMINI,
+                "Оцінка смаку для «${film.titleUk}» за $totalMs мс (${callResult.model}): verdict=${verdict.apiValue}, причин=${reasons.size}"
+            )
             require(reasons.isNotEmpty()) { "Не вдалося сформувати аналіз для цієї стрічки" }
-            reasons.take(3)
+            TasteEvaluationResult(
+                verdict = verdict,
+                verdictLabel = verdictLabel,
+                reasons = reasons.take(3)
+            )
         }.onFailure { err ->
-            AppLogger.error(LogSource.GEMINI, "Помилка антирекомендацій: ${err.message}", err)
+            AppLogger.error(LogSource.GEMINI, "Помилка оцінки смаку: ${err.message}", err)
         }
     }
 
@@ -1174,8 +1216,10 @@ class GeminiApiService(
 
     /**
      * Executes against primary [PRIMARY_MODEL] (`gemini-2.5-flash`).
-     * Retries once after a brief backoff on transient HTTP 429, strips `responseSchema` if HTTP 400
-     * rejects schema, and falls back to [FALLBACK_MODEL] (`gemini-2.0-flash`) on HTTP 404/429/503 or timeout.
+     * - Strips `responseSchema`/`thinkingConfig` and retries once if HTTP 400 explicitly rejects them.
+     * - Retries once after a brief backoff on transient HTTP 429.
+     * - Falls back to [FALLBACK_MODEL] (`gemini-2.5-flash-lite`) ONLY on transient HTTP 429/503 or timeout.
+     * - Never masks primary non-retryable errors (`400`/`403`/`404`) with a fallback model error.
      */
     private fun executeWithFallback(
         apiKey: String,
@@ -1190,7 +1234,8 @@ class GeminiApiService(
             if (res.code == 400 && (
                     res.body.contains("thinkingConfig", ignoreCase = true) ||
                         res.body.contains("responseSchema", ignoreCase = true) ||
-                        res.body.contains("response_schema", ignoreCase = true)
+                        res.body.contains("response_schema", ignoreCase = true) ||
+                        res.body.contains("Unknown name", ignoreCase = true)
                     )
             ) {
                 val stripped = JSONObject(payload.toString())
@@ -1229,8 +1274,10 @@ class GeminiApiService(
             return primaryResult
         }
 
+        // Only fall back to gemini-2.5-flash-lite on transient 429 / 503 or network timeout.
+        // Non-retryable primary errors (400 bad request, 403 invalid/restricted key, 404, etc.) surface directly.
         val shouldFallback = primaryTimeoutErr != null ||
-            primaryResult?.code in setOf(404, 429, 503)
+            primaryResult?.code in setOf(429, 503)
 
         if (!shouldFallback && primaryResult != null) {
             throw buildHttpError(primaryResult)
@@ -1243,9 +1290,12 @@ class GeminiApiService(
             )
         }
 
-        // Fallback attempt on gemini-2.0-flash (no thinkingConfig)
-        val fallbackResult = sendWithSchemaGuard(FALLBACK_MODEL, includeThinking = false)
+        val fallbackResult = sendWithSchemaGuard(FALLBACK_MODEL, includeThinking = true)
         if (!fallbackResult.isSuccessful) {
+            // Never mask a primary transient error with a fallback 404/400 error
+            if (primaryResult != null && fallbackResult.code in setOf(400, 404)) {
+                throw buildHttpError(primaryResult)
+            }
             throw buildHttpError(fallbackResult)
         }
         return fallbackResult
@@ -1290,13 +1340,27 @@ class GeminiApiService(
         return msg.contains("timeout") || msg.contains("timed out") || msg.contains("canceled")
     }
 
+    private fun extractApiErrorMessage(body: String): String? = runCatching {
+        JSONObject(body).optJSONObject("error")?.optString("message", "")?.trim()
+            ?.takeIf { it.isNotBlank() }
+    }.getOrNull()
+
     private fun buildHttpError(result: HttpCallResult): IllegalStateException {
+        val apiMsg = extractApiErrorMessage(result.body)
+        val isApiKeyError = result.code == 403 || (
+            result.code == 400 && (
+                result.body.contains("API_KEY_INVALID", ignoreCase = true) ||
+                    result.body.contains("API key", ignoreCase = true)
+                )
+            )
         return IllegalStateException(
-            when (result.code) {
-                400, 403 -> "Невірний або обмежений Gemini API-ключ (${result.code})"
-                404 -> "Модель Gemini не знайдено (${result.model}, HTTP 404)"
-                429 -> "Перевищено ліміт запитів Gemini (HTTP 429)"
-                503 -> "Сервіс Gemini тимчасово перевантажений (HTTP 503)"
+            when {
+                isApiKeyError -> "Невірний або обмежений Gemini API-ключ (HTTP ${result.code})"
+                result.code == 400 -> apiMsg?.let { "Некоректний запит Gemini (HTTP 400): ${it.take(140)}" }
+                    ?: "Некоректний запит Gemini (${result.model}, HTTP 400)"
+                result.code == 404 -> "Модель Gemini недоступна (${result.model}, HTTP 404)"
+                result.code == 429 -> "Перевищено ліміт запитів Gemini (HTTP 429)"
+                result.code == 503 -> "Сервіс Gemini тимчасово перевантажений (HTTP 503)"
                 else -> "Помилка Gemini API (${result.model}, HTTP ${result.code})"
             }
         )

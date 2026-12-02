@@ -55,7 +55,7 @@ $TagName = "v$VersionName"
 $DirectApkUrl = "https://github.com/$GitHubUser/$ReleasesRepo/releases/download/$TagName/$ApkFileName"
 
 if ([string]::IsNullOrWhiteSpace($Changelog)) {
-    $Changelog = "## ✨ Нове у v1.2.2`n• Кнопку Gemini ✨ перенесено всередину рядка пошуку (1 дотик відкриває «Рекомендації Gemini», а при введенні тексту вона плавно змінюється на «✕»); «✨ Наповнити» та «✨ Автосортувати» перенесено в контекстне меню вкладок із безпечними відступами ≥16 dp і плавною анімацією.`n• Стабільне перетягування вкладок без стрибків панелі та автоматичне зняття фокусу пошуку після «Назад» і згортання застосунку.`n• Єдині рекомендації Gemini без HTTP 429 (gemini-2.5-flash + fallback gemini-2.0-flash): суцільні картки «У вашій бібліотеці» + пунктирні «З бази IMDb» із додаванням в 1 дотик.`n• Нові ШІ-можливості: «✨ Знайти за сюжетом», вайб-теги на картці фільму (з кешуванням у Firebase), хронологічний «Порядок перегляду» франшиз та кнопка «Не рекомендую» (від 15 переглянутих).`n• Покращене розпізнавання скриншотів через «Поділитися в Кінотеку» (двомовний пошук IMDb, строга JSON-схема та дружня картка помилки)."
+    $Changelog = "## ✨ Нове у v1.2.3`n• Виправлено помилки Gemini API (HTTP 404): прибрано застарілу модель gemini-2.0-flash, встановлено gemini-2.5-flash як основну та gemini-2.5-flash-lite як єдиний fallback при тимчасових помилках 429/503 зі збереженням первинних помилок запиту.`n• Перероблено кнопку оцінки смаку на картці фільму: замість червоної «Не рекомендую» — нейтральна «✨ Чи підійде мені?» (від 15 переглянутих стрічок), яка у діалозі показує вердикт («Рекомендую», «Під настрій» або «Не рекомендую») та 2–3 конкретні причини українською."
 }
 
 # 3. Prepare hosting/public (strictly JSON-only, never .apk to remain Spark-plan compatible)
@@ -144,15 +144,21 @@ if ($UploadResult.browser_download_url) {
     Write-Host "Uploaded APK asset: $($UploadResult.browser_download_url) ($($UploadResult.size) bytes)"
 }
 
-# 5. Deploy version.json to Firebase Hosting
-$FirebaseCmd = (Get-Command firebase -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
+# 5. Deploy version.json to Firebase Hosting via globally installed firebase.cmd / firebase on PATH
+$FirebaseCmd = (Get-Command firebase.cmd -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
 if (-not $FirebaseCmd) {
-    $LocalFirebase = Join-Path $RepoRoot "tools\firebase.exe"
-    if (Test-Path $LocalFirebase) {
-        $FirebaseCmd = $LocalFirebase
-    } else {
-        throw "Firebase CLI not found in PATH or tools\firebase.exe."
+    $NpmFirebase = Join-Path $env:APPDATA "npm\firebase.cmd"
+    if (Test-Path $NpmFirebase) {
+        $FirebaseCmd = $NpmFirebase
     }
+}
+if (-not $FirebaseCmd) {
+    $FirebaseCmd = (Get-Command firebase -ErrorAction SilentlyContinue |
+        Where-Object { $_.Source -notlike "*\tools\firebase.exe" } |
+        Select-Object -First 1 -ExpandProperty Source)
+}
+if (-not $FirebaseCmd) {
+    throw "Global Firebase CLI (firebase.cmd) not found in PATH or $env:APPDATA\npm\firebase.cmd. Install via: npm install -g firebase-tools"
 }
 
 Push-Location $RepoRoot

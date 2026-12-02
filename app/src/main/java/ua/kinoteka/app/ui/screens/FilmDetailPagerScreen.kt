@@ -42,6 +42,7 @@ import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.ThumbDownOffAlt
@@ -76,6 +77,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -88,6 +91,8 @@ import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.launch
 import ua.kinoteka.app.data.local.FilmEntity
 import ua.kinoteka.app.data.model.AppUser
+import ua.kinoteka.app.data.model.TasteEvaluationResult
+import ua.kinoteka.app.data.model.TasteVerdict
 import ua.kinoteka.app.data.model.TmdbCollectionDetails
 import ua.kinoteka.app.data.model.TmdbSearchResult
 import ua.kinoteka.app.data.remote.StreamingSearchResult
@@ -276,7 +281,7 @@ fun FilmDetailPagerScreen(
                 onSearchStreaming = { uk, orig, yr ->
                     viewModel.searchStreamingLinks(uk, orig, yr)
                 },
-                onFetchAntiRecommendations = { viewModel.fetchAntiRecommendations(film) },
+                onEvaluateTaste = { viewModel.evaluateTasteForFilm(film) },
                 onDelete = { viewModel.deleteFilm(film) }
             )
         }
@@ -345,7 +350,7 @@ private fun FilmDetailPage(
     onAddCollectionPart: (TmdbSearchResult) -> Unit,
     showWhereToWatchButton: Boolean,
     onSearchStreaming: suspend (titleUk: String, originalTitle: String?, year: Int?) -> List<StreamingSearchResult>,
-    onFetchAntiRecommendations: suspend () -> Result<List<String>>,
+    onEvaluateTaste: suspend () -> Result<TasteEvaluationResult>,
     onDelete: () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
@@ -363,10 +368,10 @@ private fun FilmDetailPage(
     var isTranslating by remember(film.id) { mutableStateOf(false) }
     var showFullscreenPoster by remember(film.id) { mutableStateOf(false) }
     var showWhereToWatch by remember(film.id) { mutableStateOf(false) }
-    var showAntiRecDialog by remember(film.id) { mutableStateOf(false) }
-    var isLoadingAntiRec by remember(film.id) { mutableStateOf(false) }
-    var antiRecReasons by remember(film.id) { mutableStateOf<List<String>?>(null) }
-    var antiRecError by remember(film.id) { mutableStateOf<String?>(null) }
+    var showTasteDialog by remember(film.id) { mutableStateOf(false) }
+    var isLoadingTaste by remember(film.id) { mutableStateOf(false) }
+    var tasteResult by remember(film.id) { mutableStateOf<TasteEvaluationResult?>(null) }
+    var tasteError by remember(film.id) { mutableStateOf<String?>(null) }
 
     val listsModified = draftLists != film.customLists.toSet()
 
@@ -1127,7 +1132,7 @@ private fun FilmDetailPage(
             }
         }
 
-        val showAntiRecButton = watchedCount >= 15 && hasGeminiKey
+        val showTasteCheckButton = watchedCount >= 15 && hasGeminiKey
 
         if (isInLibrary) {
             Spacer(Modifier.height(20.dp))
@@ -1138,7 +1143,7 @@ private fun FilmDetailPage(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = if (showAntiRecButton) 12.dp else 24.dp),
+                    .padding(bottom = if (showTasteCheckButton) 12.dp else 24.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1162,15 +1167,15 @@ private fun FilmDetailPage(
                     )
                 }
             }
-        } else if (!showAntiRecButton) {
+        } else if (!showTasteCheckButton) {
             Spacer(Modifier.height(24.dp))
         } else {
             Spacer(Modifier.height(18.dp))
         }
 
-        // 6. Anti-Recommendations («Не рекомендую») — strictly shown only when >= 15 watched & Gemini key configured
-        if (showAntiRecButton) {
-            val antiShape = RoundedCornerShape(12.dp)
+        // 6. Personalized Taste Evaluation («✨ Чи підійде мені?») — strictly shown only when >= 15 watched & Gemini key configured
+        if (showTasteCheckButton) {
+            val tasteShape = RoundedCornerShape(12.dp)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1178,27 +1183,27 @@ private fun FilmDetailPage(
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
-                    shape = antiShape,
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                    shape = tasteShape,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                     tonalElevation = 0.dp,
                     shadowElevation = 0.dp,
                     modifier = Modifier
-                        .clip(antiShape)
+                        .clip(tasteShape)
                         .clickable {
-                            showAntiRecDialog = true
-                            if (antiRecReasons == null && !isLoadingAntiRec) {
-                                isLoadingAntiRec = true
-                                antiRecError = null
+                            showTasteDialog = true
+                            if (tasteResult == null && !isLoadingTaste) {
+                                isLoadingTaste = true
+                                tasteError = null
                                 scope.launch {
-                                    onFetchAntiRecommendations().fold(
-                                        onSuccess = { reasons ->
-                                            antiRecReasons = reasons
-                                            isLoadingAntiRec = false
+                                    onEvaluateTaste().fold(
+                                        onSuccess = { evaluation ->
+                                            tasteResult = evaluation
+                                            isLoadingTaste = false
                                         },
                                         onFailure = { err ->
-                                            antiRecError = err.message ?: "Не вдалося отримати аналіз Gemini"
-                                            isLoadingAntiRec = false
+                                            tasteError = err.message ?: "Не вдалося отримати аналіз Gemini"
+                                            isLoadingTaste = false
                                         }
                                     )
                                 }
@@ -1211,16 +1216,16 @@ private fun FilmDetailPage(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ThumbDownOffAlt,
+                            imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Не рекомендую",
+                            text = "Чи підійде мені?",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.error
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -1228,9 +1233,10 @@ private fun FilmDetailPage(
         }
     }
 
-    // Anti-Recommendations Dialog («Чому може не підійти»)
-    if (showAntiRecDialog) {
-        Dialog(onDismissRequest = { showAntiRecDialog = false }) {
+    // Personalized Taste Evaluation Dialog («Чи підійде мені?»)
+    if (showTasteDialog) {
+        val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+        Dialog(onDismissRequest = { showTasteDialog = false }) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
@@ -1248,13 +1254,13 @@ private fun FilmDetailPage(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ThumbDownOffAlt,
+                            imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
-                            text = "Чому може не підійти",
+                            text = "Чи підійде мені?",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -1262,7 +1268,7 @@ private fun FilmDetailPage(
                     }
 
                     when {
-                        isLoadingAntiRec -> {
+                        isLoadingTaste -> {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1277,17 +1283,90 @@ private fun FilmDetailPage(
                             }
                         }
 
-                        !antiRecError.isNullOrBlank() -> {
+                        !tasteError.isNullOrBlank() -> {
                             Text(
-                                text = antiRecError!!,
+                                text = tasteError!!,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.error
                             )
                         }
 
-                        !antiRecReasons.isNullOrEmpty() -> {
+                        tasteResult != null -> {
+                            val result = tasteResult!!
+                            val (pillBg, pillBorder, pillContent, pillIcon) = when (result.verdict) {
+                                TasteVerdict.RECOMMEND -> {
+                                    if (isDarkTheme) {
+                                        TastePillColors(
+                                            bg = Color(0xFF133322),
+                                            border = Color(0xFF4ADE80).copy(alpha = 0.38f),
+                                            content = Color(0xFF6EE7B7),
+                                            icon = Icons.Rounded.CheckCircle
+                                        )
+                                    } else {
+                                        TastePillColors(
+                                            bg = Color(0xFFD8F3E5),
+                                            border = Color(0xFF2E8B57).copy(alpha = 0.35f),
+                                            content = Color(0xFF145A32),
+                                            icon = Icons.Rounded.CheckCircle
+                                        )
+                                    }
+                                }
+
+                                TasteVerdict.MIXED -> {
+                                    if (isDarkTheme) {
+                                        TastePillColors(
+                                            bg = Color(0xFF3A2A0B),
+                                            border = Color(0xFFFBBF24).copy(alpha = 0.38f),
+                                            content = Color(0xFFFCD34D),
+                                            icon = Icons.Rounded.AutoAwesome
+                                        )
+                                    } else {
+                                        TastePillColors(
+                                            bg = Color(0xFFFEF3C7),
+                                            border = Color(0xFFD97706).copy(alpha = 0.35f),
+                                            content = Color(0xFF92400E),
+                                            icon = Icons.Rounded.AutoAwesome
+                                        )
+                                    }
+                                }
+
+                                TasteVerdict.NOT_RECOMMEND -> TastePillColors(
+                                    bg = MaterialTheme.colorScheme.errorContainer,
+                                    border = MaterialTheme.colorScheme.error.copy(alpha = 0.35f),
+                                    content = MaterialTheme.colorScheme.error,
+                                    icon = Icons.Rounded.ThumbDownOffAlt
+                                )
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = pillBg,
+                                border = BorderStroke(1.dp, pillBorder),
+                                tonalElevation = 0.dp,
+                                shadowElevation = 0.dp
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = pillIcon,
+                                        contentDescription = null,
+                                        tint = pillContent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = result.verdictLabel,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = pillContent
+                                    )
+                                }
+                            }
+
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                antiRecReasons!!.forEach { reason ->
+                                result.reasons.forEach { reason ->
                                     Row(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalAlignment = Alignment.Top
@@ -1296,7 +1375,7 @@ private fun FilmDetailPage(
                                             text = "•",
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.error
+                                            color = pillContent
                                         )
                                         Text(
                                             text = reason,
@@ -1314,7 +1393,7 @@ private fun FilmDetailPage(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
                     ) {
-                        TextButton(onClick = { showAntiRecDialog = false }) {
+                        TextButton(onClick = { showTasteDialog = false }) {
                             Text("Закрити")
                         }
                     }
@@ -1553,3 +1632,10 @@ internal fun buildShareMovieText(film: FilmEntity): String {
 
     return sb.toString()
 }
+
+private data class TastePillColors(
+    val bg: Color,
+    val border: Color,
+    val content: Color,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector
+)

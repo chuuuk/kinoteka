@@ -37,6 +37,7 @@ import ua.kinoteka.app.data.model.ResolvedPlotMatch
 import ua.kinoteka.app.data.model.SearchQueryParser
 import ua.kinoteka.app.data.model.SortDirection
 import ua.kinoteka.app.data.model.SortField
+import ua.kinoteka.app.data.model.TasteEvaluationResult
 import ua.kinoteka.app.data.model.TmdbCollectionDetails
 import ua.kinoteka.app.data.model.TmdbCollectionSearchResult
 import ua.kinoteka.app.data.model.TmdbDiscoverQuery
@@ -2057,7 +2058,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         }
     }
 
-    // --- Vibe Tags & Anti-Recommendations ---
+    // --- Vibe Tags & Taste Evaluation ---
 
     fun ensureVibeTags(film: FilmEntity) {
         if (!film.isPersonal || film.vibeTags.isNotEmpty() || !hasGeminiKey.value) return
@@ -2066,11 +2067,11 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         }
     }
 
-    suspend fun fetchAntiRecommendations(film: FilmEntity): Result<List<String>> {
+    suspend fun evaluateTasteForFilm(film: FilmEntity): Result<TasteEvaluationResult> {
         val personal = allFilms.value.filter { it.isPersonal }
         val watched = personal.filter { it.isWatched }
         val favorites = personal.filter { it.isFavorite }
-        return repository.getAntiRecommendationsForFilm(film, watched, favorites)
+        return repository.evaluateTasteForFilm(film, watched, favorites)
     }
 
     // --- Manual Search ---
