@@ -212,7 +212,11 @@ fun MainLibraryScreen(
     onOpenGenre: (String) -> Unit,
     onOpenExternalFilm: (tmdbId: Int, mediaType: String, preselectedLists: List<String>) -> Unit,
     onOpenSearchTmdb: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    tabRowState: LazyListState = rememberLazyListState(),
+    listStates: MutableMap<String, LazyListState> = remember { mutableStateMapOf() },
+    gridStates: MutableMap<String, LazyGridState> = remember { mutableStateMapOf() },
+    discoverListState: LazyListState = rememberLazyListState()
 ) {
     val prefs by viewModel.preferences.collectAsState()
     val tabs by viewModel.orderedTabs.collectAsState()
@@ -326,11 +330,61 @@ fun MainLibraryScreen(
     var lastDeletedScrollAnchor by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val scope = rememberCoroutineScope()
 
-    // Single screen-level LazyListState for the horizontal tab bar (never reset by dialogs, menus or renames)
-    val tabRowState = rememberLazyListState()
-    // Independent vertical scroll states per folder (tabId)
-    val listStates = remember { mutableStateMapOf<String, LazyListState>() }
-    val gridStates = remember { mutableStateMapOf<String, LazyGridState>() }
+    // tabRowState, listStates, gridStates & discoverListState are hoisted above detail overlay
+    // so all scroll positions stay intact when opening/closing FilmDetailPagerScreen.
+
+    // Reset viewport cleanly to index 0 ONLY on user-initiated sort or filter changes so
+    // LazyListState/LazyGridState key-anchoring never yanks the screen to the bottom when
+    // toggling e.g. IMDb ↓ -> IMDb ↑. Never keyed on film mutations, watched toggles, or detail open/close.
+    var previousSortFilterKey by remember { mutableStateOf<List<Any?>?>(null) }
+    val currentSortFilterKey = remember(
+        selectedTabId,
+        filterState.sortField,
+        filterState.sortDirection,
+        filterState.onlyFavorites,
+        filterState.selectedCategories,
+        filterState.selectedGenre,
+        filterState.excludedGenres,
+        filterState.selectedCountry,
+        filterState.excludedCountries,
+        filterState.selectedYear,
+        filterState.excludedYears,
+        filterState.minImdb,
+        filterState.notInLibraryMode
+    ) {
+        listOf(
+            selectedTabId,
+            filterState.sortField,
+            filterState.sortDirection,
+            filterState.onlyFavorites,
+            filterState.selectedCategories,
+            filterState.selectedGenre,
+            filterState.excludedGenres,
+            filterState.selectedCountry,
+            filterState.excludedCountries,
+            filterState.selectedYear,
+            filterState.excludedYears,
+            filterState.minImdb,
+            filterState.notInLibraryMode
+        )
+    }
+    LaunchedEffect(currentSortFilterKey) {
+        val prev = previousSortFilterKey
+        previousSortFilterKey = currentSortFilterKey
+        if (prev == null) return@LaunchedEffect
+        val sortOrFilterChanged = prev.drop(1) != currentSortFilterKey.drop(1)
+        if (!sortOrFilterChanged) return@LaunchedEffect
+
+        listStates[selectedTabId]?.scrollToItem(0)
+        gridStates[selectedTabId]?.scrollToItem(0)
+        discoverListState.scrollToItem(0)
+        // Re-assert top position on the next frame after recomputed sorted items lay out
+        // so Compose's anchored-item tracking cannot jump to the moved item at the bottom.
+        androidx.compose.runtime.withFrameNanos {}
+        listStates[selectedTabId]?.scrollToItem(0)
+        gridStates[selectedTabId]?.scrollToItem(0)
+        discoverListState.scrollToItem(0)
+    }
 
     // Synchronized HorizontalPager across all folders
     val initialPage = remember(tabs.isEmpty()) {
@@ -1402,6 +1456,7 @@ fun MainLibraryScreen(
                     val targetListsForDiscover = if (isCustomTab) listOf(selectedTabId) else emptyList()
 
                     LazyColumn(
+                        state = discoverListState,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)

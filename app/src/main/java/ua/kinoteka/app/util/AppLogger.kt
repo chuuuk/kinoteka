@@ -12,6 +12,7 @@ enum class LogSource(val label: String) {
     TMDB("TMDB"),
     OMDB("OMDb"),
     GEMINI("Gemini"),
+    SECURITY("Security"),
     APP("App")
 }
 

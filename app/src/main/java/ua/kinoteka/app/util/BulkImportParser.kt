@@ -28,7 +28,8 @@ object BulkImportParser {
     }
 
     fun parse(rawInput: String): Result<List<BulkImportItem>> = runCatching {
-        val cleaned = stripMarkdownFences(rawInput)
+        val safeInput = PromptInjectionGuard.sanitizeBulkJsonImport(rawInput)
+        val cleaned = stripMarkdownFences(safeInput)
         require(cleaned.startsWith("[")) {
             "Очікується JSON-масив формату [{\"query\": \"Inception\", ...}]"
         }
