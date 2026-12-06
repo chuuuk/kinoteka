@@ -32,9 +32,11 @@ import ua.kinoteka.app.data.model.FirebaseCustomConfig
 import ua.kinoteka.app.data.model.GeminiFillSummary
 import ua.kinoteka.app.data.model.GeminiRecommendationItem
 import ua.kinoteka.app.data.model.MediaCategory
+import ua.kinoteka.app.data.model.PeerLibraryIndex
 import ua.kinoteka.app.data.model.ResolvedExternalRecommendation
 import ua.kinoteka.app.data.model.ResolvedPlotMatch
 import ua.kinoteka.app.data.model.SearchQueryParser
+import ua.kinoteka.app.data.model.SharedAccountMatch
 import ua.kinoteka.app.data.model.SortDirection
 import ua.kinoteka.app.data.model.SortField
 import ua.kinoteka.app.data.model.TasteEvaluationResult
@@ -287,6 +289,89 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
 
     val customLists: StateFlow<List<CustomListEntity>> = repository.customLists
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /**
+     * Explicit `shared_lists` film IDs (works even when cross-user peer visibility is disabled).
+     */
+    val sharedListFilmIds: StateFlow<Set<String>> = combine(
+        repository.sharedListFilmIds,
+        allFilms,
+        customLists
+    ) { repoIds, films, lists ->
+        val sharedNames = lists.filter { it.isShared }.map { it.name.trim().lowercase() }.toSet()
+        buildSet {
+            addAll(repoIds)
+            films.forEach { f ->
+                if (!f.isPersonal || f.customLists.any { it.trim().lowercase() in sharedNames }) {
+                    add(f.id)
+                    if (f.tmdbId > 0) add(f.tmdbId.toString())
+                }
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    /**
+     * Cross-account indexed lookup built ONLY from visible peer accounts' `users/{otherUid}/films`
+     * (controlled by Admin visibility matrix `otherRegisteredUsers` / `allowedContacts`).
+     */
+    val peerLibraryIndex: StateFlow<PeerLibraryIndex> = combine(
+        repository.peerFilmsSnapshot,
+        otherRegisteredUsers
+    ) { peerFilmsMap, visiblePeers ->
+        if (visiblePeers.isEmpty() || peerFilmsMap.isEmpty()) {
+            return@combine PeerLibraryIndex()
+        }
+        val visibleByUid = visiblePeers
+            .filter { !it.isPending && it.uid.isNotBlank() }
+            .associateBy { it.uid }
+        if (visibleByUid.isEmpty()) return@combine PeerLibraryIndex()
+
+        val byTmdbId = mutableMapOf<Int, MutableList<SharedAccountMatch>>()
+        val byImdbId = mutableMapOf<String, MutableList<SharedAccountMatch>>()
+        val byTitleYear = mutableMapOf<String, MutableList<SharedAccountMatch>>()
+
+        peerFilmsMap.forEach { (peerUid, records) ->
+            val peerUser = visibleByUid[peerUid] ?: return@forEach
+            val peerLabel = peerUser.label
+            records.forEach { rec ->
+                val match = SharedAccountMatch(
+                    uid = peerUid,
+                    displayName = peerLabel,
+                    addedAt = rec.addedAt,
+                    isWatched = rec.isWatched
+                )
+                if (rec.tmdbId > 0) {
+                    val list = byTmdbId.getOrPut(rec.tmdbId) { mutableListOf() }
+                    if (list.none { it.uid == peerUid }) list.add(match)
+                }
+                val normImdb = rec.imdbId?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                if (normImdb != null) {
+                    val list = byImdbId.getOrPut(normImdb) { mutableListOf() }
+                    if (list.none { it.uid == peerUid }) list.add(match)
+                }
+                val normOrig = rec.originalTitle.trim().lowercase()
+                if (normOrig.isNotBlank() && rec.year != null) {
+                    val key = "${normOrig}_${rec.year}"
+                    val list = byTitleYear.getOrPut(key) { mutableListOf() }
+                    if (list.none { it.uid == peerUid }) list.add(match)
+                }
+            }
+        }
+        PeerLibraryIndex(
+            byTmdbId = byTmdbId,
+            byImdbId = byImdbId,
+            byTitleYear = byTitleYear
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, PeerLibraryIndex())
+
+    init {
+        // Observe visible peer accounts according to Admin visibility settings and sync their libraries
+        viewModelScope.launch {
+            otherRegisteredUsers.collect { visiblePeers ->
+                repository.syncVisiblePeerLibraries(visiblePeers)
+            }
+        }
+    }
 
     private val _selectedTabId = MutableStateFlow(BuiltInTabs.WATCHLIST_ID)
     val selectedTabId: StateFlow<String> = _selectedTabId.asStateFlow()

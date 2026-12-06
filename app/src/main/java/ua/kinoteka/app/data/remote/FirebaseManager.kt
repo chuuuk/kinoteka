@@ -21,6 +21,7 @@ import ua.kinoteka.app.data.model.AppUser
 import ua.kinoteka.app.data.model.FilmNotification
 import ua.kinoteka.app.data.model.FirebaseCustomConfig
 import ua.kinoteka.app.data.model.MediaCategory
+import ua.kinoteka.app.data.model.PeerFilmRecord
 import ua.kinoteka.app.util.AppLogger
 import ua.kinoteka.app.util.Formatters
 import ua.kinoteka.app.util.LogSource
@@ -91,6 +92,8 @@ class FirebaseManager(private val context: Context) {
     private val incomingSharedByUidDocs = mutableMapOf<String, CustomListEntity>()
     private val incomingSharedByEmailDocs = mutableMapOf<String, CustomListEntity>()
     private val sharedListFilmListeners = mutableMapOf<String, ListenerRegistration>()
+    private val peerFilmListeners = mutableMapOf<String, ListenerRegistration>()
+    private val peerFilmsByUid = mutableMapOf<String, List<PeerFilmRecord>>()
     private var sharedKeysListener: ListenerRegistration? = null
     private var usersListener: ListenerRegistration? = null
     private var notificationsListener: ListenerRegistration? = null
@@ -107,6 +110,9 @@ class FirebaseManager(private val context: Context) {
 
     private val _registeredUsers = MutableStateFlow<List<AppUser>>(emptyList())
     val registeredUsers: StateFlow<List<AppUser>> = _registeredUsers.asStateFlow()
+
+    private val _peerFilmsSnapshot = MutableStateFlow<Map<String, List<PeerFilmRecord>>>(emptyMap())
+    val peerFilmsSnapshot: StateFlow<Map<String, List<PeerFilmRecord>>> = _peerFilmsSnapshot.asStateFlow()
 
     private val _notifications = MutableStateFlow<List<FilmNotification>>(emptyList())
     val notifications: StateFlow<List<FilmNotification>> = _notifications.asStateFlow()
@@ -950,6 +956,85 @@ class FirebaseManager(private val context: Context) {
             }
     }
 
+    /**
+     * Dynamically observes `users/{otherUid}/films` ONLY for active peer accounts currently visible
+     * to the signed-in user according to the admin visibility matrix (`allowedContacts`).
+     * Automatically detaches listeners and purges cached records whenever a peer is hidden.
+     */
+    @Synchronized
+    fun syncVisiblePeerLibraries(visiblePeers: List<AppUser>) {
+        val db = activeFirestore
+        val myUid = currentUid
+        if (db == null || myUid.isNullOrBlank()) {
+            peerFilmListeners.values.forEach { runCatching { it.remove() } }
+            peerFilmListeners.clear()
+            peerFilmsByUid.clear()
+            _peerFilmsSnapshot.value = emptyMap()
+            return
+        }
+
+        val targetPeers = visiblePeers.filter { !it.isPending && it.uid.isNotBlank() && it.uid != myUid }
+        val targetUids = targetPeers.map { it.uid }.toSet()
+
+        // Detach listeners for any peers no longer visible
+        val staleUids = peerFilmListeners.keys.filter { it !in targetUids }
+        if (staleUids.isNotEmpty()) {
+            staleUids.forEach { staleUid ->
+                runCatching { peerFilmListeners.remove(staleUid)?.remove() }
+                peerFilmsByUid.remove(staleUid)
+            }
+            _peerFilmsSnapshot.value = peerFilmsByUid.toMap()
+        }
+
+        // Attach real-time listeners for newly visible peers
+        targetPeers.forEach { peer ->
+            val peerUid = peer.uid
+            if (peerFilmListeners.containsKey(peerUid)) return@forEach
+            val reg = db.collection(COLLECTION_USERS)
+                .document(peerUid)
+                .collection(SUBCOLLECTION_FILMS)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        AppLogger.warn(
+                            LogSource.FIREBASE,
+                            "Помилка читання бібліотеки користувача ${peer.label}: ${error.message}"
+                        )
+                        return@addSnapshotListener
+                    }
+                    if (snapshot == null) return@addSnapshotListener
+                    val records = snapshot.documents.mapNotNull { doc ->
+                        val tmdbId = (doc.getLong("tmdbId") ?: 0L).toInt()
+                        val imdbId = doc.getString("imdbId")?.trim()?.takeIf { it.isNotBlank() }
+                        val origTitle = doc.getString("originalTitle")?.trim().orEmpty()
+                        val titleUk = doc.getString("titleUk")?.trim().orEmpty()
+                        if (tmdbId <= 0 && imdbId == null && origTitle.isBlank() && titleUk.isBlank()) {
+                            return@mapNotNull null
+                        }
+                        val year = doc.getLong("year")?.toInt()
+                        val addedAt = doc.getLong("addedAt") ?: doc.getLong("updatedAt") ?: 0L
+                        val isWatched = doc.getBoolean("isWatched") ?: false
+                        PeerFilmRecord(
+                            filmId = doc.id,
+                            tmdbId = tmdbId,
+                            imdbId = imdbId,
+                            originalTitle = origTitle.ifBlank { titleUk },
+                            titleUk = titleUk.ifBlank { origTitle },
+                            year = year,
+                            addedAt = addedAt,
+                            isWatched = isWatched
+                        )
+                    }
+                    synchronized(this) {
+                        if (peerFilmListeners.containsKey(peerUid)) {
+                            peerFilmsByUid[peerUid] = records
+                            _peerFilmsSnapshot.value = peerFilmsByUid.toMap()
+                        }
+                    }
+                }
+            peerFilmListeners[peerUid] = reg
+        }
+    }
+
     fun stopAccountSync() {
         personalFilmsListener?.remove()
         personalFilmsListener = null
@@ -966,6 +1051,12 @@ class FirebaseManager(private val context: Context) {
         incomingSharedByEmailDocs.clear()
         sharedListFilmListeners.values.forEach { it.remove() }
         sharedListFilmListeners.clear()
+        synchronized(this) {
+            peerFilmListeners.values.forEach { runCatching { it.remove() } }
+            peerFilmListeners.clear()
+            peerFilmsByUid.clear()
+            _peerFilmsSnapshot.value = emptyMap()
+        }
         sharedKeysListener?.remove()
         sharedKeysListener = null
         usersListener?.remove()

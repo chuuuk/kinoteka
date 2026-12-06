@@ -71,6 +71,8 @@ fun GenreScreen(
     val prefs by viewModel.preferences.collectAsState()
     val customLists by viewModel.customLists.collectAsState()
     val otherUsers by viewModel.otherRegisteredUsers.collectAsState()
+    val peerLibraryIndex by viewModel.peerLibraryIndex.collectAsState()
+    val sharedListFilmIds by viewModel.sharedListFilmIds.collectAsState()
     val genreFilms = remember(allFilms, genreName) {
         allFilms.filter { film ->
             film.genres.any { it.equals(genreName, ignoreCase = true) }
@@ -177,9 +179,17 @@ fun GenreScreen(
                         verticalArrangement = Arrangement.spacedBy(prefs.listDensity.listSpacingDp.dp)
                     ) {
                         itemsIndexed(genreFilms, key = { _, f -> f.id }) { index, film ->
+                            val isShared = peerLibraryIndex.findMatches(
+                                tmdbId = film.tmdbId,
+                                imdbId = film.imdbId,
+                                originalTitle = film.originalTitle,
+                                year = film.year
+                            ).isNotEmpty() || film.id in sharedListFilmIds ||
+                                (film.tmdbId > 0 && film.tmdbId.toString() in sharedListFilmIds)
                             FilmListCard(
                                 film = film,
                                 density = prefs.listDensity,
+                                isSharedFilm = isShared,
                                 onClick = { onOpenFilmDetail(index, false) },
                                 onLongClick = { quickPreviewFilmId = film.id },
                                 onToggleWatched = { handleToggleWatched(film) },
@@ -255,9 +265,20 @@ fun GenreScreen(
         val previewIndex = genreFilms.indexOfFirst { it.id == previewId }
         val previewFilm = genreFilms.getOrNull(previewIndex)
         if (previewFilm != null) {
+            val previewExplicitShared = !previewFilm.isPersonal ||
+                previewFilm.id in sharedListFilmIds ||
+                (previewFilm.tmdbId > 0 && previewFilm.tmdbId.toString() in sharedListFilmIds)
+            val previewIsShared = previewExplicitShared || peerLibraryIndex.findMatches(
+                tmdbId = previewFilm.tmdbId,
+                imdbId = previewFilm.imdbId,
+                originalTitle = previewFilm.originalTitle,
+                year = previewFilm.year
+            ).isNotEmpty()
             FilmQuickPreviewSheet(
                 film = previewFilm,
                 customLists = customLists.map { it.name },
+                isSharedFilm = previewIsShared,
+                warnOnSharedListDelete = previewExplicitShared,
                 onDismiss = { quickPreviewFilmId = null },
                 onToggleWatched = { handleToggleWatched(previewFilm) },
                 onToggleCustomList = { listName ->

@@ -65,3 +65,59 @@ data class FilmNotification(
         const val TYPE_RELEASE_EPISODE = "release_episode"
     }
 }
+
+data class SharedAccountMatch(
+    val uid: String,
+    val displayName: String,
+    val addedAt: Long,
+    val isWatched: Boolean
+)
+
+data class PeerFilmRecord(
+    val filmId: String,
+    val tmdbId: Int,
+    val imdbId: String?,
+    val originalTitle: String,
+    val titleUk: String,
+    val year: Int?,
+    val addedAt: Long,
+    val isWatched: Boolean
+)
+
+/**
+ * O(1) cross-account lookup index built from visible peer accounts' `users/{otherUid}/films` libraries.
+ * Matches by:
+ * 1. `tmdbId` (when > 0),
+ * 2. normalized `imdbId` (when non-blank),
+ * 3. fallback normalized `"${originalTitle.lowercase().trim()}_$year"`.
+ */
+data class PeerLibraryIndex(
+    val byTmdbId: Map<Int, List<SharedAccountMatch>> = emptyMap(),
+    val byImdbId: Map<String, List<SharedAccountMatch>> = emptyMap(),
+    val byTitleYear: Map<String, List<SharedAccountMatch>> = emptyMap()
+) {
+    val isEmpty: Boolean
+        get() = byTmdbId.isEmpty() && byImdbId.isEmpty() && byTitleYear.isEmpty()
+
+    fun findMatches(
+        tmdbId: Int,
+        imdbId: String?,
+        originalTitle: String,
+        year: Int?
+    ): List<SharedAccountMatch> {
+        if (isEmpty) return emptyList()
+        val found = linkedMapOf<String, SharedAccountMatch>()
+        if (tmdbId > 0) {
+            byTmdbId[tmdbId]?.forEach { found.putIfAbsent(it.uid, it) }
+        }
+        val normImdb = imdbId?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+        if (normImdb != null) {
+            byImdbId[normImdb]?.forEach { found.putIfAbsent(it.uid, it) }
+        }
+        val normOrig = originalTitle.trim().lowercase()
+        if (normOrig.isNotBlank() && year != null) {
+            byTitleYear["${normOrig}_$year"]?.forEach { found.putIfAbsent(it.uid, it) }
+        }
+        return found.values.toList()
+    }
+}

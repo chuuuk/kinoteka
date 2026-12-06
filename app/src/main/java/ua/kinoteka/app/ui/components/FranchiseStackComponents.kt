@@ -97,7 +97,8 @@ fun LibraryListStackCard(
     onToggleFavorite: (film: FilmEntity) -> Unit = {},
     isEditMode: Boolean = false,
     selectedFilmIds: Set<String> = emptySet(),
-    onToggleSelectFilm: (FilmEntity) -> Unit = {}
+    onToggleSelectFilm: (FilmEntity) -> Unit = {},
+    isFilmShared: (FilmEntity) -> Boolean = { false }
 ) {
     val leadFilm = stack.films.first()
     val years = stack.films.mapNotNull { it.year }
@@ -286,6 +287,7 @@ fun LibraryListStackCard(
                         muted = isCustomTab && film.isWatched,
                         isEditMode = isEditMode,
                         isSelected = selectedFilmIds.contains(film.id),
+                        isSharedFilm = isFilmShared(film),
                         onClick = {
                             if (isEditMode) onToggleSelectFilm(film) else onFilmClick(flatIdx)
                         },

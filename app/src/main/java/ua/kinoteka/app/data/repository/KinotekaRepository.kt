@@ -11,7 +11,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
@@ -35,6 +37,7 @@ import ua.kinoteka.app.data.model.GeminiExtractionResult
 import ua.kinoteka.app.data.model.GeminiFillSummary
 import ua.kinoteka.app.data.model.GeminiRecommendationItem
 import ua.kinoteka.app.data.model.MediaCategory
+import ua.kinoteka.app.data.model.PeerFilmRecord
 import ua.kinoteka.app.data.model.ResolvedExternalRecommendation
 import ua.kinoteka.app.data.model.ResolvedPlotMatch
 import ua.kinoteka.app.data.model.SearchQueryParser
@@ -114,6 +117,13 @@ class KinotekaRepository(
     val isSyncing: StateFlow<Boolean> = firebaseManager.isSyncing
     val sharedSyncStats: StateFlow<SharedSyncStats> = firebaseManager.sharedSyncStats
     val registeredUsers: StateFlow<List<AppUser>> = firebaseManager.registeredUsers
+    val peerFilmsSnapshot: StateFlow<Map<String, List<PeerFilmRecord>>> = firebaseManager.peerFilmsSnapshot
+    private val _sharedListFilmIds = MutableStateFlow<Set<String>>(emptySet())
+    val sharedListFilmIds: StateFlow<Set<String>> = _sharedListFilmIds.asStateFlow()
+
+    fun syncVisiblePeerLibraries(visiblePeers: List<AppUser>) {
+        firebaseManager.syncVisiblePeerLibraries(visiblePeers)
+    }
     val notifications: Flow<List<FilmNotification>> = combine(
         firebaseManager.notifications,
         localNotificationDao.observeAll()
@@ -252,15 +262,19 @@ class KinotekaRepository(
             // 2. Build shared-list memberships per filmId, mapping canonical docId -> current title
             val sharedMembershipsByFilm = mutableMapOf<String, MutableList<String>>()
             val sharedFilmFallback = mutableMapOf<String, FilmEntity>()
+            val activeSharedIds = mutableSetOf<String>()
             sharedListFilmsCache.forEach { (docId, filmsMap) ->
                 val resolvedTitle = sharedListsCache[docId]?.name ?: docId
                 filmsMap.forEach { (filmId, film) ->
                     sharedMembershipsByFilm.getOrPut(filmId) { mutableListOf() }.add(resolvedTitle)
+                    activeSharedIds.add(filmId)
+                    if (film.tmdbId > 0) activeSharedIds.add(film.tmdbId.toString())
                     if (!sharedFilmFallback.containsKey(filmId)) {
                         sharedFilmFallback[filmId] = film
                     }
                 }
             }
+            _sharedListFilmIds.value = activeSharedIds.toSet()
 
             val allIds = (personalFilmsCache.keys + sharedFilmFallback.keys).distinct()
             val mergedFilms = allIds.mapNotNull { filmId ->

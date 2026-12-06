@@ -13,7 +13,8 @@ service cloud.firestore {
       allow write: if isSignedIn();
 
       match /films/{filmId} {
-        allow read, write: if isSignedIn() && request.auth.uid == userId;
+        allow read: if isSignedIn();
+        allow write: if isSignedIn() && request.auth.uid == userId;
       }
 
       match /lists/{listId} {

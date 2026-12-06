@@ -97,6 +97,7 @@ import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.launch
 import ua.kinoteka.app.data.local.FilmEntity
 import ua.kinoteka.app.data.model.AppUser
+import ua.kinoteka.app.data.model.SharedAccountMatch
 import ua.kinoteka.app.data.model.TasteEvaluationResult
 import ua.kinoteka.app.data.model.TmdbCollectionDetails
 import ua.kinoteka.app.data.model.TmdbSearchResult
@@ -134,6 +135,8 @@ fun FilmDetailPagerScreen(
     val transientFilm by viewModel.transientFilm.collectAsState()
     val customLists by viewModel.customLists.collectAsState()
     val otherUsers by viewModel.otherRegisteredUsers.collectAsState()
+    val peerLibraryIndex by viewModel.peerLibraryIndex.collectAsState()
+    val sharedListFilmIds by viewModel.sharedListFilmIds.collectAsState()
     val usersByUid by viewModel.usersByUid.collectAsState()
     val hasGeminiKey by viewModel.hasGeminiKey.collectAsState()
     val watchedCount by viewModel.watchedCount.collectAsState()
@@ -212,13 +215,23 @@ fun FilmDetailPagerScreen(
             val collectionId = film.collectionId
             val resolvedAuthorName = usersByUid[film.addedByUid]?.label?.takeIf { it.isNotBlank() }
                 ?: film.addedBy
-            val isSharedFilm = isFilmShared(
-                film = film,
-                sharedListNames = sharedListNames,
-                currentUid = currentUid,
-                currentDisplayName = prefs.displayName,
-                currentEmail = authState.email.orEmpty()
+            val sharedPeerMatches = peerLibraryIndex.findMatches(
+                tmdbId = film.tmdbId,
+                imdbId = film.imdbId,
+                originalTitle = film.originalTitle,
+                year = film.year
             )
+            val isInExplicitSharedList = !film.isPersonal ||
+                film.id in sharedListFilmIds ||
+                (film.tmdbId > 0 && film.tmdbId.toString() in sharedListFilmIds) ||
+                isFilmShared(
+                    film = film,
+                    sharedListNames = sharedListNames,
+                    currentUid = currentUid,
+                    currentDisplayName = prefs.displayName,
+                    currentEmail = authState.email.orEmpty()
+                )
+            val isSharedFilm = sharedPeerMatches.isNotEmpty() || isInExplicitSharedList
             LaunchedEffect(collectionId) {
                 if (collectionId != null) {
                     viewModel.loadCollectionDetails(collectionId)
@@ -234,6 +247,8 @@ fun FilmDetailPagerScreen(
                 resolvedAuthorName = resolvedAuthorName,
                 isInLibrary = isInLibrary,
                 isSharedFilm = isSharedFilm,
+                isInExplicitSharedList = isInExplicitSharedList,
+                sharedPeerMatches = sharedPeerMatches,
                 availableCustomLists = customLists.map { it.name },
                 otherUsers = otherUsers,
                 hasGeminiKey = hasGeminiKey,
@@ -365,6 +380,8 @@ private fun FilmDetailPage(
     resolvedAuthorName: String,
     isInLibrary: Boolean,
     isSharedFilm: Boolean,
+    isInExplicitSharedList: Boolean,
+    sharedPeerMatches: List<SharedAccountMatch>,
     availableCustomLists: List<String>,
     otherUsers: List<AppUser>,
     hasGeminiKey: Boolean,
@@ -568,12 +585,6 @@ private fun FilmDetailPage(
                                 )
 
                                 if (showSharedAuthorPopover) {
-                                    val authorInitial = resolvedAuthorName
-                                        .trim()
-                                        .firstOrNull()
-                                        ?.uppercaseChar()
-                                        ?.toString()
-                                        ?: "?"
                                     Popup(
                                         alignment = Alignment.TopStart,
                                         offset = IntOffset(
@@ -593,48 +604,118 @@ private fun FilmDetailPage(
                                             shadowElevation = 8.dp,
                                             tonalElevation = 2.dp
                                         ) {
-                                            Row(
+                                            Column(
                                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(34.dp)
-                                                        .clip(CircleShape)
-                                                        .background(
-                                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                                                        )
-                                                        .border(
-                                                            1.25.dp,
-                                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
-                                                            CircleShape
-                                                        ),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text(
-                                                        text = authorInitial,
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = MaterialTheme.colorScheme.primary
-                                                    )
-                                                }
-                                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                                    Text(
-                                                        text = "Додав · ${Formatters.formatDate(film.addedAt)}",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        maxLines = 1,
-                                                        softWrap = false
-                                                    )
-                                                    Text(
-                                                        text = resolvedAuthorName,
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = MaterialTheme.colorScheme.onSurface,
-                                                        maxLines = 1,
-                                                        softWrap = false
-                                                    )
+                                                if (sharedPeerMatches.isNotEmpty()) {
+                                                    sharedPeerMatches.forEach { match ->
+                                                        val initial = match.displayName
+                                                            .trim()
+                                                            .firstOrNull()
+                                                            ?.uppercaseChar()
+                                                            ?.toString()
+                                                            ?: "?"
+                                                        val statusPrefix = if (match.isWatched) "Переглянуто" else "У списку"
+                                                        val statusLine = if (match.addedAt > 0L) {
+                                                            "$statusPrefix · ${Formatters.formatDate(match.addedAt)}"
+                                                        } else {
+                                                            statusPrefix
+                                                        }
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(34.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(
+                                                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                                                    )
+                                                                    .border(
+                                                                        1.25.dp,
+                                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                                                                        CircleShape
+                                                                    ),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                Text(
+                                                                    text = initial,
+                                                                    style = MaterialTheme.typography.labelLarge,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = MaterialTheme.colorScheme.primary
+                                                                )
+                                                            }
+                                                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                                                Text(
+                                                                    text = statusLine,
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    maxLines = 1,
+                                                                    softWrap = false
+                                                                )
+                                                                Text(
+                                                                    text = match.displayName,
+                                                                    style = MaterialTheme.typography.bodyMedium,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                                    maxLines = 1,
+                                                                    softWrap = false
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                } else {
+                                                    val authorInitial = resolvedAuthorName
+                                                        .trim()
+                                                        .firstOrNull()
+                                                        ?.uppercaseChar()
+                                                        ?.toString()
+                                                        ?: "?"
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(34.dp)
+                                                                .clip(CircleShape)
+                                                                .background(
+                                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                                                )
+                                                                .border(
+                                                                    1.25.dp,
+                                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                                                                    CircleShape
+                                                                ),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Text(
+                                                                text = authorInitial,
+                                                                style = MaterialTheme.typography.labelLarge,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = MaterialTheme.colorScheme.primary
+                                                            )
+                                                        }
+                                                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                                            Text(
+                                                                text = "Додав · ${Formatters.formatDate(film.addedAt)}",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                maxLines = 1,
+                                                                softWrap = false
+                                                            )
+                                                            Text(
+                                                                text = resolvedAuthorName,
+                                                                style = MaterialTheme.typography.bodyMedium,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = MaterialTheme.colorScheme.onSurface,
+                                                                maxLines = 1,
+                                                                softWrap = false
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -1611,11 +1692,11 @@ private fun FilmDetailPage(
             shape = RoundedCornerShape(16.dp),
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             title = {
-                Text(if (isSharedFilm) "Увага: це спільний список" else "Видалити з бібліотеки?")
+                Text(if (isInExplicitSharedList) "Увага: це спільний список" else "Видалити з бібліотеки?")
             },
             text = {
                 Text(
-                    if (isSharedFilm) {
+                    if (isInExplicitSharedList) {
                         "Фільм «${film.titleUk}» знаходиться у спільному списку. Видалення прибере його для всіх учасників."
                     } else {
                         "«${film.titleUk}» буде видалено з вашої Кінотеки."

@@ -233,6 +233,8 @@ fun MainLibraryScreen(
     val films by viewModel.filteredFilms.collectAsState()
     val customLists by viewModel.orderedCustomLists.collectAsState()
     val otherUsers by viewModel.otherRegisteredUsers.collectAsState()
+    val peerLibraryIndex by viewModel.peerLibraryIndex.collectAsState()
+    val sharedListFilmIds by viewModel.sharedListFilmIds.collectAsState()
     val notifications by viewModel.notifications.collectAsState()
     val unreadCount by viewModel.unreadNotificationsCount.collectAsState()
     val inlineImdbState by viewModel.inlineImdbState.collectAsState()
@@ -1648,14 +1650,23 @@ fun MainLibraryScreen(
                                                     val sharedListNamesSet = remember(customLists) {
                                                         customLists.filter { it.isShared }.map { it.name }.toSet()
                                                     }
-                                                    val isFilmShared = isFilmShared(
-                                                        film = filmItem,
-                                                        sharedListNames = sharedListNamesSet,
-                                                        currentUid = authState.uid.orEmpty(),
-                                                        currentDisplayName = prefs.displayName,
-                                                        currentEmail = authState.email.orEmpty(),
-                                                        inSharedTab = pageTab.isShared
-                                                    )
+                                                    val hasPeerOverlap = peerLibraryIndex.findMatches(
+                                                        tmdbId = filmItem.tmdbId,
+                                                        imdbId = filmItem.imdbId,
+                                                        originalTitle = filmItem.originalTitle,
+                                                        year = filmItem.year
+                                                    ).isNotEmpty()
+                                                    val isFilmShared = hasPeerOverlap ||
+                                                        filmItem.id in sharedListFilmIds ||
+                                                        (filmItem.tmdbId > 0 && filmItem.tmdbId.toString() in sharedListFilmIds) ||
+                                                        isFilmShared(
+                                                            film = filmItem,
+                                                            sharedListNames = sharedListNamesSet,
+                                                            currentUid = authState.uid.orEmpty(),
+                                                            currentDisplayName = prefs.displayName,
+                                                            currentEmail = authState.email.orEmpty(),
+                                                            inSharedTab = pageTab.isShared
+                                                        )
                                                     FilmListCard(
                                                         film = filmItem,
                                                         density = prefs.listDensity,
@@ -1691,6 +1702,9 @@ fun MainLibraryScreen(
                                                 is LibraryDisplayItem.Stack -> {
                                                     val isStackExpanded = expandedLibraryStacks[displayItem.collectionId] == true
                                                     val pageInEdit = isEditMode && pageTab.id == selectedTabId
+                                                    val sharedListNamesSet = remember(customLists) {
+                                                        customLists.filter { it.isShared }.map { it.name }.toSet()
+                                                    }
                                                     LibraryListStackCard(
                                                         stack = displayItem,
                                                         density = prefs.listDensity,
@@ -1716,6 +1730,24 @@ fun MainLibraryScreen(
                                                         isEditMode = pageInEdit,
                                                         selectedFilmIds = selectedFilmIds,
                                                         onToggleSelectFilm = { f -> toggleFilmSelection(f.id) },
+                                                        isFilmShared = { f ->
+                                                            peerLibraryIndex.findMatches(
+                                                                tmdbId = f.tmdbId,
+                                                                imdbId = f.imdbId,
+                                                                originalTitle = f.originalTitle,
+                                                                year = f.year
+                                                            ).isNotEmpty() ||
+                                                                f.id in sharedListFilmIds ||
+                                                                (f.tmdbId > 0 && f.tmdbId.toString() in sharedListFilmIds) ||
+                                                                isFilmShared(
+                                                                    film = f,
+                                                                    sharedListNames = sharedListNamesSet,
+                                                                    currentUid = authState.uid.orEmpty(),
+                                                                    currentDisplayName = prefs.displayName,
+                                                                    currentEmail = authState.email.orEmpty(),
+                                                                    inSharedTab = pageTab.isShared
+                                                                )
+                                                        },
                                                         modifier = Modifier.animateItem(
                                                             fadeInSpec = itemFadeInSpec,
                                                             fadeOutSpec = itemFadeOutSpec,
@@ -2547,19 +2579,30 @@ fun MainLibraryScreen(
             val activeTabIsShared = remember(tabs, selectedTabId) {
                 tabs.firstOrNull { it.id == selectedTabId }?.isShared == true
             }
-            val previewIsShared = isFilmShared(
-                film = previewFilm,
-                sharedListNames = sharedListNames,
-                currentUid = authState.uid.orEmpty(),
-                currentDisplayName = prefs.displayName,
-                currentEmail = authState.email.orEmpty(),
-                inSharedTab = activeTabIsShared
-            )
+            val previewHasPeerOverlap = peerLibraryIndex.findMatches(
+                tmdbId = previewFilm.tmdbId,
+                imdbId = previewFilm.imdbId,
+                originalTitle = previewFilm.originalTitle,
+                year = previewFilm.year
+            ).isNotEmpty()
+            val previewInExplicitSharedList = !previewFilm.isPersonal ||
+                previewFilm.id in sharedListFilmIds ||
+                (previewFilm.tmdbId > 0 && previewFilm.tmdbId.toString() in sharedListFilmIds) ||
+                isFilmShared(
+                    film = previewFilm,
+                    sharedListNames = sharedListNames,
+                    currentUid = authState.uid.orEmpty(),
+                    currentDisplayName = prefs.displayName,
+                    currentEmail = authState.email.orEmpty(),
+                    inSharedTab = activeTabIsShared
+                )
+            val previewIsShared = previewHasPeerOverlap || previewInExplicitSharedList
             FilmQuickPreviewSheet(
                 film = previewFilm,
                 customLists = customLists.map { it.name },
                 otherUsers = otherUsers,
                 isSharedFilm = previewIsShared,
+                warnOnSharedListDelete = previewInExplicitSharedList,
                 onDismiss = { quickPreviewFilmId = null },
                 onToggleWatched = { handleToggleWatched(previewFilm) },
                 onToggleCustomList = { listName ->

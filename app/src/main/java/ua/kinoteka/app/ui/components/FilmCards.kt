@@ -756,7 +756,8 @@ fun FilmQuickPreviewSheet(
     onOpenOnTv: (suspend () -> Unit)? = null,
     onEvaluateTaste: (suspend () -> Result<TasteEvaluationResult>)? = null,
     onDeleteFromLibrary: (() -> Unit)? = null,
-    isSharedFilm: Boolean = false
+    isSharedFilm: Boolean = false,
+    warnOnSharedListDelete: Boolean = false
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
@@ -1323,7 +1324,7 @@ fun FilmQuickPreviewSheet(
                 TextButton(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        if (isSharedFilm) {
+                        if (warnOnSharedListDelete) {
                             showSharedDeleteConfirm = true
                         } else {
                             dismissAndThen(onDeleteFromLibrary)
