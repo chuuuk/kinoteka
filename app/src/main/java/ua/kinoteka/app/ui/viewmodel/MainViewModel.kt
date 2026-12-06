@@ -241,14 +241,31 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
      */
     val otherRegisteredUsers: StateFlow<List<AppUser>> = combine(
         registeredUsers,
-        authState
-    ) { users, auth ->
-        val meUid = auth.uid
-        val others = users.filter { it.uid != meUid }
+        authState,
+        preferences
+    ) { users, auth, prefs ->
+        val meUid = auth.uid?.trim().orEmpty()
+        val meEmail = auth.email?.trim()?.lowercase().orEmpty()
+        val meDoc = users.firstOrNull { it.uid == meUid }
+        val selfNames = buildSet {
+            meDoc?.displayName?.trim()?.lowercase()?.takeIf { it.isNotBlank() }?.let { add(it) }
+            meDoc?.label?.trim()?.lowercase()?.takeIf { it.isNotBlank() }?.let { add(it) }
+            auth.displayName?.trim()?.lowercase()?.takeIf { it.isNotBlank() }?.let { add(it) }
+            prefs.displayName.trim().lowercase().takeIf { it.isNotBlank() && it != "користувач" }?.let { add(it) }
+        }
+        val others = users.filter { candidate ->
+            if (meUid.isNotBlank() && candidate.uid == meUid) return@filter false
+            if (meEmail.isNotBlank() && candidate.normalizedEmail == meEmail) return@filter false
+            val candName = candidate.displayName.trim().lowercase()
+            val candLabel = candidate.label.trim().lowercase()
+            if (selfNames.isNotEmpty() && (candName in selfNames || candLabel in selfNames)) {
+                return@filter false
+            }
+            true
+        }
         if (FirebaseManager.isAdminEmail(auth.email)) {
             return@combine others
         }
-        val meDoc = users.firstOrNull { it.uid == meUid }
         if (meDoc?.isAdmin == true) {
             return@combine others
         }
@@ -291,14 +308,21 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /**
-     * Explicit `shared_lists` film IDs (works even when cross-user peer visibility is disabled).
+     * Explicit `shared_lists` film IDs where the shared list has at least one external member
+     * (`uid != currentUid` / `email != currentEmail`).
      */
     val sharedListFilmIds: StateFlow<Set<String>> = combine(
         repository.sharedListFilmIds,
         allFilms,
-        customLists
-    ) { repoIds, films, lists ->
-        val sharedNames = lists.filter { it.isShared }.map { it.name.trim().lowercase() }.toSet()
+        customLists,
+        authState
+    ) { repoIds, films, lists, auth ->
+        val meUid = auth.uid.orEmpty().trim()
+        val meEmail = auth.email.orEmpty().trim().lowercase()
+        val sharedNames = lists
+            .filter { it.hasExternalMember(meUid, meEmail) }
+            .map { it.name.trim().lowercase() }
+            .toSet()
         buildSet {
             addAll(repoIds)
             films.forEach { f ->
@@ -311,18 +335,34 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
     /**
-     * Cross-account indexed lookup built ONLY from visible peer accounts' `users/{otherUid}/films`
-     * (controlled by Admin visibility matrix `otherRegisteredUsers` / `allowedContacts`).
+     * Cross-account indexed lookup built ONLY from strictly external visible peer accounts'
+     * `users/{otherUid}/films` libraries (excluding current UID, email, and username).
      */
     val peerLibraryIndex: StateFlow<PeerLibraryIndex> = combine(
         repository.peerFilmsSnapshot,
-        otherRegisteredUsers
-    ) { peerFilmsMap, visiblePeers ->
+        otherRegisteredUsers,
+        authState,
+        preferences
+    ) { peerFilmsMap, visiblePeers, auth, prefs ->
         if (visiblePeers.isEmpty() || peerFilmsMap.isEmpty()) {
             return@combine PeerLibraryIndex()
         }
+        val meUid = auth.uid?.trim().orEmpty()
+        val meEmail = auth.email?.trim()?.lowercase().orEmpty()
+        val selfNames = buildSet {
+            auth.displayName?.trim()?.lowercase()?.takeIf { it.isNotBlank() }?.let { add(it) }
+            prefs.displayName.trim().lowercase().takeIf { it.isNotBlank() && it != "користувач" }?.let { add(it) }
+        }
         val visibleByUid = visiblePeers
-            .filter { !it.isPending && it.uid.isNotBlank() }
+            .filter { peer ->
+                if (peer.isPending || peer.uid.isBlank()) return@filter false
+                if (meUid.isNotBlank() && peer.uid == meUid) return@filter false
+                if (meEmail.isNotBlank() && peer.normalizedEmail == meEmail) return@filter false
+                if (selfNames.isNotEmpty() && (peer.displayName.trim().lowercase() in selfNames || peer.label.trim().lowercase() in selfNames)) {
+                    return@filter false
+                }
+                true
+            }
             .associateBy { it.uid }
         if (visibleByUid.isEmpty()) return@combine PeerLibraryIndex()
 

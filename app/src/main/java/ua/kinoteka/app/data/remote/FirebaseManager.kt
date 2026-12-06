@@ -974,7 +974,16 @@ class FirebaseManager(private val context: Context) {
             return
         }
 
-        val targetPeers = visiblePeers.filter { !it.isPending && it.uid.isNotBlank() && it.uid != myUid }
+        val myEmail = _authState.value.email.orEmpty().trim().lowercase()
+        val myName = _authState.value.displayName.orEmpty().trim().lowercase()
+        val targetPeers = visiblePeers.filter { peer ->
+            if (peer.isPending || peer.uid.isBlank() || peer.uid == myUid) return@filter false
+            if (myEmail.isNotBlank() && peer.normalizedEmail == myEmail) return@filter false
+            if (myName.isNotBlank() && (peer.displayName.trim().lowercase() == myName || peer.label.trim().lowercase() == myName)) {
+                return@filter false
+            }
+            true
+        }
         val targetUids = targetPeers.map { it.uid }.toSet()
 
         // Detach listeners for any peers no longer visible

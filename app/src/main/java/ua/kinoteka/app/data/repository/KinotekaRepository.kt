@@ -262,13 +262,19 @@ class KinotekaRepository(
             // 2. Build shared-list memberships per filmId, mapping canonical docId -> current title
             val sharedMembershipsByFilm = mutableMapOf<String, MutableList<String>>()
             val sharedFilmFallback = mutableMapOf<String, FilmEntity>()
+            val myUid = firebaseManager.currentUid.orEmpty().trim()
+            val myEmail = firebaseManager.authState.value.email.orEmpty().trim().lowercase()
             val activeSharedIds = mutableSetOf<String>()
             sharedListFilmsCache.forEach { (docId, filmsMap) ->
-                val resolvedTitle = sharedListsCache[docId]?.name ?: docId
+                val listMeta = sharedListsCache[docId]
+                val resolvedTitle = listMeta?.name ?: docId
+                val hasExternalMember = listMeta == null || listMeta.hasExternalMember(myUid, myEmail)
                 filmsMap.forEach { (filmId, film) ->
                     sharedMembershipsByFilm.getOrPut(filmId) { mutableListOf() }.add(resolvedTitle)
-                    activeSharedIds.add(filmId)
-                    if (film.tmdbId > 0) activeSharedIds.add(film.tmdbId.toString())
+                    if (hasExternalMember) {
+                        activeSharedIds.add(filmId)
+                        if (film.tmdbId > 0) activeSharedIds.add(film.tmdbId.toString())
+                    }
                     if (!sharedFilmFallback.containsKey(filmId)) {
                         sharedFilmFallback[filmId] = film
                     }

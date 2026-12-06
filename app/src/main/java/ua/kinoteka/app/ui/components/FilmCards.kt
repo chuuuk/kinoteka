@@ -665,38 +665,24 @@ fun FilmShelfCard(
 }
 
 /**
- * Unified shared-item detector used across list cards, quick preview, and full details:
- * returns true whenever the film belongs to any shared list (`shared_lists`), is viewed inside
- * a shared tab, is non-personal, or was added by an external user (`addedByUid` / `addedBy`).
+ * Strict explicit shared-list detector:
+ * returns true ONLY when the film belongs to an explicit `shared_lists` entry
+ * that includes at least one distinct external member (never treats `film.addedBy` alone
+ * as proof that a personal film is shared).
  */
 fun isFilmShared(
     film: FilmEntity,
     sharedListNames: Set<String>,
-    currentUid: String,
-    currentDisplayName: String,
+    currentUid: String = "",
+    currentDisplayName: String = "",
     currentEmail: String = "",
     inSharedTab: Boolean = false
 ): Boolean {
     if (inSharedTab || !film.isPersonal) return true
-    if (film.customLists.any { listName ->
+    if (sharedListNames.isNotEmpty() && film.customLists.any { listName ->
             sharedListNames.any { it.trim().equals(listName.trim(), ignoreCase = true) }
         }
     ) return true
-    val uid = currentUid.trim()
-    if (film.addedByUid.isNotBlank() && uid.isNotBlank() && film.addedByUid != uid) {
-        return true
-    }
-    val author = film.addedBy.trim()
-    if (author.isNotBlank() && !author.equals("Користувач", ignoreCase = true)) {
-        val selfNames = buildSet {
-            if (currentDisplayName.isNotBlank()) add(currentDisplayName.trim().lowercase())
-            val emailPrefix = currentEmail.trim().substringBefore("@").lowercase()
-            if (emailPrefix.isNotBlank()) add(emailPrefix)
-        }
-        if (selfNames.isNotEmpty() && author.lowercase() !in selfNames) {
-            return true
-        }
-    }
     return false
 }
 

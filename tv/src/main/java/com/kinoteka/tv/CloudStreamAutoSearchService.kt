@@ -3,28 +3,29 @@ package com.kinoteka.tv
 import android.accessibilityservice.AccessibilityService
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.text.TextUtils
+import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
  * Hands-free CloudStream search automation for Android TV.
  *
- * When [setPendingSearch] is populated by [CloudStreamLauncher] (valid for 20 seconds)
- * and `com.lagradost.cloudstream3` enters the foreground:
- *  1. Locates and clicks the Search tab/icon if no editable search field is visible yet.
- *  2. Focuses the `EditText` search input, injects the title via `ACTION_SET_TEXT`
- *     (falling back to `ACTION_PASTE`), submits search via `ACTION_IME_ENTER` (or submit button),
- *     clears `pendingSearchQuery`, and records every step in [TvRemoteLogger].
+ * All lifecycle methods (`onCreate`, `onServiceConnected`, `onAccessibilityEvent`,
+ * `onInterrupt`, `onUnbind`, `onDestroy`) are guarded with `try/catch (t: Throwable)`
+ * so an unexpected exception can never crash the service process or cause Android TV
+ * to flip the Accessibility toggle back OFF.
  */
 class CloudStreamAutoSearchService : AccessibilityService() {
 
     companion object {
+        private const val TAG = "KinotekaTvAcc"
         private const val CLOUDSTREAM_PACKAGE = CloudStreamLauncher.CLOUDSTREAM_PACKAGE
         private const val PENDING_TTL_MS = 20_000L
 
@@ -58,7 +59,7 @@ class CloudStreamAutoSearchService : AccessibilityService() {
             lastSearchClickMs = 0L
             hasInjectedText = false
             TvRemoteLogger.info("Автопошук: поставлено в чергу «$clean» (TTL 20 с, connected=$isServiceConnected)")
-            activeInstance?.scheduleAutomationPasses()
+            runCatching { activeInstance?.scheduleAutomationPasses() }
         }
 
         fun clearPendingSearch() {
@@ -101,40 +102,103 @@ class CloudStreamAutoSearchService : AccessibilityService() {
             }
             return false
         }
+
+        private fun formatStackSnippet(t: Throwable): String {
+            val frames = t.stackTrace.take(3).joinToString(" <- ") { "${it.className.substringAfterLast('.')}:${it.lineNumber}" }
+            return "${t::class.java.simpleName}: ${t.message ?: "без опису"} [$frames]"
+        }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val retryRunnable = Runnable { processCurrentScreen("retry") }
+    private val retryRunnable = Runnable {
+        try {
+            processCurrentScreen("retry")
+        } catch (t: Throwable) {
+            Log.e(TAG, "Error in retryRunnable", t)
+            runCatching { TvRemoteLogger.error("Автопошук retry помилка: ${formatStackSnippet(t)}") }
+        }
+    }
+
+    override fun onCreate() {
+        try {
+            super.onCreate()
+            Log.i(TAG, "CloudStreamAutoSearchService.onCreate")
+            runCatching {
+                TvRemoteLogger.info("CloudStreamAutoSearchService.onCreate (sdk=${Build.VERSION.SDK_INT})")
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "CloudStreamAutoSearchService.onCreate failed", t)
+            runCatching { TvRemoteLogger.error("CloudStreamAutoSearchService.onCreate помилка: ${formatStackSnippet(t)}") }
+        }
+    }
 
     override fun onServiceConnected() {
-        super.onServiceConnected()
-        isServiceConnected = true
-        activeInstance = this
-        TvRemoteLogger.info("CloudStreamAutoSearchService підключено")
+        try {
+            super.onServiceConnected()
+            isServiceConnected = true
+            activeInstance = this
+            Log.i(TAG, "CloudStreamAutoSearchService.onServiceConnected")
+            runCatching {
+                TvRemoteLogger.info("CloudStreamAutoSearchService.onServiceConnected (активно)")
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "CloudStreamAutoSearchService.onServiceConnected failed", t)
+            runCatching { TvRemoteLogger.error("CloudStreamAutoSearchService.onServiceConnected помилка: ${formatStackSnippet(t)}") }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val query = pendingSearchQuery ?: return
-        if (System.currentTimeMillis() - pendingSetAtMs > PENDING_TTL_MS) {
-            TvRemoteLogger.warn("Автопошук: таймаут (20 с) для «$query» — очищено")
-            clearPendingSearch()
-            return
+        try {
+            val query = pendingSearchQuery ?: return
+            if (System.currentTimeMillis() - pendingSetAtMs > PENDING_TTL_MS) {
+                runCatching { TvRemoteLogger.warn("Автопошук: таймаут (20 с) для «$query» — очищено") }
+                clearPendingSearch()
+                return
+            }
+            val pkg = event?.packageName?.toString()
+            if (pkg != null && pkg != CLOUDSTREAM_PACKAGE) return
+            processCurrentScreen("event:${event?.eventType}")
+        } catch (t: Throwable) {
+            Log.e(TAG, "CloudStreamAutoSearchService.onAccessibilityEvent failed", t)
+            runCatching { TvRemoteLogger.error("CloudStreamAutoSearchService.onAccessibilityEvent помилка: ${formatStackSnippet(t)}") }
         }
-        val pkg = event?.packageName?.toString()
-        if (pkg != null && pkg != CLOUDSTREAM_PACKAGE) return
-        processCurrentScreen("event:${event?.eventType}")
     }
 
     override fun onInterrupt() {
-        TvRemoteLogger.warn("CloudStreamAutoSearchService перервано системою")
+        try {
+            Log.w(TAG, "CloudStreamAutoSearchService.onInterrupt")
+            runCatching { TvRemoteLogger.warn("CloudStreamAutoSearchService.onInterrupt") }
+        } catch (t: Throwable) {
+            Log.e(TAG, "CloudStreamAutoSearchService.onInterrupt failed", t)
+        }
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        return try {
+            mainHandler.removeCallbacksAndMessages(null)
+            if (activeInstance === this) activeInstance = null
+            isServiceConnected = false
+            Log.w(TAG, "CloudStreamAutoSearchService.onUnbind")
+            runCatching { TvRemoteLogger.warn("CloudStreamAutoSearchService.onUnbind (відключено системою/користувачем)") }
+            super.onUnbind(intent)
+        } catch (t: Throwable) {
+            Log.e(TAG, "CloudStreamAutoSearchService.onUnbind failed", t)
+            runCatching { TvRemoteLogger.error("CloudStreamAutoSearchService.onUnbind помилка: ${formatStackSnippet(t)}") }
+            false
+        }
     }
 
     override fun onDestroy() {
-        mainHandler.removeCallbacksAndMessages(null)
-        if (activeInstance === this) activeInstance = null
-        isServiceConnected = false
-        TvRemoteLogger.warn("CloudStreamAutoSearchService зупинено")
-        super.onDestroy()
+        try {
+            mainHandler.removeCallbacksAndMessages(null)
+            if (activeInstance === this) activeInstance = null
+            isServiceConnected = false
+            Log.w(TAG, "CloudStreamAutoSearchService.onDestroy")
+            runCatching { TvRemoteLogger.warn("CloudStreamAutoSearchService.onDestroy") }
+            super.onDestroy()
+        } catch (t: Throwable) {
+            Log.e(TAG, "CloudStreamAutoSearchService.onDestroy failed", t)
+        }
     }
 
     private fun scheduleAutomationPasses() {
@@ -220,13 +284,13 @@ class CloudStreamAutoSearchService : AccessibilityService() {
     }
 
     private fun resolveCloudStreamRoot(): AccessibilityNodeInfo? {
-        val active = rootInActiveWindow
+        val active = runCatching { rootInActiveWindow }.getOrNull()
         if (active != null && active.packageName?.toString() == CLOUDSTREAM_PACKAGE) {
             return active
         }
         val allWindows = runCatching { windows }.getOrNull().orEmpty()
         for (win in allWindows) {
-            val root = win.root ?: continue
+            val root = runCatching { win.root }.getOrNull() ?: continue
             if (root.packageName?.toString() == CLOUDSTREAM_PACKAGE) {
                 return root
             }

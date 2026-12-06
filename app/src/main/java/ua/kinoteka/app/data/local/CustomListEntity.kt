@@ -19,4 +19,20 @@ data class CustomListEntity(
     /** Canonical Firestore document ID in `shared_lists/{docId}` (falls back to name for legacy docs). */
     val cloudDocId: String
         get() = listId.ifBlank { name }
+
+    /**
+     * Returns true only if this shared list includes at least one distinct member
+     * other than the currently signed-in user ([currentUid] / [currentEmail]).
+     */
+    fun hasExternalMember(currentUid: String, currentEmail: String = ""): Boolean {
+        if (!isShared) return false
+        val meUid = currentUid.trim()
+        val meEmail = currentEmail.trim().lowercase()
+        val otherUidPresent = (ownerUid.isNotBlank() && ownerUid.trim() != meUid) ||
+            sharedWithUids.any { it.isNotBlank() && it.trim() != meUid }
+        if (otherUidPresent) return true
+        val otherEmailPresent = (ownerEmail.isNotBlank() && ownerEmail.trim().lowercase() != meEmail) ||
+            sharedWithEmails.any { it.isNotBlank() && it.trim().lowercase() != meEmail }
+        return otherEmailPresent
+    }
 }

@@ -26,10 +26,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tv
@@ -486,7 +486,7 @@ private fun TvBridgeScreen(bridgeManager: TvBridgeManager) {
                                 .onFocusChanged { autoSearchFocused = it.isFocused }
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.ManageSearch,
+                                imageVector = Icons.AutoMirrored.Rounded.ManageSearch,
                                 contentDescription = null,
                                 tint = if (autoSearchEnabled) Color(0xFF4ADE80) else MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp)

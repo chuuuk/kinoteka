@@ -70,7 +70,7 @@ if ([string]::IsNullOrWhiteSpace($DirectTvApkUrl)) {
 }
 
 if ([string]::IsNullOrWhiteSpace($Changelog)) {
-    $Changelog = "## ✨ Нове у v1.3.2`n• Виправлено помилку ExoPlayer 3003 у CloudStream: прибрано передачу HTML-сторінок через ACTION_SEND; Кінотека TV чисто запускає CloudStream, копіює назву в буфер і передає запит у новий автоматичний пошук.`n• Додано CloudStreamAutoSearchService (AccessibilityService) у Кінотека TV v1.3.2: автоматично відкриває пошук у CloudStream, вводить назву та запускає пошук із детальним логуванням у «Логи ТБ» + кнопка «Автопошук у CloudStream» (Увімкнено / Вимкнено).`n• Виправлено помилковий підбір фільмів у «Де подивитись»: сувора валідація української або оригінальної назви (схожість ≥ 0.75) та року (±1 рік) із чистим резервним пошуком на сайті."
+    $Changelog = "## ✨ Нове у v1.3.3`n• Виправлено миттєве вимикання перемикача «Автопошук у CloudStream» на Android 14 TV: оновлено accessibility_service_config.xml, маніфест і захищено всі методи життєвого циклу CloudStreamAutoSearchService блоками try/catch із логуванням у «Логи ТБ».`n• Виправлено самозбіг бейджа «Спільне»: суворе виключення поточного акаунта за UID, email та іменем користувача (лише зовнішні акаунти в поповері, без спрацювання лише за addedBy).`n• Додано автозакриття поповера «Спільне» при прокрутці або свайпі сторінки на екрані деталей."
 }
 
 # 3. Prepare hosting/public (strictly JSON-only, never .apk to remain Spark-plan compatible)

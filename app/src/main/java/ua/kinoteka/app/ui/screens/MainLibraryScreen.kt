@@ -1647,8 +1647,10 @@ fun MainLibraryScreen(
                                                 is LibraryDisplayItem.Single -> {
                                                     val filmItem = displayItem.film
                                                     val pageInEdit = isEditMode && pageTab.id == selectedTabId
-                                                    val sharedListNamesSet = remember(customLists) {
-                                                        customLists.filter { it.isShared }.map { it.name }.toSet()
+                                                    val sharedListNamesSet = remember(customLists, authState.uid, authState.email) {
+                                                        val myUid = authState.uid.orEmpty()
+                                                        val myEmail = authState.email.orEmpty()
+                                                        customLists.filter { it.hasExternalMember(myUid, myEmail) }.map { it.name }.toSet()
                                                     }
                                                     val hasPeerOverlap = peerLibraryIndex.findMatches(
                                                         tmdbId = filmItem.tmdbId,
@@ -1662,10 +1664,7 @@ fun MainLibraryScreen(
                                                         isFilmShared(
                                                             film = filmItem,
                                                             sharedListNames = sharedListNamesSet,
-                                                            currentUid = authState.uid.orEmpty(),
-                                                            currentDisplayName = prefs.displayName,
-                                                            currentEmail = authState.email.orEmpty(),
-                                                            inSharedTab = pageTab.isShared
+                                                            inSharedTab = pageTab.isShared && pageTab.title in sharedListNamesSet
                                                         )
                                                     FilmListCard(
                                                         film = filmItem,
@@ -1702,8 +1701,10 @@ fun MainLibraryScreen(
                                                 is LibraryDisplayItem.Stack -> {
                                                     val isStackExpanded = expandedLibraryStacks[displayItem.collectionId] == true
                                                     val pageInEdit = isEditMode && pageTab.id == selectedTabId
-                                                    val sharedListNamesSet = remember(customLists) {
-                                                        customLists.filter { it.isShared }.map { it.name }.toSet()
+                                                    val sharedListNamesSet = remember(customLists, authState.uid, authState.email) {
+                                                        val myUid = authState.uid.orEmpty()
+                                                        val myEmail = authState.email.orEmpty()
+                                                        customLists.filter { it.hasExternalMember(myUid, myEmail) }.map { it.name }.toSet()
                                                     }
                                                     LibraryListStackCard(
                                                         stack = displayItem,
@@ -1742,10 +1743,7 @@ fun MainLibraryScreen(
                                                                 isFilmShared(
                                                                     film = f,
                                                                     sharedListNames = sharedListNamesSet,
-                                                                    currentUid = authState.uid.orEmpty(),
-                                                                    currentDisplayName = prefs.displayName,
-                                                                    currentEmail = authState.email.orEmpty(),
-                                                                    inSharedTab = pageTab.isShared
+                                                                    inSharedTab = pageTab.isShared && pageTab.title in sharedListNamesSet
                                                                 )
                                                         },
                                                         modifier = Modifier.animateItem(
@@ -2573,11 +2571,14 @@ fun MainLibraryScreen(
         val previewFilm = films.getOrNull(previewIndex)
         if (previewFilm != null) {
             val snapshotIds = remember(films) { films.map { it.id } }
-            val sharedListNames = remember(customLists) {
-                customLists.filter { it.isShared }.map { it.name }.toSet()
+            val sharedListNames = remember(customLists, authState.uid, authState.email) {
+                val myUid = authState.uid.orEmpty()
+                val myEmail = authState.email.orEmpty()
+                customLists.filter { it.hasExternalMember(myUid, myEmail) }.map { it.name }.toSet()
             }
-            val activeTabIsShared = remember(tabs, selectedTabId) {
-                tabs.firstOrNull { it.id == selectedTabId }?.isShared == true
+            val activeTabIsShared = remember(tabs, selectedTabId, sharedListNames) {
+                val t = tabs.firstOrNull { it.id == selectedTabId }
+                t != null && t.isShared && t.title in sharedListNames
             }
             val previewHasPeerOverlap = peerLibraryIndex.findMatches(
                 tmdbId = previewFilm.tmdbId,
@@ -2591,9 +2592,6 @@ fun MainLibraryScreen(
                 isFilmShared(
                     film = previewFilm,
                     sharedListNames = sharedListNames,
-                    currentUid = authState.uid.orEmpty(),
-                    currentDisplayName = prefs.displayName,
-                    currentEmail = authState.email.orEmpty(),
                     inSharedTab = activeTabIsShared
                 )
             val previewIsShared = previewHasPeerOverlap || previewInExplicitSharedList
