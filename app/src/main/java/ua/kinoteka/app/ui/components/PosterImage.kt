@@ -182,7 +182,8 @@ fun EyeToggleButton(
     isWatched: Boolean,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
-    overlayStyle: Boolean = false
+    overlayStyle: Boolean = false,
+    buttonSize: Dp = 36.dp
 ) {
     val haptics = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -223,7 +224,7 @@ fun EyeToggleButton(
 
     Box(
         modifier = modifier
-            .size(34.dp)
+            .size(buttonSize)
             .graphicsLayer {
                 scaleX = pressScale
                 scaleY = pressScale
@@ -248,7 +249,7 @@ fun EyeToggleButton(
             imageVector = if (isWatched) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
             contentDescription = if (isWatched) "Переглянуто" else "Подивитись",
             tint = contentColor,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(if (buttonSize >= 38.dp) 20.dp else 18.dp)
         )
     }
 }
@@ -263,7 +264,8 @@ fun FavoriteFlameButton(
     isFavorite: Boolean,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
-    overlayStyle: Boolean = false
+    overlayStyle: Boolean = false,
+    buttonSize: Dp = 36.dp
 ) {
     val haptics = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -306,7 +308,7 @@ fun FavoriteFlameButton(
 
     Box(
         modifier = modifier
-            .size(34.dp)
+            .size(buttonSize)
             .graphicsLayer {
                 scaleX = pressScale
                 scaleY = pressScale
@@ -331,7 +333,7 @@ fun FavoriteFlameButton(
             imageVector = Icons.Rounded.LocalFireDepartment,
             contentDescription = if (isFavorite) "У бажаному" else "Додати до бажаного",
             tint = contentColor,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(if (buttonSize >= 38.dp) 20.dp else 18.dp)
         )
     }
 }

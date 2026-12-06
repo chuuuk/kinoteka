@@ -110,6 +110,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -188,7 +189,8 @@ fun FilmListCard(
     density: ListDensity = ListDensity.NORMAL,
     muted: Boolean = false,
     isEditMode: Boolean = false,
-    isSelected: Boolean = false
+    isSelected: Boolean = false,
+    isSharedFilm: Boolean = false
 ) {
     val haptics = LocalHapticFeedback.current
     val isMini = density == ListDensity.MINI
@@ -212,7 +214,7 @@ fun FilmListCard(
         label = "listSelectionSlotWidth"
     )
     val eyeSlotWidth by animateDpAsState(
-        targetValue = if (isEditMode) 0.dp else 76.dp,
+        targetValue = if (isEditMode) 0.dp else 80.dp,
         animationSpec = tween(220, easing = FastOutSlowInEasing),
         label = "listEyeSlotWidth"
     )
@@ -296,62 +298,66 @@ fun FilmListCard(
                 modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.Top
             ) {
-            PosterImage(
-                posterUrl = film.posterUrl,
-                title = film.titleUk,
-                cornerRadius = if (isMini) 8.dp else 12.dp,
-                desaturated = muted && !isEditMode,
-                modifier = Modifier.width(density.posterWidthDp.dp)
-            )
+            Box(modifier = Modifier.width(density.posterWidthDp.dp)) {
+                PosterImage(
+                    posterUrl = film.posterUrl,
+                    title = film.titleUk,
+                    cornerRadius = if (isMini) 8.dp else 12.dp,
+                    desaturated = muted && !isEditMode,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (isSharedFilm) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 5.dp, bottom = 5.dp)
+                            .size(if (isMini) 20.dp else 26.dp)
+                            .background(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        Color.Black.copy(alpha = 0.58f),
+                                        Color.Black.copy(alpha = 0.25f),
+                                        Color.Transparent
+                                    )
+                                ),
+                                shape = CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Group,
+                            contentDescription = "Спільний список",
+                            tint = Color.White,
+                            modifier = Modifier.size(if (isMini) 15.dp else 20.dp)
+                        )
+                    }
+                }
+            }
 
             Spacer(Modifier.width(if (isMini) 10.dp else 12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.Top
                 ) {
-                    Box(
+                    Text(
+                        text = film.titleUk,
+                        style = if (isMini) MaterialTheme.typography.titleSmall
+                        else MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Start,
+                        maxLines = if (isMini) 1 else 2,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .weight(1f)
-                            .padding(end = 4.dp)
-                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                            .drawWithContent {
-                                drawContent()
-                                val fadeWidthPx = 20.dp.toPx()
-                                val startX = (size.width - fadeWidthPx).coerceAtLeast(0f)
-                                drawRect(
-                                    brush = Brush.horizontalGradient(
-                                        colors = listOf(Color.Black, Color.Transparent),
-                                        startX = startX,
-                                        endX = size.width
-                                    ),
-                                    topLeft = Offset(startX, 0f),
-                                    size = Size(size.width - startX, size.height),
-                                    blendMode = BlendMode.DstIn
-                                )
-                            }
-                    ) {
-                        Text(
-                            text = film.titleUk,
-                            style = if (isMini) MaterialTheme.typography.titleSmall
-                            else MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.basicMarquee(
-                                iterations = Int.MAX_VALUE,
-                                repeatDelayMillis = 7000,
-                                initialDelayMillis = 3500,
-                                velocity = 28.dp
-                            )
-                        )
-                    }
+                            .padding(end = 8.dp, top = 2.dp)
+                    )
 
                     Box(
                         modifier = Modifier.width(eyeSlotWidth),
-                        contentAlignment = Alignment.CenterEnd
+                        contentAlignment = Alignment.TopEnd
                     ) {
                         androidx.compose.animation.AnimatedVisibility(
                             visible = !isEditMode,
@@ -359,16 +365,18 @@ fun FilmListCard(
                             exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.8f, animationSpec = tween(160))
                         ) {
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 FavoriteFlameButton(
                                     isFavorite = film.isFavorite,
-                                    onToggle = onToggleFavorite
+                                    onToggle = onToggleFavorite,
+                                    buttonSize = 36.dp
                                 )
                                 EyeToggleButton(
                                     isWatched = film.isWatched,
-                                    onToggle = onToggleWatched
+                                    onToggle = onToggleWatched,
+                                    buttonSize = 36.dp
                                 )
                             }
                         }
@@ -633,31 +641,38 @@ fun FilmShelfCard(
 }
 
 @Composable
-fun SharedBadgeChip(modifier: Modifier = Modifier) {
+fun SharedBadgeChip(
+    label: String = "Спільне",
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val pillShape = RoundedCornerShape(50)
     Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+        modifier = modifier
+            .clip(pillShape)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        shape = pillShape,
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Icon(
                 imageVector = Icons.Rounded.Group,
-                contentDescription = "Спільне",
+                contentDescription = label,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(13.dp)
             )
             Text(
-                text = "Спільне",
+                text = label,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                color = MaterialTheme.colorScheme.primary,
                 maxLines = 1,
                 softWrap = false
             )
@@ -788,6 +803,7 @@ fun FilmQuickPreviewSheet(
                             text = film.titleUk,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Start,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
@@ -904,7 +920,7 @@ fun FilmQuickPreviewSheet(
                             )
                         }
                         if (isSharedFilm) {
-                            SharedBadgeChip()
+                            SharedBadgeChip(label = "Спільний")
                         }
                     }
 

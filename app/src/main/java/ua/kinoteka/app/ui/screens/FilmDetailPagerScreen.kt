@@ -8,6 +8,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -37,8 +40,6 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
@@ -80,13 +81,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.launch
 import ua.kinoteka.app.data.local.FilmEntity
 import ua.kinoteka.app.data.model.AppUser
@@ -165,7 +171,6 @@ fun FilmDetailPagerScreen(
         initialPage = safeInitial,
         pageCount = { activeEntries.size }
     )
-    val currentEntry = activeEntries.getOrNull(pagerState.currentPage)
 
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
@@ -187,35 +192,6 @@ fun FilmDetailPagerScreen(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Назад"
                         )
-                    }
-                },
-                actions = {
-                    if (currentEntry != null && currentEntry.second) {
-                        val currentFilm = currentEntry.first
-                        IconButton(
-                            onClick = {
-                                topBarHaptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                viewModel.toggleFavorite(currentFilm.id)
-                            }
-                        ) {
-                            Icon(
-                                imageVector = if (currentFilm.isFavorite) {
-                                    Icons.Rounded.Favorite
-                                } else {
-                                    Icons.Rounded.FavoriteBorder
-                                },
-                                contentDescription = if (currentFilm.isFavorite) {
-                                    "Прибрати з Бажаного"
-                                } else {
-                                    "Додати в Бажане"
-                                },
-                                tint = if (currentFilm.isFavorite) {
-                                    FavoriteFlameAccent
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -427,6 +403,8 @@ private fun FilmDetailPage(
     var showWhereToWatch by remember(film.id) { mutableStateOf(false) }
     var isSendingToTv by remember(film.id) { mutableStateOf(false) }
     var showTasteDialog by remember(film.id) { mutableStateOf(false) }
+    var showSharedAuthorPopover by remember(film.id) { mutableStateOf(false) }
+    val density = LocalDensity.current
 
     val listsModified = draftLists != film.customLists.toSet()
 
@@ -443,7 +421,7 @@ private fun FilmDetailPage(
             .verticalScroll(scrollState)
             .padding(horizontal = 18.dp, vertical = 8.dp)
     ) {
-        // 1. Compact Horizontal Header: 120dp Poster on left + Info Column on right
+        // 1. Compact Horizontal Header: 120dp Poster on left + Info Column on right (Reference 1 & 2)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top
@@ -466,12 +444,29 @@ private fun FilmDetailPage(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Text(
-                    text = film.titleUk,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Text(
+                        text = film.titleUk,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Start,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (isInLibrary) {
+                        Spacer(Modifier.width(8.dp))
+                        FavoriteFlameButton(
+                            isFavorite = film.isFavorite,
+                            onToggle = onToggleFavorite,
+                            buttonSize = 40.dp
+                        )
+                    }
+                }
 
                 if (film.originalTitle.isNotBlank() &&
                     !film.originalTitle.equals(film.titleUk, ignoreCase = true)
@@ -485,7 +480,6 @@ private fun FilmDetailPage(
                     )
                 }
 
-                // Line 1: ★ <imdb> IMDb · <year> (single-line, zero dangling separator)
                 val ratingStr = Formatters.formatImdbRating(film.displayRating)
                 val durationText = if (film.mediaType == "tv") {
                     Formatters.formatSeasons(film.seasonsCount) ?: Formatters.formatRuntime(film.runtimeMinutes)
@@ -497,9 +491,10 @@ private fun FilmDetailPage(
                     .filter { it.isNotBlank() }
                     .distinct()
                 val countriesText = localizedCountries.take(2).joinToString(", ").takeIf { it.isNotBlank() }
-                val line2Text = listOfNotNull(countriesText, durationText).joinToString(" · ")
+                val line1Tail = listOfNotNull(film.year?.toString(), countriesText).joinToString(" · ")
 
-                if (ratingStr != null || film.year != null) {
+                // Line 1: ★ <imdb> IMDb · <year> · <country> (zero dangling · separator)
+                if (ratingStr != null || line1Tail.isNotBlank()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -507,7 +502,7 @@ private fun FilmDetailPage(
                         if (ratingStr != null) {
                             ImdbRatingInline(ratingText = ratingStr, labelSuffix = "IMDb")
                         }
-                        if (ratingStr != null && film.year != null) {
+                        if (ratingStr != null && line1Tail.isNotBlank()) {
                             Text(
                                 text = "·",
                                 style = MaterialTheme.typography.bodySmall,
@@ -516,9 +511,9 @@ private fun FilmDetailPage(
                                 softWrap = false
                             )
                         }
-                        if (film.year != null) {
+                        if (line1Tail.isNotBlank()) {
                             Text(
-                                text = film.year.toString(),
+                                text = line1Tail,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -529,20 +524,105 @@ private fun FilmDetailPage(
                     }
                 }
 
-                // Line 2: <country> · <duration> (single-line with ellipsis, zero dangling separator)
-                if (line2Text.isNotBlank()) {
-                    Text(
-                        text = line2Text,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                // Line 2: <duration> + interactive «👥 Спільне» pill chip with author popover tooltip
+                if (!durationText.isNullOrBlank() || isSharedFilm) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (!durationText.isNullOrBlank()) {
+                            Text(
+                                text = durationText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (isSharedFilm) {
+                            Box {
+                                SharedBadgeChip(
+                                    label = "Спільне",
+                                    onClick = { showSharedAuthorPopover = !showSharedAuthorPopover }
+                                )
 
-                if (isSharedFilm) {
-                    SharedBadgeChip()
+                                if (showSharedAuthorPopover) {
+                                    val authorInitial = resolvedAuthorName
+                                        .trim()
+                                        .firstOrNull()
+                                        ?.uppercaseChar()
+                                        ?.toString()
+                                        ?: "?"
+                                    Popup(
+                                        alignment = Alignment.TopStart,
+                                        offset = IntOffset(
+                                            x = with(density) { (-36).dp.roundToPx() },
+                                            y = with(density) { 28.dp.roundToPx() }
+                                        ),
+                                        onDismissRequest = { showSharedAuthorPopover = false },
+                                        properties = PopupProperties(focusable = true)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                MaterialTheme.colorScheme.outlineVariant
+                                            ),
+                                            shadowElevation = 8.dp,
+                                            tonalElevation = 2.dp
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                                        )
+                                                        .border(
+                                                            1.25.dp,
+                                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                                                            CircleShape
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = authorInitial,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
+                                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                                    Text(
+                                                        text = "Додав · ${Formatters.formatDate(film.addedAt)}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                    Text(
+                                                        text = resolvedAuthorName,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 if (film.genres.isNotEmpty()) {
@@ -559,49 +639,46 @@ private fun FilmDetailPage(
                         }
                     }
                 }
-            }
-        }
 
-        // Compact Full-Width Horizontal Vibe Tags directly below poster/header block
-        if (film.vibeTags.isNotEmpty()) {
-            FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                film.vibeTags.forEach { vibeTag ->
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                        border = BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
-                        ),
-                        tonalElevation = 0.dp,
-                        shadowElevation = 0.dp
+                // Vertical stack of rounded pill vibe-tag chips inside the right column (Reference 1 & 2)
+                if (film.vibeTags.isNotEmpty()) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.padding(top = 2.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = vibeTag,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        film.vibeTags.forEach { vibeTag ->
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                                ),
+                                tonalElevation = 0.dp,
+                                shadowElevation = 0.dp
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = vibeTag,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1335,7 +1412,7 @@ private fun FilmDetailPage(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Spacer(Modifier.height(12.dp))
 
-            // 5. Footer: Додав: [DisplayName] · [DD.MM.YYYY] + «Спільне» badge + Delete button
+            // 5. Footer: Додав: [DisplayName] · [DD.MM.YYYY] + Delete button (Reference 1 & 2)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1343,20 +1420,12 @@ private fun FilmDetailPage(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FlowRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = "Додав: $resolvedAuthorName · ${Formatters.formatDate(film.addedAt)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (isSharedFilm) {
-                        SharedBadgeChip()
-                    }
-                }
+                Text(
+                    text = "Додав: $resolvedAuthorName · ${Formatters.formatDate(film.addedAt)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
                 TextButton(onClick = { showDeleteConfirm = true }) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,

@@ -54,10 +54,23 @@ if ([string]::IsNullOrWhiteSpace($GitHubUser) -or [string]::IsNullOrWhiteSpace($
 $TagName = "v$VersionName"
 $DirectApkUrl = "https://github.com/$GitHubUser/$ReleasesRepo/releases/download/$TagName/$ApkFileName"
 $TvApkFileName = "kinoteka-tv-$VersionName.apk"
-$DirectTvApkUrl = "https://github.com/$GitHubUser/$ReleasesRepo/releases/download/$TagName/$TvApkFileName"
+$SourceTvApkPath = Join-Path $ApkDir $TvApkFileName
+$ExistingVersionJsonPath = Join-Path $PublicDir "version.json"
+$DirectTvApkUrl = ""
+if (Test-Path $SourceTvApkPath) {
+    $DirectTvApkUrl = "https://github.com/$GitHubUser/$ReleasesRepo/releases/download/$TagName/$TvApkFileName"
+} elseif (Test-Path $ExistingVersionJsonPath) {
+    try {
+        $prevJson = Get-Content -Path $ExistingVersionJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($prevJson.tvApkUrl) { $DirectTvApkUrl = [string]$prevJson.tvApkUrl }
+    } catch { }
+}
+if ([string]::IsNullOrWhiteSpace($DirectTvApkUrl)) {
+    $DirectTvApkUrl = "https://github.com/$GitHubUser/$ReleasesRepo/releases/download/$TagName/$TvApkFileName"
+}
 
 if ([string]::IsNullOrWhiteSpace($Changelog)) {
-    $Changelog = "## ✨ Нове у v1.2.8`n• Відновлено права доступу до shared_lists у Firestore (виправлено PERMISSION_DENIED), додано бейджі «Спільне» на спільних вкладках і картках фільмів та діалог-попередження перед видаленням зі спільного списку.`n• Покращено верстку детальної картки фільму: 2 однорядкові лінії метаданих без висячих крапок, компактні горизонтальні ШІ вайб-теги на всю ширину під постером та окрема кнопка «Бажане» в 1 дотик у верхній панелі.`n• Перенесено прийом команд Android TV у постійний фоновий сервіс (TvListenerService + BootReceiver) із кнопкою «Вимкнути оптимізацію батареї» та вбудованим OTA-оновленням у kinoteka-tv-1.2.8.apk.`n• Додано автоматичний пошук прямого посилання перед відправкою на TV («Пошук посилання...») для відкриття сторінки фільму безпосередньо в CloudStream."
+    $Changelog = "## ✨ Нове у v1.2.9`n• Оновлено екран деталей фільму: кругла кнопка «Бажане» (вогник) праворуч від назви, 2-рядкові метадані без висячої крапки, інтерактивний чіп «Спільне» зі спливаючою карткою автора й датою та вертикальний стек ШІ вайб-тегів у правій колонці.`n• Оновлено шторку швидкого перегляду: бейдж «Спільний» поруч із роком та активні чіпи «Добірки» з галочкою.`n• Оновлено картки головного списку: біла іконка спільного списку в нижньому лівому кутку постера, виправлено перенесення довгих назв без розривів і оновлено круглі кнопки «Бажане» та статусу перегляду."
 }
 
 # 3. Prepare hosting/public (strictly JSON-only, never .apk to remain Spark-plan compatible)

@@ -1396,27 +1396,6 @@ fun MainLibraryScreen(
                 }
             }
 
-            // Shared List Header indicator («Спільне» badge) when viewing a shared tab
-            val selectedTabObj = remember(tabs, selectedTabId) { tabs.firstOrNull { it.id == selectedTabId } }
-            AnimatedVisibility(visible = selectedTabObj?.isShared == true && !isEditMode) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SharedBadgeChip()
-                    Text(
-                        text = "Спільний список · зміни бачать усі учасники",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
             // Subtle «Оновити список» bar inside custom/shared lists when >=1 item is watched
             AnimatedVisibility(visible = isCustomTab && watchedInCurrentCustomTab > 0) {
                 Row(
@@ -1665,12 +1644,20 @@ fun MainLibraryScreen(
                                                 is LibraryDisplayItem.Single -> {
                                                     val filmItem = displayItem.film
                                                     val pageInEdit = isEditMode && pageTab.id == selectedTabId
+                                                    val sharedListNamesSet = remember(customLists) {
+                                                        customLists.filter { it.isShared }.map { it.name }.toSet()
+                                                    }
+                                                    val currentUserUid = authState.uid.orEmpty()
+                                                    val isFilmShared = !filmItem.isPersonal ||
+                                                        filmItem.customLists.any { it in sharedListNamesSet } ||
+                                                        (filmItem.addedByUid.isNotBlank() && currentUserUid.isNotBlank() && filmItem.addedByUid != currentUserUid)
                                                     FilmListCard(
                                                         film = filmItem,
                                                         density = prefs.listDensity,
                                                         muted = pageIsCustomTab && filmItem.isWatched,
                                                         isEditMode = pageInEdit,
                                                         isSelected = selectedFilmIds.contains(filmItem.id),
+                                                        isSharedFilm = isFilmShared,
                                                         onClick = {
                                                             if (pageInEdit) {
                                                                 toggleFilmSelection(filmItem.id)
