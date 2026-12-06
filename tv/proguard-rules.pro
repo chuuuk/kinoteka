@@ -1,0 +1,4 @@
+-keepattributes Signature
+-keepattributes *Annotation*
+-keep class com.kinoteka.tv.** { *; }
+-dontwarn com.google.firebase.**

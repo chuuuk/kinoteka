@@ -37,6 +37,7 @@ import ua.kinoteka.app.data.model.GeminiRecommendationItem
 import ua.kinoteka.app.data.model.MediaCategory
 import ua.kinoteka.app.data.model.ResolvedExternalRecommendation
 import ua.kinoteka.app.data.model.ResolvedPlotMatch
+import ua.kinoteka.app.data.model.SearchQueryParser
 import ua.kinoteka.app.data.model.TasteEvaluationResult
 import ua.kinoteka.app.data.model.TmdbCollectionDetails
 import ua.kinoteka.app.data.model.TmdbCollectionSearchResult
@@ -66,6 +67,7 @@ import ua.kinoteka.app.util.NotificationHelper
 import ua.kinoteka.app.util.OtaReleaseInfo
 import ua.kinoteka.app.util.OtaUpdateManager
 import ua.kinoteka.app.util.RecommendationChipProvider
+import ua.kinoteka.app.util.TitleLocalizationHelper
 import ua.kinoteka.app.util.UniversalConfigImport
 import ua.kinoteka.app.worker.NotificationAlarmScheduler
 import ua.kinoteka.app.worker.NotificationPollWorker
@@ -122,6 +124,7 @@ class KinotekaRepository(
     }
 
     init {
+        TitleLocalizationHelper.ensureInitialized(appContext)
         repoScope.launch {
             val prefs = preferencesRepository.getPreferencesOnce()
             NotificationHelper.saveDndConfig(appContext, prefs)
@@ -627,23 +630,137 @@ class KinotekaRepository(
         }
     }
 
+    private suspend fun translateTitlesWithCache(rawTitles: List<String>): Map<String, String> {
+        val cleaned = rawTitles.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (cleaned.isEmpty()) return emptyMap()
+        val resolved = linkedMapOf<String, String>()
+        val missing = mutableListOf<String>()
+        cleaned.forEach { title ->
+            val cached = TitleLocalizationHelper.getCachedTranslation(title)
+            if (cached != null) {
+                resolved[title] = cached
+            } else {
+                missing.add(title)
+            }
+        }
+        if (missing.isNotEmpty()) {
+            val geminiKey = effectiveGeminiKey()
+            if (geminiKey.isNotBlank()) {
+                val batch = geminiApi.translateTitlesBatchToUkrainian(missing, geminiKey).getOrDefault(emptyMap())
+                if (batch.isNotEmpty()) {
+                    TitleLocalizationHelper.cacheTranslations(batch)
+                    resolved.putAll(batch)
+                }
+            }
+        }
+        return resolved
+    }
+
+    private suspend fun normalizeSearchResultsTitles(items: List<TmdbSearchResult>): List<TmdbSearchResult> {
+        val invalidTitles = items
+            .map { it.title }
+            .filter { !TitleLocalizationHelper.isValidDisplayTitle(it) }
+            .distinct()
+        if (invalidTitles.isEmpty()) return items
+        val translated = translateTitlesWithCache(invalidTitles)
+        if (translated.isEmpty()) return items
+        return items.map { item ->
+            val replacement = translated[item.title]
+            if (replacement != null) item.copy(title = replacement) else item
+        }
+    }
+
+    private suspend fun normalizeCollectionResultsTitles(
+        cols: List<TmdbCollectionSearchResult>
+    ): List<TmdbCollectionSearchResult> {
+        val invalidNames = cols
+            .map { it.name }
+            .filter { !TitleLocalizationHelper.isValidDisplayTitle(it) }
+            .distinct()
+        if (invalidNames.isEmpty()) return cols
+        val translated = translateTitlesWithCache(invalidNames)
+        if (translated.isEmpty()) return cols
+        return cols.map { col ->
+            val replacement = translated[col.name]
+            if (replacement != null) col.copy(name = replacement) else col
+        }
+    }
+
+    private suspend fun normalizeCollectionDetails(details: TmdbCollectionDetails): TmdbCollectionDetails {
+        val invalidTexts = buildList {
+            if (!TitleLocalizationHelper.isValidDisplayTitle(details.name)) add(details.name)
+            details.parts.forEach { part ->
+                if (!TitleLocalizationHelper.isValidDisplayTitle(part.title)) add(part.title)
+            }
+        }.distinct()
+        if (invalidTexts.isEmpty()) return details
+        val translated = translateTitlesWithCache(invalidTexts)
+        if (translated.isEmpty()) return details
+        return details.copy(
+            name = translated[details.name] ?: details.name,
+            parts = details.parts.map { part ->
+                val replacement = translated[part.title]
+                if (replacement != null) part.copy(title = replacement) else part
+            }
+        )
+    }
+
+    /**
+     * Resolves a clean Ukrainian display title for newly added/viewed library items when TMDB
+     * returned either a non-Ukrainian/Latin script or an untranslated English-only title
+     * (`titleUk == originalTitle` or lacks Ukrainian Cyrillic), preserving `originalTitle` intact.
+     */
+    private suspend fun resolveCleanUkrainianTitle(details: TmdbDetailedItem): Pair<String, String?> {
+        val needsTitleTranslation = !TitleLocalizationHelper.isValidDisplayTitle(details.titleUk) ||
+            (!TitleLocalizationHelper.containsUkrainianCyrillic(details.titleUk) &&
+                details.titleUk.equals(details.originalTitle, ignoreCase = true))
+        val needsColTranslation = !details.collectionName.isNullOrBlank() &&
+            !TitleLocalizationHelper.isValidDisplayTitle(details.collectionName)
+
+        if (!needsTitleTranslation && !needsColTranslation) {
+            return details.titleUk to details.collectionName
+        }
+
+        val toTranslate = buildList {
+            if (needsTitleTranslation) add(details.titleUk)
+            if (needsColTranslation) details.collectionName?.let { add(it) }
+        }
+        val translated = translateTitlesWithCache(toTranslate)
+        val finalTitle = if (needsTitleTranslation) {
+            translated[details.titleUk]?.takeIf { TitleLocalizationHelper.isValidDisplayTitle(it) }
+                ?: details.titleUk
+        } else {
+            details.titleUk
+        }
+        val finalCol = if (needsColTranslation && details.collectionName != null) {
+            translated[details.collectionName]?.takeIf { TitleLocalizationHelper.isValidDisplayTitle(it) }
+                ?: details.collectionName
+        } else {
+            details.collectionName
+        }
+        return finalTitle to finalCol
+    }
+
     suspend fun searchTmdb(query: String, yearHint: Int? = null): Result<List<TmdbSearchResult>> = runCatching {
-        tmdbApi.searchMulti(query, effectiveTmdbKey(), yearHint = yearHint)
+        val raw = tmdbApi.searchMulti(query, effectiveTmdbKey(), yearHint = yearHint)
+        normalizeSearchResultsTitles(raw)
     }
 
     suspend fun searchTmdbCollections(query: String): Result<List<TmdbCollectionSearchResult>> = runCatching {
-        tmdbApi.searchCollections(query, effectiveTmdbKey())
+        val raw = tmdbApi.searchCollections(query, effectiveTmdbKey())
+        normalizeCollectionResultsTitles(raw)
     }
 
     suspend fun fetchCollectionDetails(collectionId: Int): Result<TmdbCollectionDetails> = runCatching {
         collectionDetailsCache[collectionId]?.let { return@runCatching it }
-        val fetched = tmdbApi.fetchCollectionDetails(collectionId, effectiveTmdbKey())
+        val fetched = normalizeCollectionDetails(tmdbApi.fetchCollectionDetails(collectionId, effectiveTmdbKey()))
         collectionDetailsCache[collectionId] = fetched
         fetched
     }
 
     suspend fun discoverTmdbMedia(query: TmdbDiscoverQuery): Result<List<TmdbSearchResult>> = runCatching {
-        tmdbApi.discoverMedia(query, effectiveTmdbKey())
+        val raw = tmdbApi.discoverMedia(query, effectiveTmdbKey())
+        normalizeSearchResultsTitles(raw)
     }
 
     /**
@@ -889,6 +1006,7 @@ class KinotekaRepository(
             val details = tmdbApi.fetchDetails(tmdbId, normalizedType, tmdbKey)
             val imdbRating = omdbApi.fetchImdbRating(details.imdbId, omdbKey)
             val (ukOverview, enOverview) = resolveUkrainianOverview(details)
+            val (cleanTitleUk, cleanCollectionName) = resolveCleanUkrainianTitle(details)
             val now = System.currentTimeMillis()
             val cleanedLists = preselectedLists.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
             val transient = FilmEntity(
@@ -896,7 +1014,7 @@ class KinotekaRepository(
                 tmdbId = details.tmdbId,
                 mediaType = details.mediaType,
                 category = MediaCategory.resolve(details.mediaType, details.genreIds).key,
-                titleUk = details.titleUk,
+                titleUk = cleanTitleUk,
                 originalTitle = details.originalTitle,
                 overview = ukOverview,
                 overviewEn = enOverview,
@@ -920,7 +1038,7 @@ class KinotekaRepository(
                 updatedAt = now,
                 isPersonal = true,
                 collectionId = details.collectionId,
-                collectionName = details.collectionName,
+                collectionName = cleanCollectionName,
                 theatricalReleaseDate = details.theatricalReleaseDate,
                 digitalReleaseDate = details.digitalReleaseDate
             )
@@ -1040,6 +1158,7 @@ class KinotekaRepository(
         val details = tmdbApi.fetchDetails(tmdbId, mediaType, tmdbKey)
         val imdbRating = omdbApi.fetchImdbRating(details.imdbId, omdbKey)
         val (ukOverview, enOverview) = resolveUkrainianOverview(details)
+        val (cleanTitleUk, cleanCollectionName) = resolveCleanUkrainianTitle(details)
 
         val cleanedLists = customLists.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         cleanedLists.forEach { ensureCustomListExists(it) }
@@ -1051,7 +1170,7 @@ class KinotekaRepository(
             tmdbId = details.tmdbId,
             mediaType = details.mediaType,
             category = category,
-            titleUk = details.titleUk,
+            titleUk = cleanTitleUk,
             originalTitle = details.originalTitle,
             overview = ukOverview,
             overviewEn = enOverview,
@@ -1076,7 +1195,7 @@ class KinotekaRepository(
             updatedAt = now,
             isPersonal = true,
             collectionId = details.collectionId,
-            collectionName = details.collectionName,
+            collectionName = cleanCollectionName,
             theatricalReleaseDate = details.theatricalReleaseDate,
             digitalReleaseDate = details.digitalReleaseDate
         )
@@ -1620,11 +1739,50 @@ class KinotekaRepository(
         return geminiApi.testConnection(effectiveGeminiKey())
     }
 
+    private val cachedDirectStreamUrls = ConcurrentHashMap<String, String>()
+
     suspend fun searchStreamingLinks(
         titleUk: String,
         originalTitle: String?,
         year: Int?
-    ): List<StreamingSearchResult> = whereToWatchService.searchAll(titleUk, originalTitle, year)
+    ): List<StreamingSearchResult> {
+        val results = whereToWatchService.searchAll(titleUk, originalTitle, year)
+        val firstDirect = results.firstOrNull { it.isDirectLink }?.url
+        if (!firstDirect.isNullOrBlank()) {
+            val cacheKey = "${titleUk.trim().lowercase()}_${year ?: 0}"
+            cachedDirectStreamUrls[cacheKey] = firstDirect
+        }
+        return results
+    }
+
+    suspend fun pairTvDevice(code: String): Result<String> {
+        val res = firebaseManager.resolveTvPairingCode(code)
+        res.onSuccess { deviceId ->
+            preferencesRepository.setPairedTvDeviceId(deviceId)
+        }
+        return res
+    }
+
+    suspend fun unpairTvDevice() {
+        preferencesRepository.setPairedTvDeviceId("")
+    }
+
+    suspend fun sendFilmToTv(film: FilmEntity, directUrl: String? = null): Result<Unit> {
+        val prefs = preferencesRepository.getPreferencesOnce()
+        if (!prefs.isTvSyncEnabled || prefs.pairedTvDeviceId.isBlank()) {
+            return Result.failure(IllegalStateException("Телевізор не підключено"))
+        }
+        val cacheKey = "${film.titleUk.trim().lowercase()}_${film.year ?: 0}"
+        val effectiveUrl = directUrl?.trim()?.takeIf { it.isNotBlank() } ?: cachedDirectStreamUrls[cacheKey]
+        return firebaseManager.sendTvLaunchCommand(
+            tvDeviceId = prefs.pairedTvDeviceId,
+            title = film.titleUk,
+            originalTitle = film.originalTitle,
+            year = film.year,
+            mediaType = film.mediaType,
+            directUrl = effectiveUrl
+        )
+    }
 
     suspend fun checkForOtaUpdate(): Result<OtaReleaseInfo?> =
         OtaUpdateManager.checkForUpdate(httpClient)
@@ -1921,6 +2079,124 @@ class KinotekaRepository(
         return res
     }
 
+    private fun scoreExtractedMatch(
+        candidate: TmdbSearchResult,
+        item: GeminiExtractionResult
+    ): Double {
+        var score = 0.0
+        val normOrigTarget = item.originalTitle
+            ?.let { SearchQueryParser.normalize(TitleLocalizationHelper.stripDiacritics(it)) }
+            ?.takeIf { it.isNotBlank() }
+        val normUkTarget = SearchQueryParser.normalize(TitleLocalizationHelper.stripDiacritics(item.title))
+            .takeIf { it.isNotBlank() }
+        val normAltTarget = item.altTitle
+            ?.let { SearchQueryParser.normalize(TitleLocalizationHelper.stripDiacritics(it)) }
+            ?.takeIf { it.isNotBlank() }
+
+        val candOrig = SearchQueryParser.normalize(TitleLocalizationHelper.stripDiacritics(candidate.originalTitle))
+        val candEn = SearchQueryParser.normalize(TitleLocalizationHelper.stripDiacritics(candidate.englishTitle))
+        val candUk = SearchQueryParser.normalize(TitleLocalizationHelper.stripDiacritics(candidate.title))
+        val allCandTitles = listOf(candOrig, candEn, candUk).filter { it.isNotBlank() }
+
+        // Huge exact-match boost on originalTitle / English title (so "Trinity" beats noisy "Триніті" hits)
+        if (normOrigTarget != null) {
+            when {
+                candOrig == normOrigTarget || candEn == normOrigTarget -> score += 12_000.0
+                candUk == normOrigTarget -> score += 8_000.0
+                candOrig.startsWith("$normOrigTarget ") || candEn.startsWith("$normOrigTarget ") -> score += 3_500.0
+                allCandTitles.any { it.contains(normOrigTarget) } -> score += 1_200.0
+            }
+        }
+        if (normUkTarget != null) {
+            when {
+                allCandTitles.any { it == normUkTarget } -> score += 9_000.0
+                allCandTitles.any { it.startsWith("$normUkTarget ") } -> score += 2_500.0
+                allCandTitles.any { it.contains(normUkTarget) } -> score += 900.0
+            }
+        }
+        if (normAltTarget != null) {
+            if (allCandTitles.any { it == normAltTarget }) score += 6_000.0
+        }
+
+        if (item.year != null && candidate.year == item.year) {
+            score += 5_000.0
+        } else if (item.year != null && candidate.year != null && kotlin.math.abs(candidate.year - item.year) <= 1) {
+            score += 1_500.0
+        }
+        if (item.type != null && candidate.mediaType.equals(item.type, ignoreCase = true)) {
+            score += 800.0
+        }
+        score += kotlin.math.ln(1.0 + candidate.popularity.coerceAtLeast(0.0)) * 75.0
+        score += kotlin.math.ln(1.0 + candidate.voteCount.coerceAtLeast(0).toDouble()) * 35.0
+        if (candidate.posterPath != null) score += 25.0
+        return score
+    }
+
+    private suspend fun queryTmdbSingleCandidate(
+        query: String,
+        mediaType: String?,
+        year: Int?,
+        tmdbKey: String
+    ): List<TmdbSearchResult> {
+        val clean = query.trim()
+        if (clean.isBlank()) return emptyList()
+        return runCatching {
+            if (mediaType != null) {
+                val typed = tmdbApi.searchTyped(clean, mediaType, year, tmdbKey)
+                typed.ifEmpty { tmdbApi.searchMulti(clean, tmdbKey, yearHint = year) }
+            } else {
+                tmdbApi.searchMulti(clean, tmdbKey, yearHint = year)
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Simultaneous bilingual TMDB lookup (`originalTitle` + `title`) with exact-match ranking boost,
+     * followed by cascading fallback (`altTitle` -> stripped prefixes -> stripped subtitles -> stripped diacritics)
+     * whenever the initial search returns 0 matches.
+     */
+    private suspend fun searchTmdbWithCascadingFallback(
+        item: GeminiExtractionResult,
+        tmdbKey: String
+    ): List<TmdbSearchResult> {
+        val combined = coroutineScope {
+            val primaryDef = async {
+                queryTmdbSingleCandidate(item.title, item.type, item.year, tmdbKey)
+            }
+            val origDef = item.originalTitle
+                ?.takeIf { it.isNotBlank() && !it.equals(item.title, ignoreCase = true) }
+                ?.let { orig ->
+                    async { queryTmdbSingleCandidate(orig, item.type, item.year, tmdbKey) }
+                }
+            val origHits = origDef?.await().orEmpty()
+            val ukHits = primaryDef.await()
+            (origHits + ukHits).distinctBy { it.compositeId }
+        }
+
+        val resolved = if (combined.isNotEmpty()) {
+            combined
+        } else {
+            val fallbackQueries = TitleLocalizationHelper.buildFallbackQueries(
+                title = item.title,
+                originalTitle = item.originalTitle,
+                altTitle = item.altTitle
+            )
+            var found: List<TmdbSearchResult> = emptyList()
+            for (fallbackQuery in fallbackQueries) {
+                AppLogger.info(LogSource.TMDB, "Каскадний fallback-пошук: \"$fallbackQuery\"")
+                val hits = queryTmdbSingleCandidate(fallbackQuery, item.type, item.year, tmdbKey)
+                if (hits.isNotEmpty()) {
+                    found = hits
+                    break
+                }
+            }
+            found
+        }
+
+        val ranked = resolved.sortedByDescending { scoreExtractedMatch(it, item) }
+        return normalizeSearchResultsTitles(ranked)
+    }
+
     suspend fun analyzeSharedScreenshot(
         rawBytes: ByteArray?,
         imageUri: Uri?,
@@ -1936,39 +2212,8 @@ class KinotekaRepository(
                 readFailureReason = readFailureReason
             ).getOrThrow()
 
-            // Parallel bilingual TMDB lookup using BOTH literal Ukrainian title and English/original title
-            val combined = coroutineScope {
-                val primaryTitleDef = async {
-                    runCatching {
-                        if (extracted.type != null) {
-                            val typed = tmdbApi.searchTyped(extracted.title, extracted.type, extracted.year, tmdbKey)
-                            typed.ifEmpty { tmdbApi.searchMulti(extracted.title, tmdbKey, yearHint = extracted.year) }
-                        } else {
-                            tmdbApi.searchMulti(extracted.title, tmdbKey, yearHint = extracted.year)
-                        }
-                    }.getOrDefault(emptyList())
-                }
-                val origTitleDef = extracted.originalTitle
-                    ?.takeIf { it.isNotBlank() && !it.equals(extracted.title, ignoreCase = true) }
-                    ?.let { orig ->
-                        async {
-                            runCatching {
-                                if (extracted.type != null) {
-                                    val typed = tmdbApi.searchTyped(orig, extracted.type, extracted.year, tmdbKey)
-                                    typed.ifEmpty { tmdbApi.searchMulti(orig, tmdbKey, yearHint = extracted.year) }
-                                } else {
-                                    tmdbApi.searchMulti(orig, tmdbKey, yearHint = extracted.year)
-                                }
-                            }.getOrDefault(emptyList())
-                        }
-                    }
-
-                val ukHits = primaryTitleDef.await()
-                val origHits = origTitleDef?.await().orEmpty()
-                (origHits + ukHits).distinctBy { it.compositeId }
-            }
-
-            extracted to combined.take(4)
+            val combined = searchTmdbWithCascadingFallback(extracted, tmdbKey)
+            extracted to combined.take(5)
         }
 
     suspend fun analyzeSharedText(
@@ -1980,16 +2225,80 @@ class KinotekaRepository(
             val trimmed = sharedText.trim()
             require(trimmed.isNotBlank()) { "Порожній текст" }
 
+            // 1. Direct IMDb URL shortcut (0 Gemini tokens)
+            val imdbMatch = Regex("imdb\\.com/title/(tt\\d{6,10})", RegexOption.IGNORE_CASE).find(trimmed)
+            if (imdbMatch != null) {
+                val imdbId = imdbMatch.groupValues[1]
+                val found = tmdbApi.findByImdbId(imdbId, tmdbKey)
+                if (found != null) {
+                    val normalized = normalizeSearchResultsTitles(listOf(found))
+                    val first = normalized.first()
+                    val ext = GeminiExtractionResult(
+                        title = first.title,
+                        originalTitle = first.originalTitle,
+                        year = first.year,
+                        type = first.mediaType
+                    )
+                    return@runCatching listOf(ext) to normalized
+                }
+            }
+
+            // 2. Direct TMDB URL shortcut (0 Gemini tokens)
+            val tmdbUrlMatch = Regex("themoviedb\\.org/(movie|tv)/(\\d+)", RegexOption.IGNORE_CASE).find(trimmed)
+            if (tmdbUrlMatch != null) {
+                val mediaType = tmdbUrlMatch.groupValues[1].lowercase()
+                val tmdbId = tmdbUrlMatch.groupValues[2].toIntOrNull()
+                if (tmdbId != null) {
+                    val details = runCatching { tmdbApi.fetchDetails(tmdbId, mediaType, tmdbKey) }.getOrNull()
+                    if (details != null) {
+                        val (cleanTitleUk, _) = resolveCleanUkrainianTitle(details)
+                        val asSearch = TmdbSearchResult(
+                            tmdbId = details.tmdbId,
+                            mediaType = details.mediaType,
+                            title = cleanTitleUk,
+                            originalTitle = details.originalTitle,
+                            overview = details.overviewUk,
+                            posterPath = details.posterUrl?.substringAfter("/w500")?.takeIf { it.startsWith("/") },
+                            year = details.year,
+                            voteAverage = details.tmdbRating,
+                            genreIds = details.genreIds
+                        )
+                        val ext = GeminiExtractionResult(
+                            title = cleanTitleUk,
+                            originalTitle = details.originalTitle,
+                            year = details.year,
+                            type = details.mediaType
+                        )
+                        return@runCatching listOf(ext) to listOf(asSearch)
+                    }
+                }
+            }
+
             val urlRegex = Regex("https?://[^\\s<>\"')\\]]+", RegexOption.IGNORE_CASE)
             val urls = urlRegex.findAll(trimmed).map { it.value }.toList()
             val nonUrlText = urlRegex.replace(trimmed, "").replace(Regex("\\s+"), " ").trim()
             val isPrimarilyUrl = urls.isNotEmpty() && nonUrlText.length < 30
 
             val textForGemini = if (isPrimarilyUrl) {
-                val meta = geminiApi.fetchUrlMetadata(urls.first())
+                val targetUrl = urls.first()
+                val meta = geminiApi.fetchUrlMetadata(targetUrl)
+                val urlSlugHint = runCatching {
+                    val pathSeg = Uri.parse(targetUrl).lastPathSegment.orEmpty()
+                        .replace(Regex("\\.html?$", RegexOption.IGNORE_CASE), "")
+                        .replace(Regex("^\\d+-"), "")
+                        .replace('-', ' ')
+                        .replace('_', ' ')
+                        .trim()
+                    pathSeg.takeIf { it.length >= 3 && it.any { ch -> ch.isLetter() } }
+                }.getOrNull()
+
                 if (meta.blockedByLoginWall || meta.combinedText.isBlank()) {
-                    if (nonUrlText.length >= 4) {
-                        nonUrlText
+                    val fallbackParts = listOfNotNull(
+                        nonUrlText.takeIf { it.length >= 3 },
+                        urlSlugHint
+                    )
+                    if (fallbackParts.isNotEmpty()) {
+                        fallbackParts.joinToString("\n")
                     } else {
                         throw IllegalStateException(
                             "Не вдалося прочитати пост за посиланням — поділись текстом або скриншотом"
@@ -1999,6 +2308,9 @@ class KinotekaRepository(
                     buildString {
                         if (nonUrlText.isNotBlank()) append(nonUrlText).append("\n")
                         append(meta.combinedText)
+                        if (!urlSlugHint.isNullOrBlank()) {
+                            append("\nURL slug: ").append(urlSlugHint)
+                        }
                     }
                 }
             } else {
@@ -2020,36 +2332,19 @@ class KinotekaRepository(
             val singleTitleMode = extractedList.size == 1
 
             extractedList.take(25).forEachIndexed { idx, item ->
-                val matches = runCatching {
-                    if (item.type != null) {
-                        val typed = tmdbApi.searchTyped(item.title, item.type, item.year, tmdbKey)
-                        typed.ifEmpty { tmdbApi.searchMulti(item.title, tmdbKey) }
-                    } else {
-                        tmdbApi.searchMulti(item.title, tmdbKey)
-                    }
-                }.getOrDefault(emptyList())
+                val matches = searchTmdbWithCascadingFallback(item, tmdbKey)
 
                 if (singleTitleMode) {
-                    matches.take(3).forEach { m ->
+                    matches.take(5).forEach { m ->
                         if (seenIds.add(m.compositeId)) resolved.add(m)
                     }
                 } else {
-                    val best = if (item.year != null) {
-                        matches.firstOrNull { it.year == item.year } ?: matches.firstOrNull()
-                    } else {
-                        matches.firstOrNull()
-                    }
+                    val best = matches.firstOrNull()
                     if (best != null && seenIds.add(best.compositeId)) {
                         resolved.add(best)
                     }
                     if (idx < extractedList.lastIndex) delay(80L)
                 }
-            }
-
-            if (resolved.isEmpty() && isPrimarilyUrl) {
-                throw IllegalStateException(
-                    "Не вдалося прочитати пост за посиланням — поділись текстом або скриншотом"
-                )
             }
 
             extractedList to resolved
@@ -2122,6 +2417,7 @@ class KinotekaRepository(
                         val details = tmdbApi.fetchDetails(best.tmdbId, best.mediaType, tmdbKey)
                         val imdbRating = omdbApi.fetchImdbRating(details.imdbId, omdbKey)
                         val (ukOverview, enOverview) = resolveUkrainianOverview(details)
+                        val (cleanTitleUk, cleanCollectionName) = resolveCleanUkrainianTitle(details)
 
                         combinedLists.forEach { ensureCustomListExists(it) }
                         val now = System.currentTimeMillis()
@@ -2130,7 +2426,7 @@ class KinotekaRepository(
                             tmdbId = details.tmdbId,
                             mediaType = details.mediaType,
                             category = MediaCategory.resolve(details.mediaType, details.genreIds).key,
-                            titleUk = details.titleUk,
+                            titleUk = cleanTitleUk,
                             originalTitle = details.originalTitle,
                             overview = ukOverview,
                             overviewEn = enOverview,
@@ -2154,7 +2450,7 @@ class KinotekaRepository(
                             updatedAt = now,
                             isPersonal = true,
                             collectionId = details.collectionId,
-                            collectionName = details.collectionName,
+                            collectionName = cleanCollectionName,
                             theatricalReleaseDate = details.theatricalReleaseDate,
                             digitalReleaseDate = details.digitalReleaseDate
                         )

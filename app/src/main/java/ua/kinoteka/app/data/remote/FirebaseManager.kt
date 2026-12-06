@@ -1689,4 +1689,86 @@ class FirebaseManager(private val context: Context) {
             Result.failure(IllegalStateException(e.message ?: "Не вдалося зберегти доступ", e))
         }
     }
+
+    /**
+     * Resolves a 4-digit pairing code from `tv_pairings/{code}` in Firestore and marks the target
+     * TV device document as paired.
+     */
+    suspend fun resolveTvPairingCode(rawCode: String): Result<String> {
+        val db = activeFirestore ?: return Result.failure(IllegalStateException("Firebase не підключено"))
+        val cleanCode = rawCode.filter(Char::isDigit).take(4)
+        if (cleanCode.length != 4) {
+            return Result.failure(IllegalStateException("Введіть 4-значний код із екрана телевізора"))
+        }
+        return try {
+            val snap = db.collection("tv_pairings")
+                .document(cleanCode)
+                .get(Source.SERVER)
+                .await()
+            if (!snap.exists()) {
+                return Result.failure(IllegalStateException("Код не знайдено. Перевірте 4 цифри на TV."))
+            }
+            val deviceId = snap.getString("deviceId")?.trim().orEmpty()
+            if (deviceId.isBlank()) {
+                return Result.failure(IllegalStateException("Некоректний запис TV-пристрою"))
+            }
+            db.collection("tv_devices")
+                .document(deviceId)
+                .set(
+                    mapOf(
+                        "paired" to true,
+                        "pairedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
+                        "pairedByUid" to (currentUid ?: "")
+                    ),
+                    SetOptions.merge()
+                )
+                .await()
+            AppLogger.info(LogSource.FIREBASE, "Підключено до TV-пристрою $deviceId за кодом $cleanCode")
+            Result.success(deviceId)
+        } catch (e: Exception) {
+            AppLogger.error(LogSource.FIREBASE, "Помилка підключення TV за кодом $cleanCode", e)
+            Result.failure(IllegalStateException(e.message ?: "Не вдалося підключитися до телевізора", e))
+        }
+    }
+
+    /**
+     * Dispatches a CloudStream launch command to `tv_devices/{tvDeviceId}/commands/latest`.
+     */
+    suspend fun sendTvLaunchCommand(
+        tvDeviceId: String,
+        title: String,
+        originalTitle: String,
+        year: Int?,
+        mediaType: String,
+        directUrl: String?
+    ): Result<Unit> {
+        val db = activeFirestore ?: return Result.failure(IllegalStateException("Firebase не підключено"))
+        val cleanDeviceId = tvDeviceId.trim()
+        if (cleanDeviceId.isBlank()) {
+            return Result.failure(IllegalStateException("Телевізор не підключено"))
+        }
+        return try {
+            val payload = linkedMapOf<String, Any?>(
+                "commandId" to java.util.UUID.randomUUID().toString(),
+                "title" to title.trim(),
+                "originalTitle" to originalTitle.trim(),
+                "year" to year,
+                "mediaType" to mediaType.trim().ifBlank { "movie" },
+                "directUrl" to directUrl?.trim()?.takeIf { it.isNotBlank() },
+                "clientTimestampMs" to System.currentTimeMillis(),
+                "timestamp" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+            )
+            db.collection("tv_devices")
+                .document(cleanDeviceId)
+                .collection("commands")
+                .document("latest")
+                .set(payload)
+                .await()
+            AppLogger.info(LogSource.FIREBASE, "Відправлено на TV ($cleanDeviceId): «$title» (directUrl=${directUrl != null})")
+            Result.success(Unit)
+        } catch (e: Exception) {
+            AppLogger.error(LogSource.FIREBASE, "Помилка відправки на TV", e)
+            Result.failure(IllegalStateException(e.message ?: "Не вдалося відправити на TV", e))
+        }
+    }
 }

@@ -1833,6 +1833,24 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         }
     }
 
+    fun setTvSyncEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.preferencesRepository.setTvSyncEnabled(enabled)
+        }
+    }
+
+    suspend fun pairTvByCode(code: String): Result<String> =
+        repository.pairTvDevice(code)
+
+    fun unpairTvDevice() {
+        viewModelScope.launch {
+            repository.unpairTvDevice()
+        }
+    }
+
+    suspend fun sendFilmToTv(film: FilmEntity, directUrl: String? = null): Result<Unit> =
+        repository.sendFilmToTv(film, directUrl)
+
     // --- Gemini List Assistant ---
 
     fun resetGeminiAssistantState() {

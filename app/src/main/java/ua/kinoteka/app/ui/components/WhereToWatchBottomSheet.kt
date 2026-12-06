@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -56,7 +57,8 @@ import ua.kinoteka.app.data.remote.StreamingSearchResult
 fun WhereToWatchBottomSheet(
     film: FilmEntity,
     onSearch: suspend (titleUk: String, originalTitle: String?, year: Int?) -> List<StreamingSearchResult>,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenOnTv: ((directUrl: String?) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
@@ -226,7 +228,34 @@ fun WhereToWatchBottomSheet(
                                     )
                                 }
 
-                                Spacer(Modifier.width(10.dp))
+                                Spacer(Modifier.width(8.dp))
+
+                                if (onOpenOnTv != null) {
+                                    val tvBtnShape = RoundedCornerShape(10.dp)
+                                    Surface(
+                                        shape = tvBtnShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                        tonalElevation = 0.dp,
+                                        shadowElevation = 0.dp,
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(tvBtnShape)
+                                            .clickable {
+                                                onOpenOnTv(if (item.isDirectLink) item.url else null)
+                                            }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Tv,
+                                                contentDescription = "Відкрити на TV",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                }
 
                                 Box(
                                     modifier = Modifier.size(32.dp),

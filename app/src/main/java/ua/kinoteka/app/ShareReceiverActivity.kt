@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -143,11 +144,20 @@ class ShareReceiverActivity : ComponentActivity() {
             )
         }
 
-        // 2. Check for shared plain text / URL (EXTRA_TEXT -> clipData text fallback)
-        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+        // 2. Check for shared plain text / URL (EXTRA_TEXT + optional browser EXTRA_SUBJECT -> clipData fallback)
+        val rawText = intent.getStringExtra(Intent.EXTRA_TEXT)
             ?.takeIf { it.isNotBlank() }
             ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
                 ?.takeIf { it.isNotBlank() }
+        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()?.takeIf { it.isNotBlank() }
+
+        val sharedText = when {
+            !rawText.isNullOrBlank() && !subject.isNullOrBlank() &&
+                !rawText.contains(subject, ignoreCase = true) -> "$subject\n$rawText"
+            !rawText.isNullOrBlank() -> rawText
+            !subject.isNullOrBlank() -> subject
+            else -> null
+        }
 
         if (!sharedText.isNullOrBlank()) {
             return IncomingSharePayload.Text(sharedText.trim())
@@ -361,6 +371,10 @@ private fun ShareReceiverBottomSheet(
                     )
                 }
             } else if (errorMessage != null) {
+                val manualSearchQuery = extractedTitles.firstOrNull()?.let { ext ->
+                    ext.originalTitle?.takeIf { it.isNotBlank() } ?: ext.title
+                }?.trim()?.takeIf { it.isNotBlank() }
+
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
@@ -369,25 +383,58 @@ private fun ShareReceiverBottomSheet(
                     tonalElevation = 0.dp,
                     shadowElevation = 0.dp
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(14.dp),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ErrorOutline,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = errorMessage.orEmpty(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = errorMessage.orEmpty(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        if (manualSearchQuery != null) {
+                            Button(
+                                onClick = {
+                                    val openMainIntent = Intent(context, MainActivity::class.java).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        putExtra(MainActivity.EXTRA_PREFILL_SEARCH_QUERY, manualSearchQuery)
+                                    }
+                                    runCatching { context.startActivity(openMainIntent) }
+                                    onFinished()
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Знайти вручну",
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
                     }
                 }
                 Row(

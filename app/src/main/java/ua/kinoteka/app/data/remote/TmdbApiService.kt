@@ -21,6 +21,7 @@ import ua.kinoteka.app.data.model.TmdbSearchResult
 import ua.kinoteka.app.util.AppLogger
 import ua.kinoteka.app.util.Formatters
 import ua.kinoteka.app.util.LogSource
+import ua.kinoteka.app.util.TitleLocalizationHelper
 import java.util.Locale
 import kotlin.math.ln
 
@@ -103,7 +104,17 @@ class TmdbApiService(private val client: OkHttpClient) {
                             item
                         }
                     } else if (isEnglishPass) {
+                        val fixedTitle = if (TitleLocalizationHelper.isValidDisplayTitle(existing.title)) {
+                            existing.title
+                        } else {
+                            TitleLocalizationHelper.pickValidDisplayTitle(
+                                ukTitle = existing.title,
+                                enTitle = item.title,
+                                originalTitle = existing.originalTitle.ifBlank { item.originalTitle }
+                            )
+                        }
                         merged[key] = existing.copy(
+                            title = fixedTitle,
                             englishTitle = existing.englishTitle.ifBlank { item.title },
                             originalTitle = existing.originalTitle.ifBlank { item.originalTitle },
                             posterPath = existing.posterPath ?: item.posterPath,
@@ -115,8 +126,12 @@ class TmdbApiService(private val client: OkHttpClient) {
                             originCountries = (existing.originCountries + item.originCountries).distinct()
                         )
                     } else {
-                        // Prefer Ukrainian localized display fields when uk-UA pass arrives after en-US
-                        val preferUkTitle = item.title.takeIf { it.isNotBlank() } ?: existing.title
+                        // Prefer Ukrainian localized display fields ONLY when valid Ukrainian/Latin (no CJK / Russian chars)
+                        val preferUkTitle = TitleLocalizationHelper.pickValidDisplayTitle(
+                            ukTitle = item.title,
+                            enTitle = existing.englishTitle.ifBlank { existing.title },
+                            originalTitle = item.originalTitle.ifBlank { existing.originalTitle }
+                        )
                         val preferUkOverview = if (Formatters.hasUkrainianOverview(item.overview)) {
                             item.overview
                         } else {
@@ -307,29 +322,132 @@ class TmdbApiService(private val client: OkHttpClient) {
         val normalizedType = if (mediaType.equals("tv", ignoreCase = true)) "tv" else "movie"
         val endpoint = "/search/$normalizedType"
 
-        val params = mutableMapOf(
-            "query" to trimmed,
-            "language" to "uk-UA",
-            "include_adult" to "false"
-        )
-        if (year != null) {
-            val yearKey = if (normalizedType == "tv") "first_air_date_year" else "year"
-            params[yearKey] = year.toString()
+        fun buildParams(lang: String, withYear: Boolean): Map<String, String> {
+            val map = mutableMapOf(
+                "query" to trimmed,
+                "language" to lang,
+                "include_adult" to "false"
+            )
+            if (withYear && year != null) {
+                val yearKey = if (normalizedType == "tv") "first_air_date_year" else "year"
+                map[yearKey] = year.toString()
+            }
+            return map
         }
 
         AppLogger.info(LogSource.TMDB, "Пошук $normalizedType: \"$trimmed\" (${year ?: "будь-який рік"})")
-        var json = executeGet(endpoint, params, apiKey)
-        var results = parseSearchResults(json.optJSONArray("results"), forcedMediaType = normalizedType)
-
-        // Fallback without year constraint if strict year returned empty
-        if (results.isEmpty() && year != null) {
-            params.remove("year")
-            params.remove("first_air_date_year")
-            json = executeGet(endpoint, params, apiKey)
-            results = parseSearchResults(json.optJSONArray("results"), forcedMediaType = normalizedType)
+        val (ukRes, enRes) = coroutineScope {
+            val ukDef = async {
+                runCatching {
+                    var json = executeGet(endpoint, buildParams("uk-UA", withYear = true), apiKey)
+                    var list = parseSearchResults(json.optJSONArray("results"), forcedMediaType = normalizedType)
+                    if (list.isEmpty() && year != null) {
+                        json = executeGet(endpoint, buildParams("uk-UA", withYear = false), apiKey)
+                        list = parseSearchResults(json.optJSONArray("results"), forcedMediaType = normalizedType)
+                    }
+                    list
+                }.getOrDefault(emptyList())
+            }
+            val enDef = async {
+                runCatching {
+                    var json = executeGet(endpoint, buildParams("en-US", withYear = true), apiKey)
+                    var list = parseSearchResults(json.optJSONArray("results"), forcedMediaType = normalizedType)
+                    if (list.isEmpty() && year != null) {
+                        json = executeGet(endpoint, buildParams("en-US", withYear = false), apiKey)
+                        list = parseSearchResults(json.optJSONArray("results"), forcedMediaType = normalizedType)
+                    }
+                    list
+                }.getOrDefault(emptyList())
+            }
+            ukDef.await() to enDef.await()
         }
 
-        results
+        val enById = enRes.associateBy { it.compositeId }
+        val merged = linkedMapOf<String, TmdbSearchResult>()
+        ukRes.forEach { uk ->
+            val en = enById[uk.compositeId]
+            val cleanTitle = TitleLocalizationHelper.pickValidDisplayTitle(
+                ukTitle = uk.title,
+                enTitle = en?.title,
+                originalTitle = uk.originalTitle.ifBlank { en?.originalTitle }
+            )
+            merged[uk.compositeId] = uk.copy(
+                title = cleanTitle,
+                englishTitle = en?.title ?: uk.englishTitle,
+                originalTitle = uk.originalTitle.ifBlank { en?.originalTitle.orEmpty() },
+                posterPath = uk.posterPath ?: en?.posterPath
+            )
+        }
+        enRes.forEach { en ->
+            if (!merged.containsKey(en.compositeId)) {
+                merged[en.compositeId] = en.copy(
+                    title = TitleLocalizationHelper.pickValidDisplayTitle(
+                        ukTitle = null,
+                        enTitle = en.title,
+                        originalTitle = en.originalTitle
+                    ),
+                    englishTitle = en.title
+                )
+            }
+        }
+        merged.values.toList()
+    }
+
+    /**
+     * Resolves an exact IMDb ID (`tt1234567`) directly via TMDB `/find/{imdbId}` (bilingual uk-UA + en-US).
+     */
+    suspend fun findByImdbId(
+        imdbId: String,
+        apiKey: String
+    ): TmdbSearchResult? = withContext(Dispatchers.IO) {
+        val cleanId = imdbId.trim().lowercase(Locale.US)
+        if (!Regex("^tt\\d{6,10}$").matches(cleanId)) return@withContext null
+        runCatching {
+            val (ukJson, enJson) = coroutineScope {
+                val ukDef = async {
+                    executeGet(
+                        path = "/find/$cleanId",
+                        params = mapOf("external_source" to "imdb_id", "language" to "uk-UA"),
+                        apiKey = apiKey
+                    )
+                }
+                val enDef = async {
+                    runCatching {
+                        executeGet(
+                            path = "/find/$cleanId",
+                            params = mapOf("external_source" to "imdb_id", "language" to "en-US"),
+                            apiKey = apiKey
+                        )
+                    }.getOrNull()
+                }
+                ukDef.await() to enDef.await()
+            }
+            val ukMovie = parseSearchResults(ukJson.optJSONArray("movie_results"), "movie").firstOrNull()
+            val ukTv = parseSearchResults(ukJson.optJSONArray("tv_results"), "tv").firstOrNull()
+            val ukBest = ukMovie ?: ukTv
+            val enMovie = parseSearchResults(enJson?.optJSONArray("movie_results"), "movie").firstOrNull()
+            val enTv = parseSearchResults(enJson?.optJSONArray("tv_results"), "tv").firstOrNull()
+            val enBest = enMovie ?: enTv
+            when {
+                ukBest != null -> ukBest.copy(
+                    title = TitleLocalizationHelper.pickValidDisplayTitle(
+                        ukTitle = ukBest.title,
+                        enTitle = enBest?.title,
+                        originalTitle = ukBest.originalTitle.ifBlank { enBest?.originalTitle }
+                    ),
+                    englishTitle = enBest?.title.orEmpty()
+                )
+                enBest != null -> enBest.copy(
+                    title = TitleLocalizationHelper.pickValidDisplayTitle(
+                        ukTitle = null,
+                        enTitle = enBest.title,
+                        originalTitle = enBest.originalTitle
+                    ),
+                    englishTitle = enBest.title
+                )
+                else -> null
+            }
+        }.getOrNull()
     }
 
     suspend fun fetchDetails(
@@ -362,9 +480,15 @@ class TmdbApiService(private val client: OkHttpClient) {
         var overviewEn: String? = null
         var posterPath = ukJson.optString("poster_path", "").takeIf { it.isNotBlank() && it != "null" }
         var trailerKey = pickBestTrailerKey(ukJson.optJSONObject("videos")?.optJSONArray("results"))
+        val belongsToCol = ukJson.optJSONObject("belongs_to_collection")
+        val collectionId = belongsToCol?.optInt("id", -1)?.takeIf { it > 0 }
+        var collectionName = belongsToCol?.optString("name", "")?.trim()?.takeIf { it.isNotBlank() }
 
-        // Fallback to en-US for missing title, poster, trailer, or to fetch English overview for Gemini translation (NEVER displayed as English)
-        if (titleUk.isBlank() || overviewUk.isBlank() || trailerKey == null || posterPath == null) {
+        val needsEnTitle = !TitleLocalizationHelper.isValidDisplayTitle(titleUk)
+        val needsEnCollectionName = collectionName != null && !TitleLocalizationHelper.isValidDisplayTitle(collectionName)
+
+        // Fallback to en-US for missing/non-UA/Latin title, invalid collection name, poster, trailer, or English overview for Gemini translation
+        if (needsEnTitle || needsEnCollectionName || overviewUk.isBlank() || trailerKey == null || posterPath == null) {
             runCatching {
                 AppLogger.info(LogSource.TMDB, "Fallback en-US для $normalizedType/$tmdbId")
                 val enJson = executeGet(
@@ -375,7 +499,25 @@ class TmdbApiService(private val client: OkHttpClient) {
                     ),
                     apiKey = apiKey
                 )
-                if (titleUk.isBlank()) titleUk = extractTitle(enJson, normalizedType)
+                val enTitle = extractTitle(enJson, normalizedType)
+                if (needsEnTitle) {
+                    titleUk = TitleLocalizationHelper.pickValidDisplayTitle(
+                        ukTitle = titleUk,
+                        enTitle = enTitle,
+                        originalTitle = originalTitle
+                    )
+                }
+                if (needsEnCollectionName) {
+                    val enColName = enJson.optJSONObject("belongs_to_collection")
+                        ?.optString("name", "")
+                        ?.trim()
+                        ?.takeIf { it.isNotBlank() }
+                    collectionName = TitleLocalizationHelper.pickValidDisplayTitle(
+                        ukTitle = collectionName,
+                        enTitle = enColName,
+                        originalTitle = enColName
+                    )
+                }
                 if (overviewUk.isBlank()) {
                     overviewEn = enJson.optString("overview", "").trim().takeIf { it.isNotBlank() }
                 }
@@ -454,10 +596,6 @@ class TmdbApiService(private val client: OkHttpClient) {
         } else null
 
         val voteAvg = ukJson.optDouble("vote_average", 0.0).takeIf { !it.isNaN() && it > 0.0 }
-
-        val belongsToCol = ukJson.optJSONObject("belongs_to_collection")
-        val collectionId = belongsToCol?.optInt("id", -1)?.takeIf { it > 0 }
-        val collectionName = belongsToCol?.optString("name", "")?.trim()?.takeIf { it.isNotBlank() }
 
         val (theatricalDate, digitalDate) = if (normalizedType == "movie") {
             extractMovieReleaseDates(
@@ -670,7 +808,17 @@ class TmdbApiService(private val client: OkHttpClient) {
                 )
                 val col = json.optJSONObject("belongs_to_collection") ?: return@runCatching null
                 val cid = col.optInt("id", -1).takeIf { it > 0 } ?: return@runCatching null
-                val cname = col.optString("name", "").trim()
+                var cname = col.optString("name", "").trim()
+                if (!TitleLocalizationHelper.isValidDisplayTitle(cname)) {
+                    val enName = runCatching {
+                        executeGet(
+                            path = "/movie/$tmdbId",
+                            params = mapOf("language" to "en-US"),
+                            apiKey = apiKey
+                        ).optJSONObject("belongs_to_collection")?.optString("name", "")?.trim()
+                    }.getOrNull()
+                    cname = TitleLocalizationHelper.pickValidDisplayTitle(ukTitle = cname, enTitle = enName)
+                }
                 cid to cname
             }.getOrNull()
         }
@@ -680,27 +828,59 @@ class TmdbApiService(private val client: OkHttpClient) {
             val trimmed = query.trim()
             if (trimmed.length < 2) return@withContext emptyList()
             runCatching {
-                val json = executeGet(
-                    path = "/search/collection",
-                    params = mapOf(
-                        "query" to trimmed,
-                        "language" to "uk-UA",
-                        "include_adult" to "false"
-                    ),
-                    apiKey = apiKey
-                )
-                val arr = json.optJSONArray("results") ?: return@runCatching emptyList()
+                val (ukJson, enJson) = coroutineScope {
+                    val ukDef = async {
+                        executeGet(
+                            path = "/search/collection",
+                            params = mapOf(
+                                "query" to trimmed,
+                                "language" to "uk-UA",
+                                "include_adult" to "false"
+                            ),
+                            apiKey = apiKey
+                        )
+                    }
+                    val enDef = async {
+                        runCatching {
+                            executeGet(
+                                path = "/search/collection",
+                                params = mapOf(
+                                    "query" to trimmed,
+                                    "language" to "en-US",
+                                    "include_adult" to "false"
+                                ),
+                                apiKey = apiKey
+                            )
+                        }.getOrNull()
+                    }
+                    ukDef.await() to enDef.await()
+                }
+                val enNameById = mutableMapOf<Int, String>()
+                val enArr = enJson?.optJSONArray("results")
+                if (enArr != null) {
+                    for (i in 0 until enArr.length()) {
+                        val obj = enArr.optJSONObject(i) ?: continue
+                        val id = obj.optInt("id", -1)
+                        val name = obj.optString("name", "").trim()
+                        if (id > 0 && name.isNotBlank()) enNameById[id] = name
+                    }
+                }
+                val arr = ukJson.optJSONArray("results") ?: return@runCatching emptyList()
                 val out = mutableListOf<TmdbCollectionSearchResult>()
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val id = obj.optInt("id", -1)
-                    val name = obj.optString("name", "").trim()
-                    if (id <= 0 || name.isBlank()) continue
+                    val ukName = obj.optString("name", "").trim()
+                    if (id <= 0 || ukName.isBlank()) continue
+                    val cleanName = TitleLocalizationHelper.pickValidDisplayTitle(
+                        ukTitle = ukName,
+                        enTitle = enNameById[id]
+                    )
                     val poster = obj.optString("poster_path", "").takeIf { it.isNotBlank() && it != "null" }
                     out.add(
                         TmdbCollectionSearchResult(
                             collectionId = id,
-                            name = name,
+                            name = cleanName,
                             overview = obj.optString("overview", "").trim(),
                             posterPath = poster
                         )
@@ -712,23 +892,51 @@ class TmdbApiService(private val client: OkHttpClient) {
 
     suspend fun fetchCollectionDetails(collectionId: Int, apiKey: String): TmdbCollectionDetails =
         withContext(Dispatchers.IO) {
-            val json = executeGet(
+            val ukJson = executeGet(
                 path = "/collection/$collectionId",
                 params = mapOf("language" to "uk-UA"),
                 apiKey = apiKey
             )
-            val name = json.optString("name", "").trim().ifBlank { "Колекція #$collectionId" }
-            val overview = json.optString("overview", "").trim()
-            val posterPath = json.optString("poster_path", "").takeIf { it.isNotBlank() && it != "null" }
-            val parts = parseSearchResults(json.optJSONArray("parts"), forcedMediaType = "movie")
-                .sortedWith(compareBy<TmdbSearchResult> { it.year ?: Int.MAX_VALUE }.thenBy { it.tmdbId })
+            var name = ukJson.optString("name", "").trim().ifBlank { "Колекція #$collectionId" }
+            val overview = ukJson.optString("overview", "").trim()
+            val posterPath = ukJson.optString("poster_path", "").takeIf { it.isNotBlank() && it != "null" }
+            var parts = parseSearchResults(ukJson.optJSONArray("parts"), forcedMediaType = "movie")
+
+            val needsEnFallback = !TitleLocalizationHelper.isValidDisplayTitle(name) ||
+                parts.any { !TitleLocalizationHelper.isValidDisplayTitle(it.title) }
+            if (needsEnFallback) {
+                runCatching {
+                    val enJson = executeGet(
+                        path = "/collection/$collectionId",
+                        params = mapOf("language" to "en-US"),
+                        apiKey = apiKey
+                    )
+                    val enName = enJson.optString("name", "").trim()
+                    if (!TitleLocalizationHelper.isValidDisplayTitle(name)) {
+                        name = TitleLocalizationHelper.pickValidDisplayTitle(ukTitle = name, enTitle = enName)
+                    }
+                    val enPartsById = parseSearchResults(enJson.optJSONArray("parts"), forcedMediaType = "movie")
+                        .associateBy { it.compositeId }
+                    parts = parts.map { part ->
+                        val enPart = enPartsById[part.compositeId]
+                        part.copy(
+                            title = TitleLocalizationHelper.pickValidDisplayTitle(
+                                ukTitle = part.title,
+                                enTitle = enPart?.title,
+                                originalTitle = part.originalTitle.ifBlank { enPart?.originalTitle }
+                            ),
+                            englishTitle = enPart?.title ?: part.englishTitle
+                        )
+                    }
+                }
+            }
 
             TmdbCollectionDetails(
                 collectionId = collectionId,
                 name = name,
                 overview = overview,
                 posterUrl = posterPath?.let { "$IMAGE_BASE$it" },
-                parts = parts
+                parts = parts.sortedWith(compareBy<TmdbSearchResult> { it.year ?: Int.MAX_VALUE }.thenBy { it.tmdbId })
             )
         }
 
@@ -768,7 +976,42 @@ class TmdbApiService(private val client: OkHttpClient) {
                 }
             }
 
-            val deduped = combined.distinctBy { it.compositeId }
+            // If any uk-UA discover item has a CJK/foreign or Russian-char title, fetch en-US equivalents to substitute cleanly
+            var deduped = combined.distinctBy { it.compositeId }
+            if (deduped.any { !TitleLocalizationHelper.isValidDisplayTitle(it.title) }) {
+                val enTitlesById = mutableMapOf<String, String>()
+                if (wantMovies) {
+                    val enParams = buildDiscoverParams("movie", query, onlyCartoon).toMutableMap()
+                    enParams["language"] = "en-US"
+                    runCatching {
+                        val json = executeGet("/discover/movie", enParams, apiKey)
+                        parseSearchResults(json.optJSONArray("results"), "movie").forEach {
+                            enTitlesById[it.compositeId] = it.title
+                        }
+                    }
+                }
+                if (wantTv) {
+                    val enParams = buildDiscoverParams("tv", query, onlyCartoon).toMutableMap()
+                    enParams["language"] = "en-US"
+                    runCatching {
+                        val json = executeGet("/discover/tv", enParams, apiKey)
+                        parseSearchResults(json.optJSONArray("results"), "tv").forEach {
+                            enTitlesById[it.compositeId] = it.title
+                        }
+                    }
+                }
+                deduped = deduped.map { item ->
+                    val enTitle = enTitlesById[item.compositeId]
+                    item.copy(
+                        title = TitleLocalizationHelper.pickValidDisplayTitle(
+                            ukTitle = item.title,
+                            enTitle = enTitle,
+                            originalTitle = item.originalTitle
+                        ),
+                        englishTitle = enTitle ?: item.englishTitle
+                    )
+                }
+            }
             val sorted = when (query.sortField) {
                 SortField.IMDB -> if (query.sortDirection == SortDirection.DESC) {
                     deduped.sortedByDescending { it.voteAverage ?: -1.0 }

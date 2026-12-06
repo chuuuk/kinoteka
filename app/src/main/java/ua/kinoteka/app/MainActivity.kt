@@ -83,20 +83,26 @@ private data class DetailOverlayEntry(
 
 class MainActivity : ComponentActivity() {
 
+    companion object {
+        const val EXTRA_PREFILL_SEARCH_QUERY = "ua.kinoteka.app.EXTRA_PREFILL_SEARCH_QUERY"
+    }
+
     private val viewModel: MainViewModel by viewModels {
         MainViewModel.Factory((application as KinotekaApp).repository)
     }
 
     private val pendingDeepLink = MutableStateFlow<DeepLinkFilmTarget?>(null)
+    private val pendingPrefillSearch = MutableStateFlow<Pair<String, Long>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        parseDeepLinkIntent(intent)
+        handleIncomingIntent(intent)
 
         setContent {
             val prefs by viewModel.preferences.collectAsState()
             val deepLinkTarget by pendingDeepLink.collectAsState()
+            val prefillSearch by pendingPrefillSearch.collectAsState()
 
             KinotekaTheme(
                 themeMode = prefs.themeMode,
@@ -106,7 +112,9 @@ class MainActivity : ComponentActivity() {
                 KinotekaNavHost(
                     viewModel = viewModel,
                     pendingDeepLink = deepLinkTarget,
-                    onConsumeDeepLink = { pendingDeepLink.value = null }
+                    onConsumeDeepLink = { pendingDeepLink.value = null },
+                    pendingPrefillSearch = prefillSearch,
+                    onConsumePrefillSearch = { pendingPrefillSearch.value = null }
                 )
             }
         }
@@ -115,6 +123,15 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val prefillQuery = intent?.getStringExtra(EXTRA_PREFILL_SEARCH_QUERY)?.trim()
+        if (!prefillQuery.isNullOrBlank()) {
+            pendingPrefillSearch.value = prefillQuery to System.nanoTime()
+            intent.removeExtra(EXTRA_PREFILL_SEARCH_QUERY)
+        }
         parseDeepLinkIntent(intent)
     }
 
@@ -156,7 +173,9 @@ private object Routes {
 private fun KinotekaNavHost(
     viewModel: MainViewModel,
     pendingDeepLink: DeepLinkFilmTarget?,
-    onConsumeDeepLink: () -> Unit
+    onConsumeDeepLink: () -> Unit,
+    pendingPrefillSearch: Pair<String, Long>?,
+    onConsumePrefillSearch: () -> Unit
 ) {
     val navController = rememberNavController()
     val context = LocalContext.current
@@ -244,6 +263,15 @@ private fun KinotekaNavHost(
             viewModel.markNotificationRead(target.notificationId)
         }
         openExternalFilmById(target.tmdbId, target.mediaType)
+    }
+
+    // Handle manual search handoff from ShareReceiverActivity («Знайти вручну»)
+    LaunchedEffect(pendingPrefillSearch) {
+        val (query, _) = pendingPrefillSearch ?: return@LaunchedEffect
+        onConsumePrefillSearch()
+        mainDetailOverlayStack = emptyList()
+        navController.popBackStack(Routes.MAIN, inclusive = false)
+        viewModel.updateSearchQuery(query)
     }
 
     val navEnterSpec = tween<androidx.compose.ui.unit.IntOffset>(260, easing = FastOutSlowInEasing)

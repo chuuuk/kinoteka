@@ -44,6 +44,8 @@ class PreferencesRepository(private val context: Context) {
         val HIDDEN_BUILTIN_TABS = stringPreferencesKey("hidden_builtin_tabs_json")
         val BUILTIN_TAB_TITLES = stringPreferencesKey("builtin_tab_titles_json")
         val SHOW_WHERE_TO_WATCH = booleanPreferencesKey("show_where_to_watch_button")
+        val IS_TV_SYNC_ENABLED = booleanPreferencesKey("is_tv_sync_enabled")
+        val PAIRED_TV_DEVICE_ID = stringPreferencesKey("paired_tv_device_id")
         val DND_ENABLED = booleanPreferencesKey("dnd_enabled")
         val DND_START_HOUR = intPreferencesKey("dnd_start_hour")
         val DND_START_MINUTE = intPreferencesKey("dnd_start_minute")
@@ -120,6 +122,8 @@ class PreferencesRepository(private val context: Context) {
             hiddenBuiltInTabs = hiddenBuiltInTabs,
             builtInTabTitles = builtInTabTitles,
             showWhereToWatchButton = prefs[Keys.SHOW_WHERE_TO_WATCH] ?: false,
+            isTvSyncEnabled = prefs[Keys.IS_TV_SYNC_ENABLED] ?: false,
+            pairedTvDeviceId = prefs[Keys.PAIRED_TV_DEVICE_ID] ?: "",
             dndEnabled = prefs[Keys.DND_ENABLED] ?: false,
             dndStartHour = (prefs[Keys.DND_START_HOUR] ?: UserPreferences.DEFAULT_DND_START_HOUR).coerceIn(0, 23),
             dndStartMinute = (prefs[Keys.DND_START_MINUTE] ?: UserPreferences.DEFAULT_DND_START_MINUTE).coerceIn(0, 59),
@@ -199,6 +203,14 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setShowWhereToWatchButton(enabled: Boolean) {
         context.dataStore.edit { it[Keys.SHOW_WHERE_TO_WATCH] = enabled }
+    }
+
+    suspend fun setTvSyncEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.IS_TV_SYNC_ENABLED] = enabled }
+    }
+
+    suspend fun setPairedTvDeviceId(deviceId: String) {
+        context.dataStore.edit { it[Keys.PAIRED_TV_DEVICE_ID] = deviceId.trim() }
     }
 
     suspend fun setCustomAccentColorImmediate(argb: Long) {
@@ -286,6 +298,8 @@ class PreferencesRepository(private val context: Context) {
             it[Keys.HIDDEN_BUILTIN_TABS] = "[]"
             it[Keys.BUILTIN_TAB_TITLES] = "{}"
             it[Keys.SHOW_WHERE_TO_WATCH] = false
+            it[Keys.IS_TV_SYNC_ENABLED] = false
+            it[Keys.PAIRED_TV_DEVICE_ID] = ""
             it[Keys.DND_ENABLED] = false
             it[Keys.DND_START_HOUR] = UserPreferences.DEFAULT_DND_START_HOUR
             it[Keys.DND_START_MINUTE] = UserPreferences.DEFAULT_DND_START_MINUTE

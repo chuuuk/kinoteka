@@ -58,5 +58,19 @@ service cloud.firestore {
     match /films_db/{filmId} {
       allow read: if isSignedIn();
     }
+
+    // Companion Android TV 4-digit pairing codes (zero-login TV <-> phone bridge)
+    match /tv_pairings/{code} {
+      allow read, write: if true;
+    }
+
+    // Companion Android TV device state & live CloudStream launch commands
+    match /tv_devices/{deviceId} {
+      allow read, write: if true;
+
+      match /commands/{commandId} {
+        allow read, write: if true;
+      }
+    }
   }
 }

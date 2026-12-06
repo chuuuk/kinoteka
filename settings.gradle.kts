@@ -21,4 +21,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "kinoteka"
-include(":app")
+include(":app", ":tv")

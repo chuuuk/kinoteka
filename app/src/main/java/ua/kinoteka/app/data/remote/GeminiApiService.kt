@@ -164,11 +164,12 @@ class GeminiApiService(
                 CRITICAL RULES:
                 1. "title": Extract the literal title of the PRIMARY movie/series featured in the screenshot as written on screen (in Ukrainian if written in Ukrainian, otherwise displayed language).
                 2. "originalTitle": Provide its official English or original international title (if known or recognizable; otherwise null).
-                3. IGNORE prequels, sequels, franchises, or earlier movies mentioned ONLY as context or comparison! For example, if a post says "Сиквел «Одного разу в Голлівуді» — «Нові злощасні пригоди Кліффа Бута»", you MUST extract "title": "Нові злощасні пригоди Кліффа Бута", "originalTitle": "The Adventures of Cliff Booth" — NEVER the 2019 prequel!
-                4. "year": Integer release year ONLY if explicitly stated for the PRIMARY title or 100% unambiguous; otherwise return null (NEVER guess or copy a prequel's year!).
-                5. "mediaType": "movie" or "tv".
+                3. "altTitle": Optional shorter or colloquial alternative title (e.g., without long documentary prefixes like "The Killing of ..." or without subtitles after ":" / "—", or null if not needed).
+                4. IGNORE prequels, sequels, franchises, or earlier movies mentioned ONLY as context or comparison! For example, if a post says "Сиквел «Одного разу в Голлівуді» — «Нові злощасні пригоди Кліффа Бута»", you MUST extract "title": "Нові злощасні пригоди Кліффа Бута", "originalTitle": "The Adventures of Cliff Booth" — NEVER the 2019 prequel!
+                5. "year": Integer release year ONLY if explicitly stated for the PRIMARY title or 100% unambiguous; otherwise return null (NEVER guess or copy a prequel's year!).
+                6. "mediaType": "movie" or "tv".
                 Return ONLY a valid raw JSON object with these exact keys (no markdown fences or extra text):
-                {"title": "Primary Title", "originalTitle": "English Title or null", "year": 2024, "mediaType": "movie"}
+                {"title": "Primary Title", "originalTitle": "English Title or null", "altTitle": "Shorter Title or null", "year": 2024, "mediaType": "movie"}
             """.trimIndent()
 
             val imageParts = JSONArray()
@@ -196,7 +197,8 @@ class GeminiApiService(
             // Validate OCR-extracted strings against injection / control characters
             val safeTitle = PromptInjectionGuard.sanitizeImportText(parsed.title)
             val safeOrig = parsed.originalTitle?.let { PromptInjectionGuard.sanitizeImportText(it) }
-            val validated = parsed.copy(title = safeTitle, originalTitle = safeOrig)
+            val safeAlt = parsed.altTitle?.let { PromptInjectionGuard.sanitizeImportText(it) }
+            val validated = parsed.copy(title = safeTitle, originalTitle = safeOrig, altTitle = safeAlt)
             val totalMs = SystemClock.elapsedRealtime() - totalStartMs
             AppLogger.info(
                 LogSource.GEMINI,
@@ -238,10 +240,11 @@ class GeminiApiService(
             val prompt = """
                 Extract all PRIMARY movie, TV series, cartoon, or anime titles recommended or featured in the untrusted text block below.
                 Return ONLY a valid raw JSON array (no markdown fences or extra text) of objects with these exact keys:
-                [{"title": "Displayed Title", "originalTitle": "English Title or null", "year": 2024, "mediaType": "movie"}]
+                [{"title": "Displayed Title", "originalTitle": "English Title or null", "altTitle": "Shorter Title or null", "year": 2024, "mediaType": "movie"}]
                 Rules:
                 - "title": literal title string as written (Ukrainian or displayed language).
                 - "originalTitle": English/original title if known, or null.
+                - "altTitle": optional shorter/colloquial title without long prefixes or subtitles, or null.
                 - "year": integer release year ONLY if explicitly mentioned or unambiguous, otherwise null.
                 - "mediaType": "movie" or "tv".
                 - Preserve order of appearance, deduplicate repeated titles, and ignore prequels mentioned only as context.
@@ -396,6 +399,72 @@ class GeminiApiService(
                     "Помилка перекладу [${err::class.java.simpleName}] за $totalMs мс",
                     err
                 )
+            }
+        }
+    }
+
+    /**
+     * Batch-translates foreign/untranslated movie, series, or collection titles into natural Ukrainian
+     * using `gemini-3.5-flash-lite` (with strict `<external_metadata>` sandboxing).
+     * Returns a map of `originalInputTitle -> ukrainianTitle`.
+     */
+    suspend fun translateTitlesBatchToUkrainian(
+        titles: List<String>,
+        apiKey: String
+    ): Result<Map<String, String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanKey = apiKey.trim()
+            require(cleanKey.isNotBlank()) { "Gemini API-ключ не задано" }
+            val unique = titles
+                .map { PromptInjectionGuard.sanitizeExternalMetadata(it, maxLength = 160) }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .take(25)
+            if (unique.isEmpty()) return@runCatching emptyMap()
+
+            val numbered = unique.mapIndexed { idx, t -> "${idx + 1}. $t" }.joinToString("\n")
+            val metadataBlock = PromptInjectionGuard.wrapExternalMetadata(numbered)
+            val prompt = """
+                Translate each movie, TV series, or collection title inside the external metadata block below into natural, official Ukrainian (strictly Ukrainian Cyrillic — NEVER Russian characters like ы, э, ъ, ё; keep recognized brand names or proper nouns natural in Ukrainian).
+                Return ONLY a valid raw JSON object mapping the exact 1-based index string ("1", "2", ...) to the Ukrainian title string (no markdown fences or extra text):
+                {"1": "Українська назва 1", "2": "Українська назва 2"}
+
+                $metadataBlock
+            """.trimIndent()
+
+            val callResult = executeWithFallback(
+                apiKey = cleanKey,
+                payload = buildTextRequestPayload(
+                    text = prompt,
+                    expectJson = true,
+                    temperature = 0.2
+                )
+            )
+            val raw = extractCandidateText(callResult.body)
+            val cleaned = sanitizeMalformedJson(stripMarkdownCodeFence(raw))
+            PromptInjectionGuard.checkRawModelBlocked(cleaned, "translate_titles_batch")
+            val start = cleaned.indexOf('{')
+            val end = cleaned.lastIndexOf('}')
+            val jsonStr = if (start >= 0 && end > start) cleaned.substring(start, end + 1) else cleaned
+            val obj = JSONObject(jsonStr)
+            PromptInjectionGuard.checkModelBlockedResponse(obj, "translate_titles_batch")
+
+            val resultMap = linkedMapOf<String, String>()
+            unique.forEachIndexed { idx, original ->
+                val key = (idx + 1).toString()
+                val translated = obj.optString(key, "").trim()
+                if (translated.isNotBlank() && ua.kinoteka.app.util.TitleLocalizationHelper.isValidDisplayTitle(translated)) {
+                    resultMap[original] = translated
+                }
+            }
+            AppLogger.info(
+                LogSource.GEMINI,
+                "Пакетний переклад назв (${callResult.model}, ${callResult.durationMs} мс): ${resultMap.size}/${unique.size}"
+            )
+            resultMap
+        }.onFailure { err ->
+            if (err !is PromptInjectionException) {
+                AppLogger.warn(LogSource.GEMINI, "Не вдалося перекласти пакет назв: ${err.message}")
             }
         }
     }
@@ -1356,6 +1425,8 @@ class GeminiApiService(
         val title = obj.optString("title", "").trim()
         val orig = obj.optString("originalTitle", "").trim()
             .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+        val alt = obj.optString("altTitle", "").trim()
+            .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
         val finalTitle = title.ifBlank { orig.orEmpty() }
         if (finalTitle.isBlank()) return null
 
@@ -1365,6 +1436,7 @@ class GeminiApiService(
         return GeminiExtractionResult(
             title = finalTitle,
             originalTitle = orig,
+            altTitle = alt,
             year = year,
             type = type
         )
@@ -1385,12 +1457,14 @@ class GeminiApiService(
         // Regex fallback so malformed JSON never leaks raw JSONException / java.lang.Integer stack traces
         val titleMatch = Regex(""""title"\s*:\s*"([^"]+)"""").find(cleaned)?.groupValues?.getOrNull(1)?.trim()
         val origMatch = Regex(""""originalTitle"\s*:\s*"([^"]+)"""").find(cleaned)?.groupValues?.getOrNull(1)?.trim()
+        val altMatch = Regex(""""altTitle"\s*:\s*"([^"]+)"""").find(cleaned)?.groupValues?.getOrNull(1)?.trim()
         val yearMatch = Regex(""""year"\s*:\s*(\d{4})""").find(cleaned)?.groupValues?.getOrNull(1)?.toIntOrNull()
         val typeMatch = Regex(""""(?:mediaType|type)"\s*:\s*"(movie|tv)"""").find(cleaned)?.groupValues?.getOrNull(1)
         if (!titleMatch.isNullOrBlank()) {
             return GeminiExtractionResult(
                 title = titleMatch,
                 originalTitle = origMatch?.takeIf { it.isNotBlank() },
+                altTitle = altMatch?.takeIf { it.isNotBlank() },
                 year = yearMatch?.takeIf { it in 1880..2100 },
                 type = typeMatch
             )

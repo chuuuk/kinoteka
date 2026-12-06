@@ -25,6 +25,8 @@ data class UserPreferences(
     val hiddenBuiltInTabs: Set<String> = emptySet(),
     val builtInTabTitles: Map<String, String> = emptyMap(),
     val showWhereToWatchButton: Boolean = false,
+    val isTvSyncEnabled: Boolean = false,
+    val pairedTvDeviceId: String = "",
     val dndEnabled: Boolean = false,
     val dndStartHour: Int = DEFAULT_DND_START_HOUR,
     val dndStartMinute: Int = DEFAULT_DND_START_MINUTE,
@@ -45,6 +47,8 @@ data class UserPreferences(
         get() = hasNonDefaultAppearanceSettings ||
             viewMode != ViewMode.LIST ||
             showWhereToWatchButton ||
+            isTvSyncEnabled ||
+            pairedTvDeviceId.isNotBlank() ||
             mainTabId != BuiltInTabs.WATCHLIST_ID ||
             hiddenBuiltInTabs.isNotEmpty() ||
             builtInTabTitles.isNotEmpty() ||

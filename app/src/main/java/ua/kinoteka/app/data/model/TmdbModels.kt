@@ -121,6 +121,7 @@ data class TmdbDiscoverQuery(
 data class GeminiExtractionResult(
     val title: String,
     val originalTitle: String? = null,
+    val altTitle: String? = null,
     val year: Int? = null,
     val type: String? = null // "movie" or "tv" or null
 )

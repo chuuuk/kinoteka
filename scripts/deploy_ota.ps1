@@ -55,7 +55,7 @@ $TagName = "v$VersionName"
 $DirectApkUrl = "https://github.com/$GitHubUser/$ReleasesRepo/releases/download/$TagName/$ApkFileName"
 
 if ([string]::IsNullOrWhiteSpace($Changelog)) {
-    $Changelog = "## ✨ Нове у v1.2.6`n• Виправлено збереження позиції прокрутки при поверненні з картки фільму до пошуку, фільтрованого списку чи бібліотеки («Список» і «Полиця»).`n• Виправлено стрибок списку вниз при перемиканні сортування (IMDb ↓ / IMDb ↑) та фільтрів — тепер список плавно починається згори.`n• Додано багаторівневий захист від промпт-ін'єкцій у всіх ШІ-функціях Gemini: локальний pre-flight фільтр PromptInjectionGuard (UA/EN евристики, ліміти довжини, [Security/WARN] у логах), XML-ізоляція даних у <untrusted_input>/<external_metadata>, мінімізація контексту та перевірка відповідей моделі."
+    $Changelog = "## ✨ Нове у v1.2.7`n• Додано опційний Phone-to-TV CloudStream Bridge: компаньйон-застосунок для Android TV (kinoteka-tv-1.2.7.apk) зі сполученням за 4-значним кодом, перемикачем у «Налаштування → Джерела» та кнопкою «Відкрити на TV» поруч із «Де подивитись?».`n• Покращено імпорт через «Поділитися»: каскадний багатомовний пошук IMDb (originalTitle + title + altTitle, зрізання префіксів/підзаголовків/діакритиків), підтримка посилань браузера (IMDb, TMDB, uakino.best тощо) і кнопка «Знайти вручну» при 0 збігів.`n• Додано сувору нормалізацію українських і латинських назв (без ієрогліфів і суто російських літер ы/э/ъ/ё) із резервним пакетним кешованим перекладом українською через gemini-3.5-flash-lite."
 }
 
 # 3. Prepare hosting/public (strictly JSON-only, never .apk to remain Spark-plan compatible)
@@ -142,6 +142,24 @@ $UploadResult = Invoke-RestMethod `
 
 if ($UploadResult.browser_download_url) {
     Write-Host "Uploaded APK asset: $($UploadResult.browser_download_url) ($($UploadResult.size) bytes)"
+}
+
+$TvApkFileName = "kinoteka-tv-$VersionName.apk"
+$SourceTvApk = Join-Path $ApkDir $TvApkFileName
+if (Test-Path $SourceTvApk) {
+    $TvApkSize = (Get-Item $SourceTvApk).Length
+    $EncodedTvAssetName = [Uri]::EscapeDataString($TvApkFileName)
+    $TvUploadUrl = "${UploadBaseUrl}?name=$EncodedTvAssetName"
+    Write-Host "Uploading companion TV APK $TvApkFileName ($TvApkSize bytes) to GitHub Release $TagName ..."
+    $TvUploadResult = Invoke-RestMethod `
+        -Uri $TvUploadUrl `
+        -Headers $GhHeaders `
+        -Method Post `
+        -InFile $SourceTvApk `
+        -ContentType "application/vnd.android.package-archive"
+    if ($TvUploadResult.browser_download_url) {
+        Write-Host "Uploaded TV APK asset: $($TvUploadResult.browser_download_url) ($($TvUploadResult.size) bytes)"
+    }
 }
 
 # 5. Deploy version.json to Firebase Hosting via globally installed firebase.cmd / firebase on PATH

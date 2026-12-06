@@ -2558,6 +2558,21 @@ fun MainLibraryScreen(
                 onWhereToWatch = if (prefs.showWhereToWatchButton) {
                     { whereToWatchFilm = previewFilm }
                 } else null,
+                onOpenOnTv = if (prefs.isTvSyncEnabled && prefs.pairedTvDeviceId.isNotBlank()) {
+                    {
+                        scope.launch {
+                            val res = viewModel.sendFilmToTv(previewFilm)
+                            res.fold(
+                                onSuccess = {
+                                    activeBanner = ActionBannerModel.Info("Відправлено на TV: ${previewFilm.titleUk}")
+                                },
+                                onFailure = { err ->
+                                    activeBanner = ActionBannerModel.Info(err.message ?: "Помилка відправки на TV")
+                                }
+                            )
+                        }
+                    }
+                } else null,
                 onEvaluateTaste = if (watchedCount >= 15 && hasGeminiKey) {
                     { viewModel.evaluateTasteForFilm(previewFilm) }
                 } else null,
@@ -2587,6 +2602,21 @@ fun MainLibraryScreen(
         WhereToWatchBottomSheet(
             film = targetFilm,
             onSearch = { uk, orig, yr -> viewModel.searchStreamingLinks(uk, orig, yr) },
+            onOpenOnTv = if (prefs.isTvSyncEnabled && prefs.pairedTvDeviceId.isNotBlank()) {
+                { directUrl ->
+                    scope.launch {
+                        val res = viewModel.sendFilmToTv(targetFilm, directUrl)
+                        res.fold(
+                            onSuccess = {
+                                activeBanner = ActionBannerModel.Info("Відправлено на TV: ${targetFilm.titleUk}")
+                            },
+                            onFailure = { err ->
+                                activeBanner = ActionBannerModel.Info(err.message ?: "Помилка відправки на TV")
+                            }
+                        )
+                    }
+                }
+            } else null,
             onDismiss = { whereToWatchFilm = null }
         )
     }
