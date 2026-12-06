@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tv
@@ -116,9 +117,11 @@ private fun TvBridgeScreen(bridgeManager: TvBridgeManager) {
 
     var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var ignoringBattery by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
+    var autoSearchEnabled by remember { mutableStateOf(CloudStreamAutoSearchService.isEnabled(context)) }
     var refreshFocused by remember { mutableStateOf(false) }
     var overlayFocused by remember { mutableStateOf(false) }
     var batteryFocused by remember { mutableStateOf(false) }
+    var autoSearchFocused by remember { mutableStateOf(false) }
     var updateFocused by remember { mutableStateOf(false) }
 
     // OTA Self-Update state
@@ -140,7 +143,8 @@ private fun TvBridgeScreen(bridgeManager: TvBridgeManager) {
             if (event == Lifecycle.Event.ON_RESUME) {
                 canDrawOverlays = Settings.canDrawOverlays(context)
                 ignoringBattery = isIgnoringBatteryOptimizations(context)
-                TvRemoteLogger.info("TvMainActivity.ON_RESUME (canDrawOverlays=$canDrawOverlays, ignoringBattery=$ignoringBattery)")
+                autoSearchEnabled = CloudStreamAutoSearchService.isEnabled(context)
+                TvRemoteLogger.info("TvMainActivity.ON_RESUME (canDrawOverlays=$canDrawOverlays, ignoringBattery=$ignoringBattery, autoSearch=$autoSearchEnabled)")
                 TvListenerService.start(context)
             }
         }
@@ -461,6 +465,39 @@ private fun TvBridgeScreen(bridgeManager: TvBridgeManager) {
                             )
                         }
                     }
+
+                        OutlinedButton(
+                            onClick = {
+                                val accIntent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                runCatching { context.startActivity(accIntent) }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                width = if (autoSearchFocused) 2.5.dp else 1.dp,
+                                color = when {
+                                    autoSearchFocused -> MaterialTheme.colorScheme.primary
+                                    autoSearchEnabled -> Color(0xFF4ADE80).copy(alpha = 0.55f)
+                                    else -> MaterialTheme.colorScheme.outlineVariant
+                                }
+                            ),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .onFocusChanged { autoSearchFocused = it.isFocused }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ManageSearch,
+                                contentDescription = null,
+                                tint = if (autoSearchEnabled) Color(0xFF4ADE80) else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Автопошук у CloudStream: ${if (autoSearchEnabled) "Увімкнено" else "Вимкнено"}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (autoSearchEnabled) Color(0xFF86EFAC) else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
 
                     if (!canDrawOverlays) {
                         Button(

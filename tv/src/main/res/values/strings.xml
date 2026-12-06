@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="tv_app_name">Кінотека TV</string>
+    <string name="accessibility_service_label">Кінотека TV — Автопошук у CloudStream</string>
+    <string name="accessibility_service_description">Автоматично відкриває пошук у CloudStream та вводить назву фільму або серіалу, надісланого з телефона Кінотеки.</string>
 </resources>

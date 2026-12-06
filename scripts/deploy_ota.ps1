@@ -70,7 +70,7 @@ if ([string]::IsNullOrWhiteSpace($DirectTvApkUrl)) {
 }
 
 if ([string]::IsNullOrWhiteSpace($Changelog)) {
-    $Changelog = "## ✨ Нове у v1.3.1`n• Виправлено пряме передавання посилань українських плагінів (UASerials, UAKino, Eneyida, Kinoukr) у CloudStream на Android 14 (API 34): прибрано блокування через queryIntentActivities і реалізовано прямий каскад ACTION_VIEW → ACTION_SEND (text/plain) → резервний запуск CloudStream із копіюванням назви.`n• Оновлено <queries> у маніфесті Кінотека TV (com.lagradost.cloudstream3, ACTION_VIEW https, ACTION_SEND text/plain) і додано логування методу доставки ([ACTION_VIEW] / [ACTION_SEND] / [FALLBACK]) у «Логи ТБ»."
+    $Changelog = "## ✨ Нове у v1.3.2`n• Виправлено помилку ExoPlayer 3003 у CloudStream: прибрано передачу HTML-сторінок через ACTION_SEND; Кінотека TV чисто запускає CloudStream, копіює назву в буфер і передає запит у новий автоматичний пошук.`n• Додано CloudStreamAutoSearchService (AccessibilityService) у Кінотека TV v1.3.2: автоматично відкриває пошук у CloudStream, вводить назву та запускає пошук із детальним логуванням у «Логи ТБ» + кнопка «Автопошук у CloudStream» (Увімкнено / Вимкнено).`n• Виправлено помилковий підбір фільмів у «Де подивитись»: сувора валідація української або оригінальної назви (схожість ≥ 0.75) та року (±1 рік) із чистим резервним пошуком на сайті."
 }
 
 # 3. Prepare hosting/public (strictly JSON-only, never .apk to remain Spark-plan compatible)

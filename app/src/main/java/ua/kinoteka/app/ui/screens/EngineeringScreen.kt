@@ -183,7 +183,11 @@ fun EngineeringScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "v1.3.1\n" +
+                    text = "v1.3.2\n" +
+                        "• Виправлено помилку ExoPlayer 3003 (ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) у CloudStream: прибрано надсилання HTML-сторінок через ACTION_SEND, натомість Кінотека TV копіює назву в буфер, запускає CloudStream та передає запит у новий фоновий сервіс автоматичного пошуку.\n" +
+                        "• Додано автоматичний пошук усередині CloudStream на Android TV (CloudStreamAutoSearchService : AccessibilityService): самостійно відкриває вкладку пошуку, вводить назву стрічки (ACTION_SET_TEXT / ACTION_PASTE), запускає пошук і записує кроки у «Логи ТБ»; додано кнопку «Автопошук у CloudStream» зі статусом (Увімкнено / Вимкнено) на екрані Кінотека TV.\n" +
+                        "• Виправлено хибні збіги посилань у «Де подивитись» (на кшталт «Субстанція» → «Разом 2015»): запроваджено сувору перевірку назви (українська або оригінальна, схожість Левенштейна / перетин слів ≥ 0.75, виключення бічних віджетів) та перевірку року випуску (±1 рік) із чистим переходом на пошук сайту за відсутності точного збігу.\n\n" +
+                        "v1.3.1\n" +
                         "• Виправлено пряме передавання посилань українських плагінів (UASerials, UAKino, Eneyida, Kinoukr) у CloudStream (com.lagradost.cloudstream3) на Android 14 (API 34): прибрано блокуючу попередню перевірку queryIntentActivities (яка відкидала динамічні .cs3 розширення з 0 збігів) і впроваджено каскад прямої доставки ACTION_VIEW → ACTION_SEND (text/plain) → резервний запуск CloudStream із копіюванням назви в буфер.\n" +
                         "• Оновлено <queries> у маніфесті Кінотека TV (com.lagradost.cloudstream3, ACTION_VIEW https, ACTION_SEND text/plain) та додано точне логування успішного методу доставки ([ACTION_VIEW], [ACTION_SEND] або [FALLBACK]) у віддалені логи ТБ.\n\n" +
                         "v1.3.0\n" +

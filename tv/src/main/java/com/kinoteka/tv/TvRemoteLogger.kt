@@ -101,7 +101,8 @@ object TvRemoteLogger {
     fun systemStatusSummary(context: Context): String {
         val overlay = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
         val battery = isIgnoringBatteryOptimizations(context)
-        return "canDrawOverlays=$overlay, ignoringBattery=$battery, sdk=${Build.VERSION.SDK_INT}, v=${BuildConfig.APP_VERSION_NAME}"
+        val autoSearch = CloudStreamAutoSearchService.isEnabled(context)
+        return "canDrawOverlays=$overlay, ignoringBattery=$battery, autoSearch=$autoSearch, sdk=${Build.VERSION.SDK_INT}, v=${BuildConfig.APP_VERSION_NAME}"
     }
 
     private fun append(level: String, message: String, immediate: Boolean) {

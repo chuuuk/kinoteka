@@ -318,21 +318,32 @@ class WhereToWatchService(baseClient: OkHttpClient) {
         pathRegex: Regex
     ): CandidateMatch? {
         val doc = Jsoup.parse(html, baseUrl)
-        val normUk = normalizeForCompare(queryUk)
-        val normOrig = normalizeForCompare(originalTitle.orEmpty())
-        val ukTokens = normUk.split(" ").filter { it.length >= 2 }
-        val origTokens = normOrig.split(" ").filter { it.length >= 2 }
-        val yearStr = year?.toString()
+        val normUk = normalizeTitleForMatch(queryUk)
+        val normOrig = normalizeTitleForMatch(originalTitle.orEmpty())
+        if (normUk.isBlank() && normOrig.isBlank()) return null
 
         val seenUrls = mutableSetOf<String>()
         val candidates = mutableListOf<CandidateMatch>()
 
-        // Prioritize search result containers first, then all anchors as fallback
-        val anchors = doc.select(
-            "article a[href], div.short a[href], div.short-item a[href], div.movie-item a[href], div.search-item a[href], #dle-content a[href], a[href]"
+        // Restrict to main search results container when present so sidebars/carousels cannot hijack matches
+        val searchScope = doc.selectFirst("#dle-content, main, .search-results, .content") ?: doc
+        val anchors = searchScope.select(
+            "article a[href], div.short a[href], div.short-item a[href], div.movie-item a[href], div.search-item a[href], a[href]"
         )
 
         for (el in anchors) {
+            // Skip sidebar / navigation / trending carousel items
+            val inIgnoredChrome = el.parents().any { p ->
+                val tag = p.tagName().lowercase()
+                val cls = p.className().lowercase()
+                val id = p.id().lowercase()
+                tag == "aside" || tag == "nav" || tag == "header" || tag == "footer" ||
+                    cls.contains("sidebar") || cls.contains("popular") ||
+                    cls.contains("carousel") || cls.contains("slider") ||
+                    id.contains("sidebar") || id.contains("owl")
+            }
+            if (inIgnoredChrome) continue
+
             val absUrl = el.absUrl("href").trim()
             if (absUrl.isBlank()) continue
             if (!absUrl.contains(domain, ignoreCase = true)) continue
@@ -347,75 +358,145 @@ class WhereToWatchService(baseClient: OkHttpClient) {
             if (!pathRegex.containsMatchIn("/$path")) continue
             if (!seenUrls.add(cleanUrl)) continue
 
-            // Extract meaningful text from link + immediate card container (for year & original title)
+            val cardContainer = el.parents().firstOrNull { p ->
+                p.tagName() == "article" ||
+                    p.hasClass("short") ||
+                    p.hasClass("short-item") ||
+                    p.hasClass("movie-item") ||
+                    p.hasClass("search-item") ||
+                    p.hasClass("short_content")
+            }
+
+            // Extract strict candidate title strings (never match against arbitrary page prose)
+            val headingTitle = cardContainer
+                ?.selectFirst("h1, h2, h3, .short-title, .movie-title, .th-title, .title")
+                ?.text()?.trim().orEmpty()
+            val subtitleTitle = cardContainer
+                ?.selectFirst(".short-subtitle, .th-title-eng, .orig-title, .en-title, .movie-orig")
+                ?.text()?.trim().orEmpty()
             val linkText = el.text().trim()
                 .ifBlank { el.attr("title").trim() }
                 .ifBlank { el.selectFirst("img")?.attr("alt")?.trim().orEmpty() }
-            val containerText = el.parents()
-                .firstOrNull { p ->
-                    p.tagName() == "article" ||
-                        p.hasClass("short") ||
-                        p.hasClass("short-item") ||
-                        p.hasClass("movie-item") ||
-                        p.hasClass("short_content")
-                }?.text()?.trim().orEmpty()
-            val combinedText = if (containerText.isNotBlank()) containerText else linkText
 
-            val normLink = normalizeForCompare(linkText)
-            val normCombined = normalizeForCompare(combinedText)
-            val normSlug = path.substringAfterLast("/").substringBeforeLast(".").lowercase()
+            val primaryDisplayTitle = headingTitle.ifBlank { linkText }
+            if (primaryDisplayTitle.isBlank()) continue
 
-            var score = 0
-
-            // Title matching
-            if (normUk.isNotBlank()) {
-                when {
-                    normLink == normUk -> score += 100
-                    normLink.startsWith("$normUk ") || normLink.contains(" $normUk") -> score += 60
-                    normCombined.contains(normUk) -> score += 45
-                    ukTokens.isNotEmpty() && ukTokens.all { normCombined.contains(it) } -> score += 35
-                }
-            }
-            if (normOrig.isNotBlank()) {
-                when {
-                    normLink == normOrig -> score += 90
-                    normCombined.contains(normOrig) -> score += 50
-                    origTokens.isNotEmpty() && origTokens.all { normCombined.contains(it) || normSlug.contains(it) } -> score += 30
-                }
-            }
-
-            // Year matching (crucial to distinguish e.g. Dune 2021 vs Dune 1984 vs Jodorowsky's Dune 2013)
-            if (yearStr != null) {
-                if (combinedText.contains(yearStr) || cleanUrl.contains(yearStr)) {
-                    score += 45
-                } else {
-                    val otherYear = Regex("\\b(19\\d{2}|20\\d{2})\\b").find(combinedText)?.value
-                    if (otherYear != null && otherYear != yearStr) {
-                        score -= 25
+            // Split composite titles like "Субстанція / The Substance (2024)" into clean segments
+            val candidateSegments = buildList {
+                listOf(primaryDisplayTitle, linkText, subtitleTitle)
+                    .filter { it.isNotBlank() }
+                    .forEach { raw ->
+                        add(normalizeTitleForMatch(raw))
+                        raw.split("/", "|", " — ", " – ")
+                            .map { normalizeTitleForMatch(it) }
+                            .filter { it.isNotBlank() }
+                            .forEach { add(it) }
                     }
-                }
+            }.distinct().filter { it.isNotBlank() }
+            if (candidateSegments.isEmpty()) continue
+
+            // 1. STRICT TITLE GATE: require strong match against Ukrainian OR original title (>= 0.75 similarity or exact/contained)
+            val bestUkSim = if (normUk.isNotBlank()) {
+                candidateSegments.maxOf { computeTitleMatchScore(it, normUk) }
+            } else 0.0
+            val bestOrigSim = if (normOrig.isNotBlank()) {
+                candidateSegments.maxOf { computeTitleMatchScore(it, normOrig) }
+            } else 0.0
+            val bestTitleSim = maxOf(bestUkSim, bestOrigSim)
+            if (bestTitleSim < 0.75) continue
+
+            // 2. STRICT YEAR GATE: if film.year is known and candidate displays a year, must match within ±1 year
+            val containerText = cardContainer?.text()?.trim().orEmpty()
+            val detectedYears = extractYears("$primaryDisplayTitle $subtitleTitle $cleanUrl $containerText")
+            if (year != null && detectedYears.isNotEmpty()) {
+                val matchesYearWindow = detectedYears.any { kotlin.math.abs(it - year) <= 1 }
+                if (!matchesYearWindow) continue
             }
 
-            // Slight penalty for long titles with extra spin-off/documentary words when query is short
-            if (normUk.isNotBlank() && normLink.isNotBlank() && normLink.length > normUk.length + 10) {
-                score -= 10
+            var score = (bestTitleSim * 100.0).toInt()
+            if (bestUkSim >= 0.99 || bestOrigSim >= 0.99) score += 40
+            if (year != null && detectedYears.contains(year)) {
+                score += 35
+            } else if (year != null && detectedYears.any { kotlin.math.abs(it - year) == 1 }) {
+                score += 15
             }
 
-            if (score > 0) {
-                val displayTitle = linkText.ifBlank {
-                    el.parents().firstOrNull()?.selectFirst("h2, h3, .short-title, .movie-title, .title")?.text()?.trim().orEmpty()
-                }
-                candidates.add(CandidateMatch(url = cleanUrl, title = displayTitle, score = score))
-            }
+            candidates.add(CandidateMatch(url = cleanUrl, title = primaryDisplayTitle, score = score))
         }
 
         return candidates.maxByOrNull { it.score }
     }
 
-    private fun normalizeForCompare(text: String): String {
+    private fun extractYears(text: String): Set<Int> {
+        return Regex("(?:^|\\D)((?:19|20)\\d{2})(?:\\D|$)")
+            .findAll(text)
+            .mapNotNull { it.groupValues.getOrNull(1)?.toIntOrNull() }
+            .filter { it in 1900..2035 }
+            .toSet()
+    }
+
+    private fun normalizeTitleForMatch(text: String): String {
         return text.lowercase()
+            .replace(Regex("[(\\[](?:19|20)\\d{2}[)\\]]"), " ")
+            .replace(Regex("\\b(?:дивитись|дивитися|онлайн|українською|безкоштовно|hd|1080p|720p|4k)\\b"), " ")
             .replace(Regex("[^\\p{L}\\p{Nd}\\s]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
+    }
+
+    private fun computeTitleMatchScore(candidate: String, target: String): Double {
+        if (candidate.isBlank() || target.isBlank()) return 0.0
+        if (candidate == target) return 1.0
+
+        // Whole-word containment check (prevents e.g. "Разом" or short substrings from matching unrelated titles)
+        val targetWordRegex = Regex("(^|\\s)${Regex.escape(target)}(\\s|$)")
+        val candidateWordRegex = Regex("(^|\\s)${Regex.escape(candidate)}(\\s|$)")
+        if (target.length >= 4 && targetWordRegex.containsMatchIn(candidate)) {
+            val lenRatio = target.length.toDouble() / candidate.length.toDouble()
+            if (lenRatio >= 0.55) return 0.92
+        }
+        if (candidate.length >= 4 && candidateWordRegex.containsMatchIn(target)) {
+            val lenRatio = candidate.length.toDouble() / target.length.toDouble()
+            if (lenRatio >= 0.65) return 0.85
+        }
+
+        val levSim = levenshteinSimilarity(candidate, target)
+        val tokenSim = tokenOverlapSimilarity(candidate, target)
+        return maxOf(levSim, tokenSim)
+    }
+
+    private fun tokenOverlapSimilarity(a: String, b: String): Double {
+        val stopWords = setOf("the", "a", "an", "of", "and", "in", "on", "at", "to", "і", "та", "в", "у", "на", "з")
+        val tokensA = a.split(" ").filter { it.isNotBlank() && it !in stopWords }.toSet()
+            .ifEmpty { a.split(" ").filter { it.isNotBlank() }.toSet() }
+        val tokensB = b.split(" ").filter { it.isNotBlank() && it !in stopWords }.toSet()
+            .ifEmpty { b.split(" ").filter { it.isNotBlank() }.toSet() }
+        if (tokensA.isEmpty() || tokensB.isEmpty()) return 0.0
+        val overlap = tokensA.intersect(tokensB).size
+        if (overlap == 0) return 0.0
+        // Dice coefficient: 2 * |A ∩ B| / (|A| + |B|)
+        return (2.0 * overlap.toDouble()) / (tokensA.size + tokensB.size).toDouble()
+    }
+
+    private fun levenshteinSimilarity(a: String, b: String): Double {
+        val maxLen = maxOf(a.length, b.length)
+        if (maxLen == 0) return 1.0
+        val prev = IntArray(b.length + 1) { it }
+        val curr = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            curr[0] = i
+            val ca = a[i - 1]
+            for (j in 1..b.length) {
+                val cost = if (ca == b[j - 1]) 0 else 1
+                curr[j] = minOf(
+                    curr[j - 1] + 1,
+                    prev[j] + 1,
+                    prev[j - 1] + cost
+                )
+            }
+            System.arraycopy(curr, 0, prev, 0, prev.size)
+        }
+        val dist = prev[b.length]
+        return 1.0 - (dist.toDouble() / maxLen.toDouble())
     }
 }
