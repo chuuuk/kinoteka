@@ -72,6 +72,7 @@ class TvMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         bridgeManager = TvBridgeManager.getInstance(applicationContext)
+        TvRemoteLogger.info("TvMainActivity.onCreate (${TvRemoteLogger.systemStatusSummary(applicationContext)})")
         // Start persistent foreground listener service so commands work even after returning to TV launcher
         TvListenerService.start(this)
 
@@ -139,6 +140,7 @@ private fun TvBridgeScreen(bridgeManager: TvBridgeManager) {
             if (event == Lifecycle.Event.ON_RESUME) {
                 canDrawOverlays = Settings.canDrawOverlays(context)
                 ignoringBattery = isIgnoringBatteryOptimizations(context)
+                TvRemoteLogger.info("TvMainActivity.ON_RESUME (canDrawOverlays=$canDrawOverlays, ignoringBattery=$ignoringBattery)")
                 TvListenerService.start(context)
             }
         }

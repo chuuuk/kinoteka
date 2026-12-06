@@ -16,6 +16,7 @@ class BootReceiver : BroadcastReceiver() {
             action == "android.intent.action.QUICKBOOT_POWERON" ||
             action == "com.htc.intent.action.QUICKBOOT_POWERON"
         ) {
+            TvRemoteLogger.info("BootReceiver: отримано $action — автозапуск TvListenerService")
             TvListenerService.start(context.applicationContext)
         }
     }

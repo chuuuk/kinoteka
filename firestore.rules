@@ -51,11 +51,15 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
-    // Companion Android TV device state & live CloudStream launch commands
+    // Companion Android TV device state, live CloudStream launch commands & diagnostic logs
     match /tv_devices/{deviceId} {
       allow read, write: if true;
 
       match /commands/{commandId} {
+        allow read, write: if true;
+      }
+
+      match /logs/{logId} {
         allow read, write: if true;
       }
     }

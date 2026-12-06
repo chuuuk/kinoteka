@@ -1781,30 +1781,35 @@ class KinotekaRepository(
         preferencesRepository.setPairedTvDeviceId("")
     }
 
-    suspend fun sendFilmToTv(film: FilmEntity, directUrl: String? = null): Result<Unit> {
+    suspend fun sendFilmToTv(
+        film: FilmEntity,
+        directUrl: String? = null,
+        providerName: String? = null
+    ): Result<Unit> {
         val prefs = preferencesRepository.getPreferencesOnce()
         if (!prefs.isTvSyncEnabled || prefs.pairedTvDeviceId.isBlank()) {
             return Result.failure(IllegalStateException("Телевізор не підключено"))
         }
-        val cacheKey = "${film.titleUk.trim().lowercase()}_${film.year ?: 0}"
-        var effectiveUrl = directUrl?.trim()?.takeIf { it.isNotBlank() } ?: cachedDirectStreamUrls[cacheKey]
-        if (effectiveUrl == null) {
-            AppLogger.info(LogSource.FIREBASE, "Автопошук прямого посилання перед відправкою на TV: «${film.titleUk}»")
-            val results = runCatching {
-                searchStreamingLinks(film.titleUk, film.originalTitle, film.year)
-            }.getOrDefault(emptyList())
-            effectiveUrl = results.firstOrNull { it.isDirectLink }?.url
-                ?: cachedDirectStreamUrls[cacheKey]
-        }
+        val cleanUrl = directUrl?.trim()?.takeIf { it.isNotBlank() }
         return firebaseManager.sendTvLaunchCommand(
             tvDeviceId = prefs.pairedTvDeviceId,
             title = film.titleUk,
             originalTitle = film.originalTitle,
             year = film.year,
             mediaType = film.mediaType,
-            directUrl = effectiveUrl
+            directUrl = cleanUrl,
+            providerName = providerName
         )
     }
+
+    fun observeTvDiagnosticLogs(tvDeviceId: String) =
+        firebaseManager.observeTvDiagnosticLogs(tvDeviceId)
+
+    suspend fun fetchTvDiagnosticLogsOnce(tvDeviceId: String) =
+        firebaseManager.fetchTvDiagnosticLogsOnce(tvDeviceId)
+
+    suspend fun clearTvDiagnosticLogs(tvDeviceId: String) =
+        firebaseManager.clearTvDiagnosticLogs(tvDeviceId)
 
     suspend fun checkForOtaUpdate(): Result<OtaReleaseInfo?> =
         OtaUpdateManager.checkForUpdate(httpClient)

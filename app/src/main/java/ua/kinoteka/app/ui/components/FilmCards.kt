@@ -753,7 +753,6 @@ fun FilmQuickPreviewSheet(
     otherUsers: List<AppUser> = emptyList(),
     onSendInAppRecommendation: ((AppUser) -> Unit)? = null,
     onWhereToWatch: (() -> Unit)? = null,
-    onOpenOnTv: (suspend () -> Unit)? = null,
     onEvaluateTaste: (suspend () -> Result<TasteEvaluationResult>)? = null,
     onDeleteFromLibrary: (() -> Unit)? = null,
     isSharedFilm: Boolean = false,
@@ -765,7 +764,6 @@ fun FilmQuickPreviewSheet(
     val haptics = LocalHapticFeedback.current
     val swipeUpThresholdPx = with(LocalDensity.current) { 40.dp.toPx() }
     var isClosingForNavigation by remember { mutableStateOf(false) }
-    var isSendingToTv by remember(film.id) { mutableStateOf(false) }
     var showSharedDeleteConfirm by remember(film.id) { mutableStateOf(false) }
     var showShareMenu by remember { mutableStateOf(false) }
     var showUserPickerDialog by remember { mutableStateOf(false) }
@@ -1166,81 +1164,7 @@ fun FilmQuickPreviewSheet(
                 }
             }
 
-            if (onWhereToWatch != null && onOpenOnTv != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = { dismissAndThen(onWhereToWatch) },
-                        enabled = !isSendingToTv,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.TravelExplore,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = "Де подивитись?",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            if (isSendingToTv) return@OutlinedButton
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            isSendingToTv = true
-                            scope.launch {
-                                try {
-                                    onOpenOnTv()
-                                } finally {
-                                    isSendingToTv = false
-                                }
-                                dismissAndThen {}
-                            }
-                        },
-                        enabled = !isSendingToTv,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        if (isSendingToTv) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(15.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Tv,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = if (isSendingToTv) "Пошук посилання..." else "Відкрити на TV",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            } else if (onWhereToWatch != null) {
+            if (onWhereToWatch != null) {
                 OutlinedButton(
                     onClick = { dismissAndThen(onWhereToWatch) },
                     shape = RoundedCornerShape(12.dp),
@@ -1257,50 +1181,6 @@ fun FilmQuickPreviewSheet(
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = "Де подивитись?",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            } else if (onOpenOnTv != null) {
-                OutlinedButton(
-                    onClick = {
-                        if (isSendingToTv) return@OutlinedButton
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        isSendingToTv = true
-                        scope.launch {
-                            try {
-                                onOpenOnTv()
-                            } finally {
-                                isSendingToTv = false
-                            }
-                            dismissAndThen {}
-                        }
-                    },
-                    enabled = !isSendingToTv,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (isSendingToTv) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Tv,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (isSendingToTv) "Пошук посилання..." else "Відкрити на TV",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,

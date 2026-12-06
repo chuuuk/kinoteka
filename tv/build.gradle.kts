@@ -54,8 +54,8 @@ android {
         applicationId = "com.kinoteka.tv"
         minSdk = 24
         targetSdk = 34
-        versionCode = 37
-        versionName = "1.2.8"
+        versionCode = 41
+        versionName = "1.3.0"
 
         buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${firebaseProp("FIREBASE_PROJECT_ID", "project_id")}\"")
         buildConfigField("String", "FIREBASE_API_KEY", "\"${firebaseProp("FIREBASE_API_KEY", "current_key")}\"")

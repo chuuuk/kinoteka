@@ -2,6 +2,7 @@ package ua.kinoteka.app.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -34,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -71,6 +73,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -132,6 +135,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -143,6 +147,7 @@ import ua.kinoteka.app.data.model.AppUser
 import ua.kinoteka.app.data.model.ColorPalette
 import ua.kinoteka.app.data.model.ListDensity
 import ua.kinoteka.app.data.model.ThemeMode
+import ua.kinoteka.app.data.remote.TvDiagnosticLogs
 import ua.kinoteka.app.ui.components.AdminUserManagementSheet
 import ua.kinoteka.app.ui.components.CustomFirebaseDialog
 import ua.kinoteka.app.ui.components.KinotekaDynamicLogo
@@ -1021,6 +1026,7 @@ fun SettingsScreen(
                 var tvPairingCodeInput by remember { mutableStateOf("") }
                 var isPairingTv by remember { mutableStateOf(false) }
                 var tvPairingError by remember { mutableStateOf<String?>(null) }
+                var showTvLogsSheet by remember { mutableStateOf(false) }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1035,7 +1041,7 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Надсилати фільми й серіали в CloudStream на Android TV",
+                            text = "Запуск джерел із «Де подивитись» прямо у CloudStream на Android TV",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1070,40 +1076,70 @@ fun SettingsScreen(
                         ) {
                             if (savedPrefs.pairedTvDeviceId.isNotBlank()) {
                                 Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CastConnected,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = "Підключено до телевізора",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    OutlinedButton(
+                                        onClick = { showTvLogsSheet = true },
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.CastConnected,
+                                            imageVector = Icons.Rounded.Terminal,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp)
+                                            modifier = Modifier.size(17.dp)
                                         )
+                                        Spacer(Modifier.width(6.dp))
                                         Text(
-                                            text = "Підключено до телевізора",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            text = "Логи ТБ",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            softWrap = false
                                         )
                                     }
-                                    TextButton(
+                                    OutlinedButton(
                                         onClick = {
                                             tvPairingError = null
+                                            showTvLogsSheet = false
                                             viewModel.unpairTvDevice()
                                             scope.launch {
                                                 snackbarHostState.showSnackbar("Телевізор відключено")
                                             }
-                                        }
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier.weight(1f)
                                     ) {
                                         Text(
                                             text = "Відключити",
-                                            color = MaterialTheme.colorScheme.error
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.error,
+                                            maxLines = 1,
+                                            softWrap = false
                                         )
                                     }
                                 }
@@ -1184,6 +1220,14 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+
+                if (showTvLogsSheet && savedPrefs.pairedTvDeviceId.isNotBlank()) {
+                    TvDiagnosticLogsBottomSheet(
+                        tvDeviceId = savedPrefs.pairedTvDeviceId,
+                        viewModel = viewModel,
+                        onDismiss = { showTvLogsSheet = false }
+                    )
                 }
 
                 HorizontalDivider(
@@ -3037,6 +3081,304 @@ private fun SystemPermissionStatusRow(
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TvDiagnosticLogsBottomSheet(
+    tvDeviceId: String,
+    viewModel: MainViewModel,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+
+    val liveResult by remember(tvDeviceId) {
+        viewModel.observeTvDiagnosticLogs(tvDeviceId)
+    }.collectAsState(initial = null)
+
+    var manualLogsOverride by remember(tvDeviceId) { mutableStateOf<TvDiagnosticLogs?>(null) }
+    var isRefreshing by remember { mutableStateOf(false) }
+    var isClearing by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val effectiveLogs = liveResult?.getOrNull() ?: manualLogsOverride ?: TvDiagnosticLogs()
+    val effectiveError = errorMessage ?: liveResult?.exceptionOrNull()?.message
+
+    val updatedLabel = remember(effectiveLogs.updatedAtMs) {
+        effectiveLogs.updatedAtMs?.let { ts ->
+            java.text.SimpleDateFormat("dd.MM.yyyy HH:mm:ss", java.util.Locale.getDefault())
+                .format(java.util.Date(ts))
+        }
+    }
+    val metaSubtitle = buildString {
+        if (effectiveLogs.appVersion.isNotBlank()) {
+            append("Кінотека TV v${effectiveLogs.appVersion}")
+        } else {
+            append("Кінотека TV")
+        }
+        effectiveLogs.androidSdk?.let { append(" • API $it") }
+        updatedLabel?.let { append(" • $it") }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 0.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 18.dp, end = 18.dp, bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Terminal,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "Логи ТБ",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = metaSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Закрити",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (!effectiveError.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = effectiveError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 180.dp, max = 360.dp)
+            ) {
+                if (effectiveLogs.entries.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (liveResult == null) {
+                                "Завантаження логів із телевізора..."
+                            } else {
+                                "Логів ТБ ще немає. Відкрийте «Кінотека TV» або надішліть фільм через «Де подивитись»."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        effectiveLogs.entries.asReversed().forEach { line ->
+                            val lineColor = when {
+                                line.contains("[ERROR]") -> MaterialTheme.colorScheme.error
+                                line.contains("[WARN]") -> MaterialTheme.colorScheme.tertiary
+                                else -> MaterialTheme.colorScheme.onSurface
+                            }
+                            Text(
+                                text = line,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace
+                                ),
+                                color = lineColor
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        if (isRefreshing) return@OutlinedButton
+                        isRefreshing = true
+                        errorMessage = null
+                        scope.launch {
+                            viewModel.fetchTvDiagnosticLogsOnce(tvDeviceId).fold(
+                                onSuccess = { fetched ->
+                                    manualLogsOverride = fetched
+                                    isRefreshing = false
+                                    Toast.makeText(context, "Логи ТБ оновлено", Toast.LENGTH_SHORT).show()
+                                },
+                                onFailure = { err ->
+                                    errorMessage = err.message ?: "Не вдалося оновити логи"
+                                    isRefreshing = false
+                                }
+                            )
+                        }
+                    },
+                    enabled = !isRefreshing && !isClearing,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (isRefreshing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "Оновити",
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        if (isClearing) return@OutlinedButton
+                        isClearing = true
+                        errorMessage = null
+                        scope.launch {
+                            viewModel.clearTvDiagnosticLogs(tvDeviceId).fold(
+                                onSuccess = {
+                                    manualLogsOverride = effectiveLogs.copy(entries = emptyList())
+                                    isClearing = false
+                                    Toast.makeText(context, "Логи ТБ очищено", Toast.LENGTH_SHORT).show()
+                                },
+                                onFailure = { err ->
+                                    errorMessage = err.message ?: "Не вдалося очистити логи"
+                                    isClearing = false
+                                }
+                            )
+                        }
+                    },
+                    enabled = !isClearing && !isRefreshing,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (isClearing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "Очистити",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            Button(
+                onClick = {
+                    val exportText = buildString {
+                        appendLine("=== Кінотека TV Diagnostic Logs ===")
+                        appendLine("Device ID: $tvDeviceId")
+                        appendLine("Meta: $metaSubtitle")
+                        appendLine()
+                        if (effectiveLogs.entries.isEmpty()) {
+                            appendLine("(порожньо)")
+                        } else {
+                            effectiveLogs.entries.forEach { appendLine(it) }
+                        }
+                    }.trimEnd()
+                    clipboard.setText(AnnotatedString(exportText))
+                    Toast.makeText(context, "Логи ТБ скопійовано", Toast.LENGTH_SHORT).show()
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentCopy,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Скопіювати логи",
+                    style = MaterialTheme.typography.labelLarge
                 )
             }
         }

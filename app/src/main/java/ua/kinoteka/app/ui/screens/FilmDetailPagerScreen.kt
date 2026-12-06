@@ -316,21 +316,22 @@ fun FilmDetailPagerScreen(
                         )
                     }
                 },
-                showWhereToWatchButton = prefs.showWhereToWatchButton,
+                showWhereToWatchButton = prefs.showWhereToWatchButton || (prefs.isTvSyncEnabled && prefs.pairedTvDeviceId.isNotBlank()),
                 isTvReady = prefs.isTvSyncEnabled && prefs.pairedTvDeviceId.isNotBlank(),
                 onSearchStreaming = { uk, orig, yr ->
                     viewModel.searchStreamingLinks(uk, orig, yr)
                 },
-                onOpenOnTv = { directUrl ->
-                    val res = viewModel.sendFilmToTv(film, directUrl)
+                onOpenOnTv = { directUrl, providerName ->
+                    val res = viewModel.sendFilmToTv(film, directUrl, providerName)
                     res.fold(
                         onSuccess = {
-                            activeBanner = ActionBannerModel.Info("Відправлено на TV: ${film.titleUk}")
+                            activeBanner = ActionBannerModel.Info("Відправлено на TV: $providerName")
                         },
                         onFailure = { err ->
                             activeBanner = ActionBannerModel.Info(err.message ?: "Помилка відправки на TV")
                         }
                     )
+                    res
                 },
                 onEvaluateTaste = { viewModel.evaluateTasteForFilm(film) },
                 onDelete = { viewModel.deleteFilm(film) }
@@ -405,7 +406,7 @@ private fun FilmDetailPage(
     showWhereToWatchButton: Boolean,
     isTvReady: Boolean,
     onSearchStreaming: suspend (titleUk: String, originalTitle: String?, year: Int?) -> List<StreamingSearchResult>,
-    onOpenOnTv: suspend (directUrl: String?) -> Unit,
+    onOpenOnTv: suspend (directUrl: String, providerName: String) -> Result<Unit>,
     onEvaluateTaste: suspend () -> Result<TasteEvaluationResult>,
     onDelete: () -> Unit
 ) {
@@ -424,7 +425,6 @@ private fun FilmDetailPage(
     var isTranslating by remember(film.id) { mutableStateOf(false) }
     var showFullscreenPoster by remember(film.id) { mutableStateOf(false) }
     var showWhereToWatch by remember(film.id) { mutableStateOf(false) }
-    var isSendingToTv by remember(film.id) { mutableStateOf(false) }
     var showTasteDialog by remember(film.id) { mutableStateOf(false) }
     var showSharedAuthorPopover by remember(film.id) { mutableStateOf(false) }
     val density = LocalDensity.current
@@ -1096,83 +1096,8 @@ private fun FilmDetailPage(
             }
         }
 
-        // 3.5. «Де подивитись?» + «Відкрити на TV» Row (controlled by Settings -> Джерела toggles)
-        if (showWhereToWatchButton && isTvReady) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = { showWhereToWatch = true },
-                    enabled = !isSendingToTv,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.TravelExplore,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = "Де подивитись?",
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                OutlinedButton(
-                    onClick = {
-                        if (isSendingToTv) return@OutlinedButton
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        isSendingToTv = true
-                        scope.launch {
-                            try {
-                                onOpenOnTv(null)
-                            } finally {
-                                isSendingToTv = false
-                            }
-                        }
-                    },
-                    enabled = !isSendingToTv,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    if (isSendingToTv) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(15.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Tv,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = if (isSendingToTv) "Пошук посилання..." else "Відкрити на TV",
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        } else if (showWhereToWatchButton) {
+        // 3.5. Full-width «Де подивитись?» Button (TV playback lives per-source inside the bottom sheet)
+        if (showWhereToWatchButton) {
             OutlinedButton(
                 onClick = { showWhereToWatch = true },
                 shape = RoundedCornerShape(12.dp),
@@ -1190,48 +1115,6 @@ private fun FilmDetailPage(
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = "Де подивитись?",
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-        } else if (isTvReady) {
-            OutlinedButton(
-                onClick = {
-                    if (isSendingToTv) return@OutlinedButton
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    isSendingToTv = true
-                    scope.launch {
-                        try {
-                            onOpenOnTv(null)
-                        } finally {
-                            isSendingToTv = false
-                        }
-                    }
-                },
-                enabled = !isSendingToTv,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp)
-            ) {
-                if (isSendingToTv) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Tv,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = if (isSendingToTv) "Пошук посилання..." else "Відкрити на TV",
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Medium
                 )
@@ -1676,10 +1559,8 @@ private fun FilmDetailPage(
             film = film,
             onSearch = onSearchStreaming,
             onOpenOnTv = if (isTvReady) {
-                { directUrl ->
-                    scope.launch {
-                        onOpenOnTv(directUrl)
-                    }
+                { directUrl, providerName ->
+                    onOpenOnTv(directUrl, providerName)
                 }
             } else null,
             onDismiss = { showWhereToWatch = false }

@@ -121,6 +121,8 @@ class TvBridgeManager private constructor(private val appContext: Context) {
 
                 val db = FirebaseFirestore.getInstance(app)
                 firestore = db
+                TvRemoteLogger.attachFirestore(db, tvDeviceId)
+                TvRemoteLogger.info("TvBridgeManager підключено до Firestore (deviceId=$tvDeviceId, code=$currentCode)")
 
                 registerPairingCode(db, currentCode)
                 attachDeviceListener(db)
@@ -134,6 +136,7 @@ class TvBridgeManager private constructor(private val appContext: Context) {
                 }
             } catch (e: Exception) {
                 isStarted = false
+                TvRemoteLogger.error("Помилка ініціалізації TvBridgeManager", e)
                 _state.update {
                     it.copy(
                         isConnected = false,
@@ -183,6 +186,7 @@ class TvBridgeManager private constructor(private val appContext: Context) {
         runCatching { deviceListener?.remove() }
         commandListener = null
         deviceListener = null
+        TvRemoteLogger.detach()
     }
 
     private fun initFirebaseApp(): FirebaseApp? {
@@ -257,6 +261,7 @@ class TvBridgeManager private constructor(private val appContext: Context) {
             .document(DOC_LATEST_COMMAND)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
+                    TvRemoteLogger.error("Помилка слухача команд Firestore", error)
                     _state.update {
                         it.copy(errorText = "Помилка слухача команд: ${error.message}")
                     }
@@ -280,6 +285,7 @@ class TvBridgeManager private constructor(private val appContext: Context) {
                 val ageMs = abs(System.currentTimeMillis() - effectiveTsMs)
                 if (ageMs > MAX_COMMAND_AGE_MS) {
                     // Ignore stale command left over from previous session
+                    TvRemoteLogger.info("Пропущено застарілу команду $commandId (вік ${ageMs / 1000} с)")
                     prefs.edit().putString(KEY_LAST_HANDLED_CMD, commandId).apply()
                     return@addSnapshotListener
                 }
@@ -291,6 +297,7 @@ class TvBridgeManager private constructor(private val appContext: Context) {
                 val year = snapshot.getLong("year")?.toInt()
                 val mediaType = snapshot.getString("mediaType")?.trim().orEmpty().ifBlank { "movie" }
                 val directUrl = snapshot.getString("directUrl")?.trim()?.takeIf { it.isNotBlank() }
+                val providerName = snapshot.getString("providerName")?.trim()?.takeIf { it.isNotBlank() }
 
                 prefs.edit().putString(KEY_LAST_HANDLED_CMD, commandId).apply()
 
@@ -301,6 +308,7 @@ class TvBridgeManager private constructor(private val appContext: Context) {
                     year = year,
                     mediaType = mediaType,
                     directUrl = directUrl,
+                    providerName = providerName,
                     timestampMs = effectiveTsMs
                 )
 

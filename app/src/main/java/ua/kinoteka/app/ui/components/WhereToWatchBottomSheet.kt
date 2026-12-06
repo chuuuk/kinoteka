@@ -2,6 +2,7 @@ package ua.kinoteka.app.ui.components
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.Tv
@@ -37,20 +39,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import ua.kinoteka.app.data.local.FilmEntity
 import ua.kinoteka.app.data.remote.StreamingSearchResult
 
 /**
  * ModalBottomSheet for «Де подивитись»: concurrently searches 4 Ukrainian streaming sites
- * and shows direct movie/series links or graceful «Пошук на сайті» fallbacks.
+ * and shows direct movie/series links or graceful «Пошук на сайті» fallbacks,
+ * plus per-source Android TV CloudStream launch when TV pairing is active.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,14 +66,18 @@ fun WhereToWatchBottomSheet(
     film: FilmEntity,
     onSearch: suspend (titleUk: String, originalTitle: String?, year: Int?) -> List<StreamingSearchResult>,
     onDismiss: () -> Unit,
-    onOpenOnTv: ((directUrl: String?) -> Unit)? = null
+    onOpenOnTv: (suspend (directUrl: String, providerName: String) -> Result<Unit>)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
 
     var isLoading by remember(film.id) { mutableStateOf(true) }
     var results by remember(film.id) { mutableStateOf<List<StreamingSearchResult>>(emptyList()) }
     var retryCounter by remember(film.id) { mutableIntStateOf(0) }
+    var sendingService by remember(film.id) { mutableStateOf<String?>(null) }
+    var sentService by remember(film.id) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(film.id, retryCounter) {
         isLoading = true
@@ -231,27 +243,77 @@ fun WhereToWatchBottomSheet(
                                 Spacer(Modifier.width(8.dp))
 
                                 if (onOpenOnTv != null) {
+                                    val isSendingThis = sendingService == item.serviceName
+                                    val isSentThis = sentService == item.serviceName
                                     val tvBtnShape = RoundedCornerShape(10.dp)
                                     Surface(
                                         shape = tvBtnShape,
-                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                        color = if (isSentThis) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                        },
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isSentThis) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                        ),
                                         tonalElevation = 0.dp,
                                         shadowElevation = 0.dp,
                                         modifier = Modifier
                                             .size(34.dp)
                                             .clip(tvBtnShape)
-                                            .clickable {
-                                                onOpenOnTv(if (item.isDirectLink) item.url else null)
+                                            .clickable(enabled = sendingService == null) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                sendingService = item.serviceName
+                                                sentService = null
+                                                scope.launch {
+                                                    val res = onOpenOnTv(item.url, item.serviceName)
+                                                    sendingService = null
+                                                    res.fold(
+                                                        onSuccess = {
+                                                            sentService = item.serviceName
+                                                            Toast.makeText(
+                                                                context,
+                                                                "Відправлено на TV: ${item.serviceName}",
+                                                                Toast.LENGTH_SHORT
+                                                            ).show()
+                                                            delay(2200)
+                                                            if (sentService == item.serviceName) {
+                                                                sentService = null
+                                                            }
+                                                        },
+                                                        onFailure = { err ->
+                                                            Toast.makeText(
+                                                                context,
+                                                                err.message ?: "Помилка відправки на TV",
+                                                                Toast.LENGTH_SHORT
+                                                            ).show()
+                                                        }
+                                                    )
+                                                }
                                             }
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Tv,
-                                                contentDescription = "Відкрити на TV",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                            when {
+                                                isSendingThis -> CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                isSentThis -> Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = "Відправлено на TV",
+                                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                else -> Icon(
+                                                    imageVector = Icons.Rounded.Tv,
+                                                    contentDescription = "Відкрити на TV (${item.serviceName})",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
                                         }
                                     }
                                     Spacer(Modifier.width(6.dp))

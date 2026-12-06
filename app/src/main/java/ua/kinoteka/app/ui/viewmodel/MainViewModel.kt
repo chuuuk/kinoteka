@@ -1933,8 +1933,20 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         }
     }
 
-    suspend fun sendFilmToTv(film: FilmEntity, directUrl: String? = null): Result<Unit> =
-        repository.sendFilmToTv(film, directUrl)
+    suspend fun sendFilmToTv(
+        film: FilmEntity,
+        directUrl: String? = null,
+        providerName: String? = null
+    ): Result<Unit> = repository.sendFilmToTv(film, directUrl, providerName)
+
+    fun observeTvDiagnosticLogs(tvDeviceId: String) =
+        repository.observeTvDiagnosticLogs(tvDeviceId)
+
+    suspend fun fetchTvDiagnosticLogsOnce(tvDeviceId: String) =
+        repository.fetchTvDiagnosticLogsOnce(tvDeviceId)
+
+    suspend fun clearTvDiagnosticLogs(tvDeviceId: String) =
+        repository.clearTvDiagnosticLogs(tvDeviceId)
 
     // --- Gemini List Assistant ---
 

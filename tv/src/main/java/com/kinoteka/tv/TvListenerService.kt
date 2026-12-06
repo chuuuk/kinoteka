@@ -35,6 +35,7 @@ class TvListenerService : Service() {
     override fun onCreate() {
         super.onCreate()
         ensureNotificationChannel()
+        TvRemoteLogger.info("TvListenerService.onCreate (${TvRemoteLogger.systemStatusSummary(applicationContext)})")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -49,6 +50,7 @@ class TvListenerService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
 
+        TvRemoteLogger.info("TvListenerService.onStartCommand (startId=$startId, ${TvRemoteLogger.systemStatusSummary(applicationContext)})")
         TvBridgeManager.getInstance(applicationContext).start()
         return START_STICKY
     }
@@ -56,9 +58,15 @@ class TvListenerService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        TvRemoteLogger.warn("TvListenerService.onTaskRemoved — повторний запуск фонового сервісу")
         // Re-ensure service stays running if task is swiped away on Android TV
         start(applicationContext)
         super.onTaskRemoved(rootIntent)
+    }
+
+    override fun onDestroy() {
+        TvRemoteLogger.warn("TvListenerService.onDestroy")
+        super.onDestroy()
     }
 
     private fun ensureNotificationChannel() {

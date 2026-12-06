@@ -10,6 +10,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -1831,7 +1832,8 @@ class FirebaseManager(private val context: Context) {
         originalTitle: String,
         year: Int?,
         mediaType: String,
-        directUrl: String?
+        directUrl: String?,
+        providerName: String? = null
     ): Result<Unit> {
         val db = activeFirestore ?: return Result.failure(IllegalStateException("Firebase не підключено"))
         val cleanDeviceId = tvDeviceId.trim()
@@ -1839,13 +1841,16 @@ class FirebaseManager(private val context: Context) {
             return Result.failure(IllegalStateException("Телевізор не підключено"))
         }
         return try {
+            val cleanUrl = directUrl?.trim()?.takeIf { it.isNotBlank() }
+            val cleanProvider = providerName?.trim()?.takeIf { it.isNotBlank() }
             val payload = linkedMapOf<String, Any?>(
                 "commandId" to java.util.UUID.randomUUID().toString(),
                 "title" to title.trim(),
                 "originalTitle" to originalTitle.trim(),
                 "year" to year,
                 "mediaType" to mediaType.trim().ifBlank { "movie" },
-                "directUrl" to directUrl?.trim()?.takeIf { it.isNotBlank() },
+                "directUrl" to cleanUrl,
+                "providerName" to cleanProvider,
                 "clientTimestampMs" to System.currentTimeMillis(),
                 "timestamp" to com.google.firebase.firestore.FieldValue.serverTimestamp()
             )
@@ -1855,11 +1860,121 @@ class FirebaseManager(private val context: Context) {
                 .document("latest")
                 .set(payload)
                 .await()
-            AppLogger.info(LogSource.FIREBASE, "Відправлено на TV ($cleanDeviceId): «$title» (directUrl=${directUrl != null})")
+            AppLogger.info(
+                LogSource.FIREBASE,
+                "Відправлено на TV ($cleanDeviceId): «$title» [provider=${cleanProvider ?: "—"}, url=${cleanUrl ?: "—"}]"
+            )
             Result.success(Unit)
         } catch (e: Exception) {
             AppLogger.error(LogSource.FIREBASE, "Помилка відправки на TV", e)
             Result.failure(IllegalStateException(e.message ?: "Не вдалося відправити на TV", e))
         }
     }
+
+    /**
+     * Real-time observer for Android TV remote diagnostic logs stored at
+     * `tv_devices/{tvDeviceId}/logs/latest`.
+     */
+    fun observeTvDiagnosticLogs(tvDeviceId: String): kotlinx.coroutines.flow.Flow<Result<TvDiagnosticLogs>> =
+        kotlinx.coroutines.flow.callbackFlow {
+            val db = activeFirestore
+            val cleanDeviceId = tvDeviceId.trim()
+            if (db == null || cleanDeviceId.isBlank()) {
+                trySend(Result.failure(IllegalStateException("Firebase або TV не підключено")))
+                close()
+                return@callbackFlow
+            }
+            val registration = db.collection("tv_devices")
+                .document(cleanDeviceId)
+                .collection("logs")
+                .document("latest")
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        trySend(Result.failure(IllegalStateException(error.message ?: "Помилка читання логів ТБ", error)))
+                        return@addSnapshotListener
+                    }
+                    trySend(Result.success(parseTvDiagnosticLogs(snapshot)))
+                }
+            awaitClose { registration.remove() }
+        }
+
+    /**
+     * Forces a fresh server read of `tv_devices/{tvDeviceId}/logs/latest`.
+     */
+    suspend fun fetchTvDiagnosticLogsOnce(tvDeviceId: String): Result<TvDiagnosticLogs> {
+        val db = activeFirestore ?: return Result.failure(IllegalStateException("Firebase не підключено"))
+        val cleanDeviceId = tvDeviceId.trim()
+        if (cleanDeviceId.isBlank()) {
+            return Result.failure(IllegalStateException("Телевізор не підключено"))
+        }
+        return try {
+            val snapshot = db.collection("tv_devices")
+                .document(cleanDeviceId)
+                .collection("logs")
+                .document("latest")
+                .get(Source.SERVER)
+                .await()
+            Result.success(parseTvDiagnosticLogs(snapshot))
+        } catch (e: Exception) {
+            AppLogger.error(LogSource.FIREBASE, "Помилка оновлення логів ТБ", e)
+            Result.failure(IllegalStateException(e.message ?: "Не вдалося завантажити логи ТБ", e))
+        }
+    }
+
+    /**
+     * Clears `tv_devices/{tvDeviceId}/logs/latest` and writes `clearedAtMs` so the TV app
+     * drops its in-memory ring buffer as well.
+     */
+    suspend fun clearTvDiagnosticLogs(tvDeviceId: String): Result<Unit> {
+        val db = activeFirestore ?: return Result.failure(IllegalStateException("Firebase не підключено"))
+        val cleanDeviceId = tvDeviceId.trim()
+        if (cleanDeviceId.isBlank()) {
+            return Result.failure(IllegalStateException("Телевізор не підключено"))
+        }
+        return try {
+            val nowMs = System.currentTimeMillis()
+            db.collection("tv_devices")
+                .document(cleanDeviceId)
+                .collection("logs")
+                .document("latest")
+                .set(
+                    mapOf(
+                        "entries" to emptyList<String>(),
+                        "clearedAtMs" to nowMs,
+                        "updatedAtMs" to nowMs,
+                        "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            AppLogger.error(LogSource.FIREBASE, "Помилка очищення логів ТБ", e)
+            Result.failure(IllegalStateException(e.message ?: "Не вдалося очистити логи ТБ", e))
+        }
+    }
+
+    private fun parseTvDiagnosticLogs(snapshot: com.google.firebase.firestore.DocumentSnapshot?): TvDiagnosticLogs {
+        if (snapshot == null || !snapshot.exists()) return TvDiagnosticLogs()
+        val rawEntries = snapshot.get("entries") as? List<*>
+        val entries = rawEntries?.mapNotNull { it?.toString()?.takeIf(String::isNotBlank) }.orEmpty()
+        val serverTsMs = snapshot.getTimestamp("updatedAt")?.toDate()?.time
+        val clientTsMs = snapshot.getLong("updatedAtMs")
+        val updatedAtMs = serverTsMs ?: clientTsMs
+        val appVersion = snapshot.getString("appVersion")?.trim().orEmpty()
+        val androidSdk = snapshot.getLong("androidSdk")?.toInt()
+        return TvDiagnosticLogs(
+            entries = entries,
+            updatedAtMs = updatedAtMs,
+            appVersion = appVersion,
+            androidSdk = androidSdk
+        )
+    }
 }
+
+data class TvDiagnosticLogs(
+    val entries: List<String> = emptyList(),
+    val updatedAtMs: Long? = null,
+    val appVersion: String = "",
+    val androidSdk: Int? = null
+)

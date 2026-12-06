@@ -2628,21 +2628,8 @@ fun MainLibraryScreen(
                     }
                 },
                 onOpenFullCard = { onOpenFilmDetail(snapshotIds, previewIndex, true) },
-                onWhereToWatch = if (prefs.showWhereToWatchButton) {
+                onWhereToWatch = if (prefs.showWhereToWatchButton || (prefs.isTvSyncEnabled && prefs.pairedTvDeviceId.isNotBlank())) {
                     { whereToWatchFilm = previewFilm }
-                } else null,
-                onOpenOnTv = if (prefs.isTvSyncEnabled && prefs.pairedTvDeviceId.isNotBlank()) {
-                    {
-                        val res = viewModel.sendFilmToTv(previewFilm)
-                        res.fold(
-                            onSuccess = {
-                                activeBanner = ActionBannerModel.Info("Відправлено на TV: ${previewFilm.titleUk}")
-                            },
-                            onFailure = { err ->
-                                activeBanner = ActionBannerModel.Info(err.message ?: "Помилка відправки на TV")
-                            }
-                        )
-                    }
                 } else null,
                 onEvaluateTaste = if (watchedCount >= 15 && hasGeminiKey) {
                     { viewModel.evaluateTasteForFilm(previewFilm) }
@@ -2674,18 +2661,17 @@ fun MainLibraryScreen(
             film = targetFilm,
             onSearch = { uk, orig, yr -> viewModel.searchStreamingLinks(uk, orig, yr) },
             onOpenOnTv = if (prefs.isTvSyncEnabled && prefs.pairedTvDeviceId.isNotBlank()) {
-                { directUrl ->
-                    scope.launch {
-                        val res = viewModel.sendFilmToTv(targetFilm, directUrl)
-                        res.fold(
-                            onSuccess = {
-                                activeBanner = ActionBannerModel.Info("Відправлено на TV: ${targetFilm.titleUk}")
-                            },
-                            onFailure = { err ->
-                                activeBanner = ActionBannerModel.Info(err.message ?: "Помилка відправки на TV")
-                            }
-                        )
-                    }
+                { directUrl, providerName ->
+                    val res = viewModel.sendFilmToTv(targetFilm, directUrl, providerName)
+                    res.fold(
+                        onSuccess = {
+                            activeBanner = ActionBannerModel.Info("Відправлено на TV: $providerName")
+                        },
+                        onFailure = { err ->
+                            activeBanner = ActionBannerModel.Info(err.message ?: "Помилка відправки на TV")
+                        }
+                    )
+                    res
                 }
             } else null,
             onDismiss = { whereToWatchFilm = null }
