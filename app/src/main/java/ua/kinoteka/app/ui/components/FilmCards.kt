@@ -341,19 +341,51 @@ fun FilmListCard(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.Top
                 ) {
-                    Text(
-                        text = film.titleUk,
-                        style = if (isMini) MaterialTheme.typography.titleSmall
-                        else MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Start,
-                        maxLines = if (isMini) 1 else 2,
-                        overflow = TextOverflow.Ellipsis,
+                    Column(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(end = 8.dp, top = 2.dp)
-                    )
+                            .padding(end = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = film.titleUk,
+                            style = if (isMini) MaterialTheme.typography.titleSmall
+                            else MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Start,
+                            maxLines = if (isMini) 1 else 2,
+                            softWrap = !isMini,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = if (isMini) {
+                                Modifier.basicMarquee(
+                                    iterations = Int.MAX_VALUE,
+                                    repeatDelayMillis = 3000,
+                                    initialDelayMillis = 2000
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
+
+                        if (!isMini &&
+                            film.originalTitle.isNotBlank() &&
+                            !film.originalTitle.equals(film.titleUk, ignoreCase = true)
+                        ) {
+                            Text(
+                                text = film.originalTitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.basicMarquee(
+                                    iterations = Int.MAX_VALUE,
+                                    repeatDelayMillis = 3000,
+                                    initialDelayMillis = 2000
+                                )
+                            )
+                        }
+                    }
 
                     Box(
                         modifier = Modifier.width(eyeSlotWidth),
@@ -381,19 +413,6 @@ fun FilmListCard(
                             }
                         }
                     }
-                }
-
-                if (!isMini &&
-                    film.originalTitle.isNotBlank() &&
-                    !film.originalTitle.equals(film.titleUk, ignoreCase = true)
-                ) {
-                    Text(
-                        text = film.originalTitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
 
                 Spacer(Modifier.height(if (isMini) 2.dp else 4.dp))
@@ -608,7 +627,12 @@ fun FilmShelfCard(
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            softWrap = false,
+            modifier = Modifier.basicMarquee(
+                iterations = Int.MAX_VALUE,
+                repeatDelayMillis = 3000,
+                initialDelayMillis = 2000
+            )
         )
 
         val ratingStr = Formatters.formatImdbRating(film.displayRating)
@@ -638,6 +662,42 @@ fun FilmShelfCard(
             }
         }
     }
+}
+
+/**
+ * Unified shared-item detector used across list cards, quick preview, and full details:
+ * returns true whenever the film belongs to any shared list (`shared_lists`), is viewed inside
+ * a shared tab, is non-personal, or was added by an external user (`addedByUid` / `addedBy`).
+ */
+fun isFilmShared(
+    film: FilmEntity,
+    sharedListNames: Set<String>,
+    currentUid: String,
+    currentDisplayName: String,
+    currentEmail: String = "",
+    inSharedTab: Boolean = false
+): Boolean {
+    if (inSharedTab || !film.isPersonal) return true
+    if (film.customLists.any { listName ->
+            sharedListNames.any { it.trim().equals(listName.trim(), ignoreCase = true) }
+        }
+    ) return true
+    val uid = currentUid.trim()
+    if (film.addedByUid.isNotBlank() && uid.isNotBlank() && film.addedByUid != uid) {
+        return true
+    }
+    val author = film.addedBy.trim()
+    if (author.isNotBlank() && !author.equals("Користувач", ignoreCase = true)) {
+        val selfNames = buildSet {
+            if (currentDisplayName.isNotBlank()) add(currentDisplayName.trim().lowercase())
+            val emailPrefix = currentEmail.trim().substringBefore("@").lowercase()
+            if (emailPrefix.isNotBlank()) add(emailPrefix)
+        }
+        if (selfNames.isNotEmpty() && author.lowercase() !in selfNames) {
+            return true
+        }
+    }
+    return false
 }
 
 @Composable
@@ -792,31 +852,51 @@ fun FilmQuickPreviewSheet(
                 Spacer(Modifier.width(14.dp))
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.Top,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = film.titleUk,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Start,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                        Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(end = 6.dp)
-                        )
+                                .padding(end = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = film.titleUk,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Start,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (film.originalTitle.isNotBlank() &&
+                                !film.originalTitle.equals(film.titleUk, ignoreCase = true)
+                            ) {
+                                Text(
+                                    text = film.originalTitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.basicMarquee(
+                                        iterations = Int.MAX_VALUE,
+                                        repeatDelayMillis = 3000,
+                                        initialDelayMillis = 2000
+                                    )
+                                )
+                            }
+                        }
 
                         // Compact accent-colored Quick Share icon button (Icons.Rounded.IosShare)
                         Box {
                             val shareBtnShape = RoundedCornerShape(10.dp)
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .size(36.dp)
                                     .clip(shareBtnShape)
                                     .clickable {
                                         if (onSendInAppRecommendation != null) {
@@ -890,17 +970,6 @@ fun FilmQuickPreviewSheet(
                             }
                         }
                     }
-                    if (film.originalTitle.isNotBlank() &&
-                        !film.originalTitle.equals(film.titleUk, ignoreCase = true)
-                    ) {
-                        Text(
-                            text = film.originalTitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                     val ratingStr = Formatters.formatImdbRating(film.displayRating)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -966,10 +1035,12 @@ fun FilmQuickPreviewSheet(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         customLists.forEach { listName ->
-                            val inList = film.customLists.contains(listName)
+                            val inList = film.customLists.any {
+                                it.trim().equals(listName.trim(), ignoreCase = true)
+                            }
                             val listChipShape = RoundedCornerShape(8.dp)
                             val chipBg by animateColorAsState(
-                                targetValue = if (inList) MaterialTheme.colorScheme.primaryContainer
+                                targetValue = if (inList) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
                                 else MaterialTheme.colorScheme.surfaceContainerHigh,
                                 animationSpec = tween(200, easing = FastOutSlowInEasing),
                                 label = "quickChipBg"
@@ -989,7 +1060,7 @@ fun FilmQuickPreviewSheet(
                             Surface(
                                 shape = listChipShape,
                                 color = chipBg,
-                                border = BorderStroke(1.dp, chipBorder),
+                                border = BorderStroke(if (inList) 1.25.dp else 1.dp, chipBorder),
                                 modifier = Modifier
                                     .clip(listChipShape)
                                     .clickable {
@@ -1006,13 +1077,14 @@ fun FilmQuickPreviewSheet(
                                             imageVector = Icons.Rounded.Check,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(14.dp)
+                                            modifier = Modifier.size(15.dp)
                                         )
                                         Spacer(Modifier.width(4.dp))
                                     }
                                     Text(
                                         text = listName,
                                         style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (inList) FontWeight.SemiBold else FontWeight.Normal,
                                         color = chipText
                                     )
                                 }

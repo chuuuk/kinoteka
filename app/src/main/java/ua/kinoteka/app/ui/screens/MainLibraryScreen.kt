@@ -198,6 +198,7 @@ import ua.kinoteka.app.ui.components.ScrollToTopButton
 import ua.kinoteka.app.ui.components.SharedBadgeChip
 import ua.kinoteka.app.ui.components.TabDeleteConfirmDialog
 import ua.kinoteka.app.ui.components.WhereToWatchBottomSheet
+import ua.kinoteka.app.ui.components.isFilmShared
 import ua.kinoteka.app.ui.theme.ImdbGold
 import ua.kinoteka.app.ui.viewmodel.LibraryDisplayItem
 import ua.kinoteka.app.ui.viewmodel.LibraryTab
@@ -1647,10 +1648,14 @@ fun MainLibraryScreen(
                                                     val sharedListNamesSet = remember(customLists) {
                                                         customLists.filter { it.isShared }.map { it.name }.toSet()
                                                     }
-                                                    val currentUserUid = authState.uid.orEmpty()
-                                                    val isFilmShared = !filmItem.isPersonal ||
-                                                        filmItem.customLists.any { it in sharedListNamesSet } ||
-                                                        (filmItem.addedByUid.isNotBlank() && currentUserUid.isNotBlank() && filmItem.addedByUid != currentUserUid)
+                                                    val isFilmShared = isFilmShared(
+                                                        film = filmItem,
+                                                        sharedListNames = sharedListNamesSet,
+                                                        currentUid = authState.uid.orEmpty(),
+                                                        currentDisplayName = prefs.displayName,
+                                                        currentEmail = authState.email.orEmpty(),
+                                                        inSharedTab = pageTab.isShared
+                                                    )
                                                     FilmListCard(
                                                         film = filmItem,
                                                         density = prefs.listDensity,
@@ -2539,10 +2544,17 @@ fun MainLibraryScreen(
             val sharedListNames = remember(customLists) {
                 customLists.filter { it.isShared }.map { it.name }.toSet()
             }
-            val currentUid = authState.uid.orEmpty()
-            val previewIsShared = !previewFilm.isPersonal ||
-                previewFilm.customLists.any { it in sharedListNames } ||
-                (previewFilm.addedByUid.isNotBlank() && currentUid.isNotBlank() && previewFilm.addedByUid != currentUid)
+            val activeTabIsShared = remember(tabs, selectedTabId) {
+                tabs.firstOrNull { it.id == selectedTabId }?.isShared == true
+            }
+            val previewIsShared = isFilmShared(
+                film = previewFilm,
+                sharedListNames = sharedListNames,
+                currentUid = authState.uid.orEmpty(),
+                currentDisplayName = prefs.displayName,
+                currentEmail = authState.email.orEmpty(),
+                inSharedTab = activeTabIsShared
+            )
             FilmQuickPreviewSheet(
                 film = previewFilm,
                 customLists = customLists.map { it.name },

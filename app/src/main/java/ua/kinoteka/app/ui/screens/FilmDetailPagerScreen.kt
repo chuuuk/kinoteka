@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -113,6 +114,7 @@ import ua.kinoteka.app.ui.components.SharedBadgeChip
 import ua.kinoteka.app.ui.components.TasteCheckCapsuleButton
 import ua.kinoteka.app.ui.components.TasteEvaluationDialog
 import ua.kinoteka.app.ui.components.WhereToWatchBottomSheet
+import ua.kinoteka.app.ui.components.isFilmShared
 import ua.kinoteka.app.ui.viewmodel.MainViewModel
 import ua.kinoteka.app.util.Formatters
 
@@ -210,9 +212,13 @@ fun FilmDetailPagerScreen(
             val collectionId = film.collectionId
             val resolvedAuthorName = usersByUid[film.addedByUid]?.label?.takeIf { it.isNotBlank() }
                 ?: film.addedBy
-            val isSharedFilm = !film.isPersonal ||
-                film.customLists.any { it in sharedListNames } ||
-                (film.addedByUid.isNotBlank() && currentUid.isNotBlank() && film.addedByUid != currentUid)
+            val isSharedFilm = isFilmShared(
+                film = film,
+                sharedListNames = sharedListNames,
+                currentUid = currentUid,
+                currentDisplayName = prefs.displayName,
+                currentEmail = authState.email.orEmpty()
+            )
             LaunchedEffect(collectionId) {
                 if (collectionId != null) {
                     viewModel.loadCollectionDetails(collectionId)
@@ -442,42 +448,50 @@ private fun FilmDetailPage(
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.Top
                 ) {
-                    Text(
-                        text = film.titleUk,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Start,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = film.titleUk,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Start,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (film.originalTitle.isNotBlank() &&
+                            !film.originalTitle.equals(film.titleUk, ignoreCase = true)
+                        ) {
+                            Text(
+                                text = film.originalTitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.basicMarquee(
+                                    iterations = Int.MAX_VALUE,
+                                    repeatDelayMillis = 3000,
+                                    initialDelayMillis = 2000
+                                )
+                            )
+                        }
+                    }
                     if (isInLibrary) {
                         Spacer(Modifier.width(8.dp))
                         FavoriteFlameButton(
                             isFavorite = film.isFavorite,
                             onToggle = onToggleFavorite,
-                            buttonSize = 40.dp
+                            buttonSize = 36.dp
                         )
                     }
-                }
-
-                if (film.originalTitle.isNotBlank() &&
-                    !film.originalTitle.equals(film.titleUk, ignoreCase = true)
-                ) {
-                    Text(
-                        text = film.originalTitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
 
                 val ratingStr = Formatters.formatImdbRating(film.displayRating)
@@ -493,9 +507,16 @@ private fun FilmDetailPage(
                 val countriesText = localizedCountries.take(2).joinToString(", ").takeIf { it.isNotBlank() }
                 val line1Tail = listOfNotNull(film.year?.toString(), countriesText).joinToString(" · ")
 
-                // Line 1: ★ <imdb> IMDb · <year> · <country> (zero dangling · separator)
+                // Line 1: ★ <imdb> IMDb · <year> · <country> (smooth marquee when overflowing, zero dangling ·)
                 if (ratingStr != null || line1Tail.isNotBlank()) {
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .basicMarquee(
+                                iterations = Int.MAX_VALUE,
+                                repeatDelayMillis = 3000,
+                                initialDelayMillis = 2000
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
@@ -517,8 +538,7 @@ private fun FilmDetailPage(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false
                             )
                         }
                     }
