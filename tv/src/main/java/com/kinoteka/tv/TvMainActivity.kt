@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -42,10 +43,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.launch
 
 class TvMainActivity : ComponentActivity() {
 
@@ -106,12 +111,28 @@ private fun TvBridgeScreen(bridgeManager: TvBridgeManager) {
     val state by bridgeManager.state.collectAsState()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
 
     var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var ignoringBattery by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
     var refreshFocused by remember { mutableStateOf(false) }
     var overlayFocused by remember { mutableStateOf(false) }
     var batteryFocused by remember { mutableStateOf(false) }
+    var updateFocused by remember { mutableStateOf(false) }
+
+    // OTA Self-Update state
+    var availableUpdate by remember { mutableStateOf<TvOtaRelease?>(null) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableIntStateOf(0) }
+    var otaStatusMessage by remember { mutableStateOf<String?>(null) }
+
+    // Silent OTA check on startup
+    LaunchedEffect(Unit) {
+        TvOtaUpdater.checkForUpdate().onSuccess { release ->
+            availableUpdate = release
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -129,7 +150,7 @@ private fun TvBridgeScreen(bridgeManager: TvBridgeManager) {
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .padding(horizontal = 48.dp, vertical = 28.dp),
+            .padding(horizontal = 48.dp, vertical = 24.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -138,12 +159,12 @@ private fun TvBridgeScreen(bridgeManager: TvBridgeManager) {
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             tonalElevation = 0.dp,
             shadowElevation = 0.dp,
-            modifier = Modifier.widthIn(min = 420.dp, max = 720.dp)
+            modifier = Modifier.widthIn(min = 420.dp, max = 760.dp)
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 36.dp, vertical = 26.dp),
+                modifier = Modifier.padding(horizontal = 36.dp, vertical = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -252,6 +273,15 @@ private fun TvBridgeScreen(bridgeManager: TvBridgeManager) {
                     )
                 }
 
+                if (!otaStatusMessage.isNullOrBlank()) {
+                    Text(
+                        text = otaStatusMessage!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
                 if (!state.errorText.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -306,6 +336,128 @@ private fun TvBridgeScreen(bridgeManager: TvBridgeManager) {
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                    }
+
+                    // OTA Update action: «Оновити до vX.X.X» when available, else «Перевірити оновлення»
+                    val pendingRelease = availableUpdate
+                    if (pendingRelease != null) {
+                        Button(
+                            onClick = {
+                                if (isDownloadingUpdate) return@Button
+                                isDownloadingUpdate = true
+                                downloadProgress = 0
+                                otaStatusMessage = "Завантаження Кінотека TV v${pendingRelease.versionName}..."
+                                scope.launch {
+                                    val res = TvOtaUpdater.downloadTvApk(context, pendingRelease) { pct ->
+                                        downloadProgress = pct
+                                    }
+                                    isDownloadingUpdate = false
+                                    res.fold(
+                                        onSuccess = { apkFile ->
+                                            val launched = TvOtaUpdater.launchInstaller(context, apkFile)
+                                            otaStatusMessage = if (launched) {
+                                                "Запущено інсталятор v${pendingRelease.versionName}"
+                                            } else {
+                                                "Дозвольте встановлення з невідомих джерел і натисніть «Оновити» ще раз"
+                                            }
+                                        },
+                                        onFailure = { err ->
+                                            otaStatusMessage = "Помилка завантаження: ${err.message ?: "перевірте мережу"}"
+                                        }
+                                    )
+                                }
+                            },
+                            enabled = !isDownloadingUpdate,
+                            shape = RoundedCornerShape(12.dp),
+                            border = if (updateFocused) BorderStroke(2.5.dp, Color.White) else null,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .onFocusChanged { updateFocused = it.isFocused }
+                        ) {
+                            if (isDownloadingUpdate) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Завантаження $downloadProgress%...",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Оновити до v${pendingRelease.versionName}",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                if (isCheckingUpdate) return@OutlinedButton
+                                isCheckingUpdate = true
+                                otaStatusMessage = null
+                                scope.launch {
+                                    val res = TvOtaUpdater.checkForUpdate()
+                                    isCheckingUpdate = false
+                                    res.fold(
+                                        onSuccess = { release ->
+                                            availableUpdate = release
+                                            otaStatusMessage = if (release != null) {
+                                                "Доступна версія v${release.versionName}"
+                                            } else {
+                                                "Встановлено останню версію (${BuildConfig.APP_VERSION_NAME})"
+                                            }
+                                        },
+                                        onFailure = { err ->
+                                            otaStatusMessage = err.message ?: "Не вдалося перевірити оновлення"
+                                        }
+                                    )
+                                }
+                            },
+                            enabled = !isCheckingUpdate,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                width = if (updateFocused) 2.5.dp else 1.dp,
+                                color = if (updateFocused) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .onFocusChanged { updateFocused = it.isFocused }
+                        ) {
+                            if (isCheckingUpdate) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Перевірити оновлення",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
 
                     if (!canDrawOverlays) {

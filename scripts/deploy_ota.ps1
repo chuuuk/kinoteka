@@ -53,9 +53,11 @@ if ([string]::IsNullOrWhiteSpace($GitHubUser) -or [string]::IsNullOrWhiteSpace($
 
 $TagName = "v$VersionName"
 $DirectApkUrl = "https://github.com/$GitHubUser/$ReleasesRepo/releases/download/$TagName/$ApkFileName"
+$TvApkFileName = "kinoteka-tv-$VersionName.apk"
+$DirectTvApkUrl = "https://github.com/$GitHubUser/$ReleasesRepo/releases/download/$TagName/$TvApkFileName"
 
 if ([string]::IsNullOrWhiteSpace($Changelog)) {
-    $Changelog = "## ✨ Нове у v1.2.8`n• Відновлено права доступу до shared_lists у Firestore (виправлено PERMISSION_DENIED), додано бейджі «Спільне» на спільних вкладках і картках фільмів та діалог-попередження перед видаленням зі спільного списку.`n• Покращено верстку детальної картки фільму: 2 однорядкові лінії метаданих без висячих крапок, компактні горизонтальні ШІ вайб-теги на всю ширину під постером та окрема кнопка «Бажане» в 1 дотик у верхній панелі.`n• Перенесено прийом команд Android TV у постійний фоновий сервіс (TvListenerService + BootReceiver) із кнопкою «Вимкнути оптимізацію батареї» у kinoteka-tv-1.2.8.apk.`n• Додано автоматичний пошук прямого посилання перед відправкою на TV («Пошук посилання...») для відкриття сторінки фільму безпосередньо в CloudStream."
+    $Changelog = "## ✨ Нове у v1.2.8`n• Відновлено права доступу до shared_lists у Firestore (виправлено PERMISSION_DENIED), додано бейджі «Спільне» на спільних вкладках і картках фільмів та діалог-попередження перед видаленням зі спільного списку.`n• Покращено верстку детальної картки фільму: 2 однорядкові лінії метаданих без висячих крапок, компактні горизонтальні ШІ вайб-теги на всю ширину під постером та окрема кнопка «Бажане» в 1 дотик у верхній панелі.`n• Перенесено прийом команд Android TV у постійний фоновий сервіс (TvListenerService + BootReceiver) із кнопкою «Вимкнути оптимізацію батареї» та вбудованим OTA-оновленням у kinoteka-tv-1.2.8.apk.`n• Додано автоматичний пошук прямого посилання перед відправкою на TV («Пошук посилання...») для відкриття сторінки фільму безпосередньо в CloudStream."
 }
 
 # 3. Prepare hosting/public (strictly JSON-only, never .apk to remain Spark-plan compatible)
@@ -70,6 +72,7 @@ $VersionJsonObj = [ordered]@{
     versionCode = $VersionCode
     versionName = $VersionName
     apkUrl      = $DirectApkUrl
+    tvApkUrl    = $DirectTvApkUrl
     changelog   = $Changelog
 }
 $VersionJsonPath = Join-Path $PublicDir "version.json"
@@ -79,6 +82,7 @@ $VersionJsonText = $VersionJsonObj | ConvertTo-Json -Depth 4
 Write-Host "Prepared OTA metadata in $PublicDir :"
 Write-Host "  - version.json (versionCode=$VersionCode, versionName=$VersionName)"
 Write-Host "  - apkUrl=$DirectApkUrl"
+Write-Host "  - tvApkUrl=$DirectTvApkUrl"
 Write-Host "  - local APK: $SourceApk ($ApkSize bytes)"
 
 if ($PrepareOnly) {
