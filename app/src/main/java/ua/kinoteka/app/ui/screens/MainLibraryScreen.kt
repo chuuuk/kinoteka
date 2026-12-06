@@ -195,6 +195,7 @@ import ua.kinoteka.app.ui.components.ListFastScrollBar
 import ua.kinoteka.app.ui.components.PosterImage
 import ua.kinoteka.app.ui.components.ReorderableTabRow
 import ua.kinoteka.app.ui.components.ScrollToTopButton
+import ua.kinoteka.app.ui.components.SharedBadgeChip
 import ua.kinoteka.app.ui.components.TabDeleteConfirmDialog
 import ua.kinoteka.app.ui.components.WhereToWatchBottomSheet
 import ua.kinoteka.app.ui.theme.ImdbGold
@@ -226,6 +227,7 @@ fun MainLibraryScreen(
     val filterState by viewModel.filterState.collectAsState()
     val facets by viewModel.libraryFacets.collectAsState()
     val allFilms by viewModel.allFilms.collectAsState()
+    val authState by viewModel.authState.collectAsState()
     val isSyncing by viewModel.isSyncing.collectAsState()
     val films by viewModel.filteredFilms.collectAsState()
     val customLists by viewModel.orderedCustomLists.collectAsState()
@@ -1394,6 +1396,27 @@ fun MainLibraryScreen(
                 }
             }
 
+            // Shared List Header indicator («Спільне» badge) when viewing a shared tab
+            val selectedTabObj = remember(tabs, selectedTabId) { tabs.firstOrNull { it.id == selectedTabId } }
+            AnimatedVisibility(visible = selectedTabObj?.isShared == true && !isEditMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SharedBadgeChip()
+                    Text(
+                        text = "Спільний список · зміни бачать усі учасники",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
             // Subtle «Оновити список» bar inside custom/shared lists when >=1 item is watched
             AnimatedVisibility(visible = isCustomTab && watchedInCurrentCustomTab > 0) {
                 Row(
@@ -2526,10 +2549,18 @@ fun MainLibraryScreen(
         val previewFilm = films.getOrNull(previewIndex)
         if (previewFilm != null) {
             val snapshotIds = remember(films) { films.map { it.id } }
+            val sharedListNames = remember(customLists) {
+                customLists.filter { it.isShared }.map { it.name }.toSet()
+            }
+            val currentUid = authState.uid.orEmpty()
+            val previewIsShared = !previewFilm.isPersonal ||
+                previewFilm.customLists.any { it in sharedListNames } ||
+                (previewFilm.addedByUid.isNotBlank() && currentUid.isNotBlank() && previewFilm.addedByUid != currentUid)
             FilmQuickPreviewSheet(
                 film = previewFilm,
                 customLists = customLists.map { it.name },
                 otherUsers = otherUsers,
+                isSharedFilm = previewIsShared,
                 onDismiss = { quickPreviewFilmId = null },
                 onToggleWatched = { handleToggleWatched(previewFilm) },
                 onToggleCustomList = { listName ->
@@ -2560,17 +2591,15 @@ fun MainLibraryScreen(
                 } else null,
                 onOpenOnTv = if (prefs.isTvSyncEnabled && prefs.pairedTvDeviceId.isNotBlank()) {
                     {
-                        scope.launch {
-                            val res = viewModel.sendFilmToTv(previewFilm)
-                            res.fold(
-                                onSuccess = {
-                                    activeBanner = ActionBannerModel.Info("Відправлено на TV: ${previewFilm.titleUk}")
-                                },
-                                onFailure = { err ->
-                                    activeBanner = ActionBannerModel.Info(err.message ?: "Помилка відправки на TV")
-                                }
-                            )
-                        }
+                        val res = viewModel.sendFilmToTv(previewFilm)
+                        res.fold(
+                            onSuccess = {
+                                activeBanner = ActionBannerModel.Info("Відправлено на TV: ${previewFilm.titleUk}")
+                            },
+                            onFailure = { err ->
+                                activeBanner = ActionBannerModel.Info(err.message ?: "Помилка відправки на TV")
+                            }
+                        )
                     }
                 } else null,
                 onEvaluateTaste = if (watchedCount >= 15 && hasGeminiKey) {

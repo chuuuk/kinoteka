@@ -1,8 +1,10 @@
 package com.kinoteka.tv
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -11,6 +13,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +26,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Refresh
@@ -61,8 +66,9 @@ class TvMainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        bridgeManager = TvBridgeManager(applicationContext)
-        bridgeManager.start()
+        bridgeManager = TvBridgeManager.getInstance(applicationContext)
+        // Start persistent foreground listener service so commands work even after returning to TV launcher
+        TvListenerService.start(this)
 
         setContent {
             val tvColors = darkColorScheme(
@@ -87,13 +93,14 @@ class TvMainActivity : ComponentActivity() {
             }
         }
     }
-
-    override fun onDestroy() {
-        bridgeManager.stop()
-        super.onDestroy()
-    }
 }
 
+private fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+    return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(true)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TvBridgeScreen(bridgeManager: TvBridgeManager) {
     val state by bridgeManager.state.collectAsState()
@@ -101,13 +108,17 @@ private fun TvBridgeScreen(bridgeManager: TvBridgeManager) {
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var ignoringBattery by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
     var refreshFocused by remember { mutableStateOf(false) }
     var overlayFocused by remember { mutableStateOf(false) }
+    var batteryFocused by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 canDrawOverlays = Settings.canDrawOverlays(context)
+                ignoringBattery = isIgnoringBatteryOptimizations(context)
+                TvListenerService.start(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -118,7 +129,7 @@ private fun TvBridgeScreen(bridgeManager: TvBridgeManager) {
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .padding(horizontal = 48.dp, vertical = 32.dp),
+            .padding(horizontal = 48.dp, vertical = 28.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -127,12 +138,12 @@ private fun TvBridgeScreen(bridgeManager: TvBridgeManager) {
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             tonalElevation = 0.dp,
             shadowElevation = 0.dp,
-            modifier = Modifier.widthIn(min = 420.dp, max = 640.dp)
+            modifier = Modifier.widthIn(min = 420.dp, max = 720.dp)
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 36.dp, vertical = 28.dp),
+                modifier = Modifier.padding(horizontal = 36.dp, vertical = 26.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -258,9 +269,9 @@ private fun TvBridgeScreen(bridgeManager: TvBridgeManager) {
                 }
 
                 // D-pad navigable actions
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedButton(
                         onClick = { bridgeManager.regenerateCode() },
@@ -326,8 +337,46 @@ private fun TvBridgeScreen(bridgeManager: TvBridgeManager) {
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = "Надати дозвіл поверх вікон",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+
+                    if (!ignoringBattery) {
+                        Button(
+                            onClick = {
+                                val directIntent = Intent(
+                                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    Uri.parse("package:${context.packageName}")
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                val started = runCatching { context.startActivity(directIntent) }.isSuccess
+                                if (!started) {
+                                    val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    runCatching { context.startActivity(fallback) }
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            border = if (batteryFocused) {
+                                BorderStroke(2.5.dp, Color.White)
+                            } else null,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            ),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .onFocusChanged { batteryFocused = it.isFocused }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.BatteryChargingFull,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Вимкнути оптимізацію батареї",
+                                style = MaterialTheme.typography.labelLarge
                             )
                         }
                     }

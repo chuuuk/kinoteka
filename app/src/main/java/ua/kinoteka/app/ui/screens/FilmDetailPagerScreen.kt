@@ -37,6 +37,8 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
@@ -93,6 +95,7 @@ import ua.kinoteka.app.data.model.TmdbCollectionDetails
 import ua.kinoteka.app.data.model.TmdbSearchResult
 import ua.kinoteka.app.data.remote.StreamingSearchResult
 import ua.kinoteka.app.ui.components.ActionBannerModel
+import ua.kinoteka.app.ui.components.FavoriteFlameAccent
 import ua.kinoteka.app.ui.components.FavoriteFlameButton
 import ua.kinoteka.app.ui.components.FilmListsBottomSheet
 import ua.kinoteka.app.ui.components.FullscreenPosterViewer
@@ -100,6 +103,7 @@ import ua.kinoteka.app.ui.components.GenreTagChip
 import ua.kinoteka.app.ui.components.ImdbRatingInline
 import ua.kinoteka.app.ui.components.KinotekaActionBannerHost
 import ua.kinoteka.app.ui.components.PosterImage
+import ua.kinoteka.app.ui.components.SharedBadgeChip
 import ua.kinoteka.app.ui.components.TasteCheckCapsuleButton
 import ua.kinoteka.app.ui.components.TasteEvaluationDialog
 import ua.kinoteka.app.ui.components.WhereToWatchBottomSheet
@@ -117,6 +121,7 @@ fun FilmDetailPagerScreen(
     onOpenOtherFilm: (tmdbId: Int, mediaType: String) -> Unit = { _, _ -> }
 ) {
     val allFilms by viewModel.allFilms.collectAsState()
+    val authState by viewModel.authState.collectAsState()
     val prefs by viewModel.preferences.collectAsState()
     val transientFilm by viewModel.transientFilm.collectAsState()
     val customLists by viewModel.customLists.collectAsState()
@@ -130,6 +135,11 @@ fun FilmDetailPagerScreen(
     var activeBanner by remember { mutableStateOf<ActionBannerModel?>(null) }
     var listsSheetFilmId by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val topBarHaptics = LocalHapticFeedback.current
+    val sharedListNames = remember(customLists) {
+        customLists.filter { it.isShared }.map { it.name }.toSet()
+    }
+    val currentUid = authState.uid.orEmpty()
 
     val filmsById = remember(allFilms) { allFilms.associateBy { it.id } }
     val activeEntries = remember(filmIdsSnapshot, filmsById, transientFilm) {
@@ -155,6 +165,7 @@ fun FilmDetailPagerScreen(
         initialPage = safeInitial,
         pageCount = { activeEntries.size }
     )
+    val currentEntry = activeEntries.getOrNull(pagerState.currentPage)
 
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
@@ -178,6 +189,35 @@ fun FilmDetailPagerScreen(
                         )
                     }
                 },
+                actions = {
+                    if (currentEntry != null && currentEntry.second) {
+                        val currentFilm = currentEntry.first
+                        IconButton(
+                            onClick = {
+                                topBarHaptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.toggleFavorite(currentFilm.id)
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (currentFilm.isFavorite) {
+                                    Icons.Rounded.Favorite
+                                } else {
+                                    Icons.Rounded.FavoriteBorder
+                                },
+                                contentDescription = if (currentFilm.isFavorite) {
+                                    "Прибрати з Бажаного"
+                                } else {
+                                    "Додати в Бажане"
+                                },
+                                tint = if (currentFilm.isFavorite) {
+                                    FavoriteFlameAccent
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
                 )
@@ -194,6 +234,9 @@ fun FilmDetailPagerScreen(
             val collectionId = film.collectionId
             val resolvedAuthorName = usersByUid[film.addedByUid]?.label?.takeIf { it.isNotBlank() }
                 ?: film.addedBy
+            val isSharedFilm = !film.isPersonal ||
+                film.customLists.any { it in sharedListNames } ||
+                (film.addedByUid.isNotBlank() && currentUid.isNotBlank() && film.addedByUid != currentUid)
             LaunchedEffect(collectionId) {
                 if (collectionId != null) {
                     viewModel.loadCollectionDetails(collectionId)
@@ -208,6 +251,7 @@ fun FilmDetailPagerScreen(
                 film = film,
                 resolvedAuthorName = resolvedAuthorName,
                 isInLibrary = isInLibrary,
+                isSharedFilm = isSharedFilm,
                 availableCustomLists = customLists.map { it.name },
                 otherUsers = otherUsers,
                 hasGeminiKey = hasGeminiKey,
@@ -281,17 +325,15 @@ fun FilmDetailPagerScreen(
                     viewModel.searchStreamingLinks(uk, orig, yr)
                 },
                 onOpenOnTv = { directUrl ->
-                    scope.launch {
-                        val res = viewModel.sendFilmToTv(film, directUrl)
-                        res.fold(
-                            onSuccess = {
-                                activeBanner = ActionBannerModel.Info("Відправлено на TV: ${film.titleUk}")
-                            },
-                            onFailure = { err ->
-                                activeBanner = ActionBannerModel.Info(err.message ?: "Помилка відправки на TV")
-                            }
-                        )
-                    }
+                    val res = viewModel.sendFilmToTv(film, directUrl)
+                    res.fold(
+                        onSuccess = {
+                            activeBanner = ActionBannerModel.Info("Відправлено на TV: ${film.titleUk}")
+                        },
+                        onFailure = { err ->
+                            activeBanner = ActionBannerModel.Info(err.message ?: "Помилка відправки на TV")
+                        }
+                    )
                 },
                 onEvaluateTaste = { viewModel.evaluateTasteForFilm(film) },
                 onDelete = { viewModel.deleteFilm(film) }
@@ -340,6 +382,7 @@ private fun FilmDetailPage(
     film: FilmEntity,
     resolvedAuthorName: String,
     isInLibrary: Boolean,
+    isSharedFilm: Boolean,
     availableCustomLists: List<String>,
     otherUsers: List<AppUser>,
     hasGeminiKey: Boolean,
@@ -363,7 +406,7 @@ private fun FilmDetailPage(
     showWhereToWatchButton: Boolean,
     isTvReady: Boolean,
     onSearchStreaming: suspend (titleUk: String, originalTitle: String?, year: Int?) -> List<StreamingSearchResult>,
-    onOpenOnTv: (directUrl: String?) -> Unit,
+    onOpenOnTv: suspend (directUrl: String?) -> Unit,
     onEvaluateTaste: suspend () -> Result<TasteEvaluationResult>,
     onDelete: () -> Unit
 ) {
@@ -382,6 +425,7 @@ private fun FilmDetailPage(
     var isTranslating by remember(film.id) { mutableStateOf(false) }
     var showFullscreenPoster by remember(film.id) { mutableStateOf(false) }
     var showWhereToWatch by remember(film.id) { mutableStateOf(false) }
+    var isSendingToTv by remember(film.id) { mutableStateOf(false) }
     var showTasteDialog by remember(film.id) { mutableStateOf(false) }
 
     val listsModified = draftLists != film.customLists.toSet()
@@ -422,25 +466,12 @@ private fun FilmDetailPage(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    if (isInLibrary) {
-                        FavoriteFlameButton(
-                            isFavorite = film.isFavorite,
-                            onToggle = onToggleFavorite
-                        )
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text(
-                        text = film.titleUk,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                Text(
+                    text = film.titleUk,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
 
                 if (film.originalTitle.isNotBlank() &&
                     !film.originalTitle.equals(film.titleUk, ignoreCase = true)
@@ -448,11 +479,13 @@ private fun FilmDetailPage(
                     Text(
                         text = film.originalTitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                // Metadata: ★ IMDb · Year · Country · Runtime/Seasons
+                // Line 1: ★ <imdb> IMDb · <year> (single-line, zero dangling separator)
                 val ratingStr = Formatters.formatImdbRating(film.displayRating)
                 val durationText = if (film.mediaType == "tv") {
                     Formatters.formatSeasons(film.seasonsCount) ?: Formatters.formatRuntime(film.runtimeMinutes)
@@ -463,36 +496,56 @@ private fun FilmDetailPage(
                     .map { Formatters.localizeCountry(it) }
                     .filter { it.isNotBlank() }
                     .distinct()
-                val metaTail = listOfNotNull(
-                    film.year?.toString(),
-                    localizedCountries.take(2).joinToString(", ").takeIf { it.isNotBlank() },
-                    durationText
-                )
+                val countriesText = localizedCountries.take(2).joinToString(", ").takeIf { it.isNotBlank() }
+                val line2Text = listOfNotNull(countriesText, durationText).joinToString(" · ")
 
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    if (ratingStr != null) {
-                        ImdbRatingInline(ratingText = ratingStr, labelSuffix = "IMDb")
-                    }
-                    metaTail.forEachIndexed { idx, part ->
-                        if (ratingStr != null || idx > 0) {
+                if (ratingStr != null || film.year != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (ratingStr != null) {
+                            ImdbRatingInline(ratingText = ratingStr, labelSuffix = "IMDb")
+                        }
+                        if (ratingStr != null && film.year != null) {
                             Text(
                                 text = "·",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
-                        Text(
-                            text = part,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        if (film.year != null) {
+                            Text(
+                                text = film.year.toString(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 
-                if (film.genres.isNotEmpty() || film.vibeTags.isNotEmpty()) {
+                // Line 2: <country> · <duration> (single-line with ellipsis, zero dangling separator)
+                if (line2Text.isNotBlank()) {
+                    Text(
+                        text = line2Text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (isSharedFilm) {
+                    SharedBadgeChip()
+                }
+
+                if (film.genres.isNotEmpty()) {
                     Spacer(Modifier.height(2.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -504,36 +557,51 @@ private fun FilmDetailPage(
                                 onClick = { onGenreClick(genre) }
                             )
                         }
-                        film.vibeTags.forEach { vibeTag ->
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
-                                ),
-                                tonalElevation = 0.dp,
-                                shadowElevation = 0.dp
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = vibeTag,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                }
-                            }
+                    }
+                }
+            }
+        }
+
+        // Compact Full-Width Horizontal Vibe Tags directly below poster/header block
+        if (film.vibeTags.isNotEmpty()) {
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                film.vibeTags.forEach { vibeTag ->
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                        ),
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = vibeTag,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -860,6 +928,7 @@ private fun FilmDetailPage(
             ) {
                 OutlinedButton(
                     onClick = { showWhereToWatch = true },
+                    enabled = !isSendingToTv,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
@@ -883,23 +952,40 @@ private fun FilmDetailPage(
                 }
                 OutlinedButton(
                     onClick = {
+                        if (isSendingToTv) return@OutlinedButton
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onOpenOnTv(null)
+                        isSendingToTv = true
+                        scope.launch {
+                            try {
+                                onOpenOnTv(null)
+                            } finally {
+                                isSendingToTv = false
+                            }
+                        }
                     },
+                    enabled = !isSendingToTv,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tv,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(17.dp)
-                    )
+                    if (isSendingToTv) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Tv,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        text = "Відкрити на TV",
+                        text = if (isSendingToTv) "Пошук посилання..." else "Відкрити на TV",
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
@@ -933,24 +1019,41 @@ private fun FilmDetailPage(
         } else if (isTvReady) {
             OutlinedButton(
                 onClick = {
+                    if (isSendingToTv) return@OutlinedButton
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onOpenOnTv(null)
+                    isSendingToTv = true
+                    scope.launch {
+                        try {
+                            onOpenOnTv(null)
+                        } finally {
+                            isSendingToTv = false
+                        }
+                    }
                 },
+                enabled = !isSendingToTv,
                 shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Tv,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
-                )
+                if (isSendingToTv) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Tv,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "Відкрити на TV",
+                    text = if (isSendingToTv) "Пошук посилання..." else "Відкрити на TV",
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Medium
                 )
@@ -1232,7 +1335,7 @@ private fun FilmDetailPage(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Spacer(Modifier.height(12.dp))
 
-            // 5. Footer: Додав: [DisplayName] · [DD.MM.YYYY] + Delete button
+            // 5. Footer: Додав: [DisplayName] · [DD.MM.YYYY] + «Спільне» badge + Delete button
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1240,12 +1343,20 @@ private fun FilmDetailPage(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Додав: $resolvedAuthorName · ${Formatters.formatDate(film.addedAt)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
-                )
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Додав: $resolvedAuthorName · ${Formatters.formatDate(film.addedAt)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (isSharedFilm) {
+                        SharedBadgeChip()
+                    }
+                }
                 TextButton(onClick = { showDeleteConfirm = true }) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
@@ -1394,7 +1505,13 @@ private fun FilmDetailPage(
         WhereToWatchBottomSheet(
             film = film,
             onSearch = onSearchStreaming,
-            onOpenOnTv = if (isTvReady) onOpenOnTv else null,
+            onOpenOnTv = if (isTvReady) {
+                { directUrl ->
+                    scope.launch {
+                        onOpenOnTv(directUrl)
+                    }
+                }
+            } else null,
             onDismiss = { showWhereToWatch = false }
         )
     }
@@ -1404,9 +1521,17 @@ private fun FilmDetailPage(
             onDismissRequest = { showDeleteConfirm = false },
             shape = RoundedCornerShape(16.dp),
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            title = { Text("Видалити з бібліотеки?") },
+            title = {
+                Text(if (isSharedFilm) "Увага: це спільний список" else "Видалити з бібліотеки?")
+            },
             text = {
-                Text("«${film.titleUk}» буде видалено з вашої Кінотеки.")
+                Text(
+                    if (isSharedFilm) {
+                        "Фільм «${film.titleUk}» знаходиться у спільному списку. Видалення прибере його для всіх учасників."
+                    } else {
+                        "«${film.titleUk}» буде видалено з вашої Кінотеки."
+                    }
+                )
             },
             confirmButton = {
                 TextButton(

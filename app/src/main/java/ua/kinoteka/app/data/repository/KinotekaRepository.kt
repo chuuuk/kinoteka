@@ -1773,7 +1773,15 @@ class KinotekaRepository(
             return Result.failure(IllegalStateException("Телевізор не підключено"))
         }
         val cacheKey = "${film.titleUk.trim().lowercase()}_${film.year ?: 0}"
-        val effectiveUrl = directUrl?.trim()?.takeIf { it.isNotBlank() } ?: cachedDirectStreamUrls[cacheKey]
+        var effectiveUrl = directUrl?.trim()?.takeIf { it.isNotBlank() } ?: cachedDirectStreamUrls[cacheKey]
+        if (effectiveUrl == null) {
+            AppLogger.info(LogSource.FIREBASE, "Автопошук прямого посилання перед відправкою на TV: «${film.titleUk}»")
+            val results = runCatching {
+                searchStreamingLinks(film.titleUk, film.originalTitle, film.year)
+            }.getOrDefault(emptyList())
+            effectiveUrl = results.firstOrNull { it.isDirectLink }?.url
+                ?: cachedDirectStreamUrls[cacheKey]
+        }
         return firebaseManager.sendTvLaunchCommand(
             tvDeviceId = prefs.pairedTvDeviceId,
             title = film.titleUk,

@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Share
@@ -59,6 +60,7 @@ import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -630,6 +632,39 @@ fun FilmShelfCard(
     }
 }
 
+@Composable
+fun SharedBadgeChip(modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Group,
+                contentDescription = "Спільне",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(13.dp)
+            )
+            Text(
+                text = "Спільне",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FilmQuickPreviewSheet(
@@ -643,9 +678,10 @@ fun FilmQuickPreviewSheet(
     otherUsers: List<AppUser> = emptyList(),
     onSendInAppRecommendation: ((AppUser) -> Unit)? = null,
     onWhereToWatch: (() -> Unit)? = null,
-    onOpenOnTv: (() -> Unit)? = null,
+    onOpenOnTv: (suspend () -> Unit)? = null,
     onEvaluateTaste: (suspend () -> Result<TasteEvaluationResult>)? = null,
-    onDeleteFromLibrary: (() -> Unit)? = null
+    onDeleteFromLibrary: (() -> Unit)? = null,
+    isSharedFilm: Boolean = false
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
@@ -653,6 +689,8 @@ fun FilmQuickPreviewSheet(
     val haptics = LocalHapticFeedback.current
     val swipeUpThresholdPx = with(LocalDensity.current) { 40.dp.toPx() }
     var isClosingForNavigation by remember { mutableStateOf(false) }
+    var isSendingToTv by remember(film.id) { mutableStateOf(false) }
+    var showSharedDeleteConfirm by remember(film.id) { mutableStateOf(false) }
     var showShareMenu by remember { mutableStateOf(false) }
     var showUserPickerDialog by remember { mutableStateOf(false) }
     var showFullscreenPoster by remember { mutableStateOf(false) }
@@ -865,6 +903,9 @@ fun FilmQuickPreviewSheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        if (isSharedFilm) {
+                            SharedBadgeChip()
+                        }
                     }
 
                     // Clickable Genre Chips -> closes sheet and opens GenreScreen
@@ -1043,6 +1084,7 @@ fun FilmQuickPreviewSheet(
                 ) {
                     OutlinedButton(
                         onClick = { dismissAndThen(onWhereToWatch) },
+                        enabled = !isSendingToTv,
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
@@ -1066,23 +1108,41 @@ fun FilmQuickPreviewSheet(
                     }
                     OutlinedButton(
                         onClick = {
+                            if (isSendingToTv) return@OutlinedButton
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            dismissAndThen(onOpenOnTv)
+                            isSendingToTv = true
+                            scope.launch {
+                                try {
+                                    onOpenOnTv()
+                                } finally {
+                                    isSendingToTv = false
+                                }
+                                dismissAndThen {}
+                            }
                         },
+                        enabled = !isSendingToTv,
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tv,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(17.dp)
-                        )
+                        if (isSendingToTv) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(15.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Tv,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                         Spacer(Modifier.width(5.dp))
                         Text(
-                            text = "Відкрити на TV",
+                            text = if (isSendingToTv) "Пошук посилання..." else "Відкрити на TV",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
@@ -1117,23 +1177,41 @@ fun FilmQuickPreviewSheet(
             } else if (onOpenOnTv != null) {
                 OutlinedButton(
                     onClick = {
+                        if (isSendingToTv) return@OutlinedButton
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        dismissAndThen(onOpenOnTv)
+                        isSendingToTv = true
+                        scope.launch {
+                            try {
+                                onOpenOnTv()
+                            } finally {
+                                isSendingToTv = false
+                            }
+                            dismissAndThen {}
+                        }
                     },
+                    enabled = !isSendingToTv,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tv,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    if (isSendingToTv) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Tv,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "Відкрити на TV",
+                        text = if (isSendingToTv) "Пошук посилання..." else "Відкрити на TV",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
@@ -1157,7 +1235,11 @@ fun FilmQuickPreviewSheet(
                 TextButton(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        dismissAndThen(onDeleteFromLibrary)
+                        if (isSharedFilm) {
+                            showSharedDeleteConfirm = true
+                        } else {
+                            dismissAndThen(onDeleteFromLibrary)
+                        }
                     },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -1179,6 +1261,33 @@ fun FilmQuickPreviewSheet(
                 }
             }
         }
+    }
+
+    if (showSharedDeleteConfirm && onDeleteFromLibrary != null) {
+        AlertDialog(
+            onDismissRequest = { showSharedDeleteConfirm = false },
+            shape = RoundedCornerShape(16.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text("Увага: це спільний список") },
+            text = {
+                Text("Фільм «${film.titleUk}» знаходиться у спільному списку. Видалення прибере його для всіх учасників.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showSharedDeleteConfirm = false
+                        dismissAndThen(onDeleteFromLibrary)
+                    }
+                ) {
+                    Text("Видалити", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSharedDeleteConfirm = false }) {
+                    Text("Скасувати")
+                }
+            }
+        )
     }
 
     if (showFullscreenPoster && !film.posterUrl.isNullOrBlank()) {

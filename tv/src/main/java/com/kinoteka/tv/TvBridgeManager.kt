@@ -36,7 +36,7 @@ data class TvBridgeUiState(
     val errorText: String? = null
 )
 
-class TvBridgeManager(private val appContext: Context) {
+class TvBridgeManager private constructor(private val appContext: Context) {
 
     companion object {
         private const val PREFS_NAME = "kinoteka_tv_prefs"
@@ -49,12 +49,23 @@ class TvBridgeManager(private val appContext: Context) {
         private const val DOC_LATEST_COMMAND = "latest"
         private const val MAX_COMMAND_AGE_MS = 120_000L
         private const val TV_APP_NAME = "kinoteka_tv_bridge"
+
+        @Volatile
+        private var instance: TvBridgeManager? = null
+
+        fun getInstance(context: Context): TvBridgeManager {
+            return instance ?: synchronized(this) {
+                instance ?: TvBridgeManager(context.applicationContext).also { instance = it }
+            }
+        }
     }
 
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    @Volatile
+    private var isStarted: Boolean = false
     private var firestore: FirebaseFirestore? = null
     private var commandListener: ListenerRegistration? = null
     private var deviceListener: ListenerRegistration? = null
@@ -81,10 +92,17 @@ class TvBridgeManager(private val appContext: Context) {
     val state: StateFlow<TvBridgeUiState> = _state.asStateFlow()
 
     fun start() {
+        synchronized(this) {
+            if (isStarted && commandListener != null && deviceListener != null) {
+                return
+            }
+            isStarted = true
+        }
         scope.launch {
             try {
                 val app = initFirebaseApp()
                 if (app == null) {
+                    isStarted = false
                     _state.update {
                         it.copy(
                             errorText = "Конфігурацію Firebase не знайдено. Перезберіть APK з google-services.json."
@@ -115,6 +133,7 @@ class TvBridgeManager(private val appContext: Context) {
                     )
                 }
             } catch (e: Exception) {
+                isStarted = false
                 _state.update {
                     it.copy(
                         isConnected = false,
@@ -159,6 +178,7 @@ class TvBridgeManager(private val appContext: Context) {
     }
 
     fun stop() {
+        isStarted = false
         runCatching { commandListener?.remove() }
         runCatching { deviceListener?.remove() }
         commandListener = null

@@ -1,6 +1,5 @@
 package com.kinoteka.tv
 
-import android.app.SearchManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -29,17 +28,16 @@ object CloudStreamLauncher {
 
     fun launch(context: Context, command: TvLaunchCommand): CloudStreamLaunchOutcome {
         val displayTitle = command.title.trim().ifBlank { command.originalTitle.trim() }
-        val searchQuery = displayTitle.ifBlank { command.originalTitle.trim() }
 
         // 1. Always copy title to Android ClipboardManager as a backup
-        if (searchQuery.isNotBlank()) {
+        if (displayTitle.isNotBlank()) {
             runCatching {
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.setPrimaryClip(ClipData.newPlainText("Кінотека TV", searchQuery))
+                cm?.setPrimaryClip(ClipData.newPlainText("Кінотека TV", displayTitle))
             }
         }
 
-        // 2. If directUrl is present, try opening it directly inside CloudStream
+        // 2. When directUrl is present, launch CloudStream directly via ACTION_VIEW so it opens the movie page
         val directUrl = command.directUrl?.trim().orEmpty()
         if (directUrl.isNotBlank()) {
             try {
@@ -53,42 +51,21 @@ object CloudStreamLauncher {
                     message = "Відкрито у CloudStream: $displayTitle"
                 )
             } catch (_: ActivityNotFoundException) {
-                // Fall through to search intent
-            } catch (_: Exception) {
-                // Fall through to search intent
-            }
-        }
-
-        // 3. Try launching CloudStream search intent
-        if (searchQuery.isNotBlank()) {
-            try {
-                val searchIntent = Intent(Intent.ACTION_SEARCH).apply {
-                    setPackage(CLOUDSTREAM_PACKAGE)
-                    putExtra(SearchManager.QUERY, searchQuery)
-                    putExtra("query", searchQuery)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(searchIntent)
-                return CloudStreamLaunchOutcome(
-                    launched = true,
-                    message = "Пошук у CloudStream: $displayTitle"
-                )
-            } catch (_: ActivityNotFoundException) {
                 // Fall through to app launch fallback
             } catch (_: Exception) {
                 // Fall through to app launch fallback
             }
         }
 
-        // 4. Fallback: launch CloudStream main activity + Toast with copied title
+        // 3. Fallback when directUrl is empty or could not be opened: copy title + clear Toast + open CloudStream
         val launchIntent = context.packageManager.getLaunchIntentForPackage(CLOUDSTREAM_PACKAGE)
         if (launchIntent != null) {
             launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             return try {
                 context.startActivity(launchIntent)
-                val toastText = "Скопійовано: $displayTitle — вставте в пошук CloudStream"
+                val toastText = "Пряме посилання не знайдено — назву скопійовано в буфер"
                 Toast.makeText(context, toastText, Toast.LENGTH_LONG).show()
-                CloudStreamLaunchOutcome(launched = true, message = toastText)
+                CloudStreamLaunchOutcome(launched = true, message = "$toastText ($displayTitle)")
             } catch (_: Exception) {
                 val msg = "Не вдалося відкрити CloudStream. Надайте дозвіл «Поверх інших вікон»."
                 Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
