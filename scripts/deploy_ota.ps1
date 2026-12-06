@@ -70,7 +70,7 @@ if ([string]::IsNullOrWhiteSpace($DirectTvApkUrl)) {
 }
 
 if ([string]::IsNullOrWhiteSpace($Changelog)) {
-    $Changelog = "## ✨ Нове у v1.3.0`n• Спрощено запуск на Android TV через шторку «Де подивитись»: прибрано окрему кнопку «Відкрити на TV» на картці деталей і в швидкому перегляді, відновлено повноширинну кнопку «Де подивитись?», а кожне джерело (UASerials, Eneyida, UAKino, Kinoukr) надсилає прямий URL у CloudStream із галочкою підтвердження та підказкою «Відправлено на TV: <провайдер>».`n• Оновлено Кінотека TV (v1.3.0): прямий запуск українських плагінів CloudStream (com.lagradost.cloudstream3) через ACTION_VIEW із перевіркою queryIntentActivities та резервним відкриттям CloudStream із копіюванням назви.`n• Додано віддалені діагностичні логи Android TV (TvRemoteLogger, 40 останніх подій у Firestore) та кнопку «Логи ТБ» у Налаштування → Джерела → Відкрити на TV із переглядом у реальному часі, оновленням, очищенням і копіюванням."
+    $Changelog = "## ✨ Нове у v1.3.1`n• Виправлено пряме передавання посилань українських плагінів (UASerials, UAKino, Eneyida, Kinoukr) у CloudStream на Android 14 (API 34): прибрано блокування через queryIntentActivities і реалізовано прямий каскад ACTION_VIEW → ACTION_SEND (text/plain) → резервний запуск CloudStream із копіюванням назви.`n• Оновлено <queries> у маніфесті Кінотека TV (com.lagradost.cloudstream3, ACTION_VIEW https, ACTION_SEND text/plain) і додано логування методу доставки ([ACTION_VIEW] / [ACTION_SEND] / [FALLBACK]) у «Логи ТБ»."
 }
 
 # 3. Prepare hosting/public (strictly JSON-only, never .apk to remain Spark-plan compatible)

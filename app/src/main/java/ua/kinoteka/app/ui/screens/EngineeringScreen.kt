@@ -183,7 +183,10 @@ fun EngineeringScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "v1.3.0\n" +
+                    text = "v1.3.1\n" +
+                        "• Виправлено пряме передавання посилань українських плагінів (UASerials, UAKino, Eneyida, Kinoukr) у CloudStream (com.lagradost.cloudstream3) на Android 14 (API 34): прибрано блокуючу попередню перевірку queryIntentActivities (яка відкидала динамічні .cs3 розширення з 0 збігів) і впроваджено каскад прямої доставки ACTION_VIEW → ACTION_SEND (text/plain) → резервний запуск CloudStream із копіюванням назви в буфер.\n" +
+                        "• Оновлено <queries> у маніфесті Кінотека TV (com.lagradost.cloudstream3, ACTION_VIEW https, ACTION_SEND text/plain) та додано точне логування успішного методу доставки ([ACTION_VIEW], [ACTION_SEND] або [FALLBACK]) у віддалені логи ТБ.\n\n" +
+                        "v1.3.0\n" +
                         "• Спрощено запуск на Android TV: прибрано окрему кнопку «Відкрити на TV» на картці деталей і в швидкому перегляді, відновлено чисту кнопку «Де подивитись?» на всю ширину. Запуск на TV тепер працює адресно по кожному джерелу (UASerials, Eneyida, UAKino, Kinoukr) прямо всередині шторки «Де подивитись» із індикацією надсилання, галочкою підтвердження та підказкою «Відправлено на TV: <провайдер>».\n" +
                         "• Оновлено Кінотека TV (v1.3.0): постійний фоновий TvListenerService (START_STICKY + BootReceiver) маршрутизує обране посилання (uakino.best, eneyida.tv, uaserials.my, kinoukr.tv) напряму в українські плагіни CloudStream (com.lagradost.cloudstream3) через ACTION_VIEW із перевіркою queryIntentActivities та резервним запуском CloudStream із копіюванням назви в буфер.\n" +
                         "• Додано віддалені діагностичні логи Android TV (TvRemoteLogger → Firestore tv_devices/{id}/logs/latest, буфер 40 подій: життєвий цикл сервісу, дозвіл поверх вікон, оптимізація батареї, провайдер/URL, кількість збігів CloudStream та помилки) і кнопку «Логи ТБ» поруч із «Відключити» у Налаштування → Джерела → Відкрити на TV із переглядом у реальному часі, оновленням, очищенням і копіюванням.\n\n" +

@@ -5,9 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.widget.Toast
 
 data class TvLaunchCommand(
@@ -23,7 +21,8 @@ data class TvLaunchCommand(
 
 data class CloudStreamLaunchOutcome(
     val launched: Boolean,
-    val message: String
+    val message: String,
+    val method: String = "NONE"
 )
 
 object CloudStreamLauncher {
@@ -38,7 +37,7 @@ object CloudStreamLauncher {
             "Отримано запуск: provider=${providerLabel ?: "—"}, title=«$displayTitle», url=${directUrl.ifBlank { "—" }} (${TvRemoteLogger.systemStatusSummary(context)})"
         )
 
-        // 1. Always copy title to Android ClipboardManager as a fallback backup
+        // 1. Always copy title to Android ClipboardManager as a backup
         if (displayTitle.isNotBlank()) {
             runCatching {
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -48,39 +47,65 @@ object CloudStreamLauncher {
             }
         }
 
-        // 2. Route directUrl straight into CloudStream (CakesTwix/cloudstream-extensions-uk plugins)
+        // 2. Direct delivery chain without pre-filtering via queryIntentActivities
+        // (CakesTwix/cloudstream-extensions-uk plugins are dynamically loaded .cs3 modules)
         if (directUrl.isNotBlank()) {
-            val directIntent = Intent(Intent.ACTION_VIEW, Uri.parse(directUrl)).apply {
-                setPackage(CLOUDSTREAM_PACKAGE)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            val matchCount = queryCloudStreamMatches(context, directIntent)
-            TvRemoteLogger.info("queryIntentActivities($CLOUDSTREAM_PACKAGE) для ${providerLabel ?: "URL"} -> $matchCount збігів")
+            val uri = runCatching { Uri.parse(directUrl) }.getOrNull()
 
-            if (matchCount > 0) {
+            // Attempt 1: Intent.ACTION_VIEW directly into CloudStream
+            if (uri != null) {
                 try {
-                    context.startActivity(directIntent)
+                    val viewIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                        setPackage(CLOUDSTREAM_PACKAGE)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(viewIntent)
                     val successMsg = if (providerLabel != null) {
                         "Відкрито у CloudStream ($providerLabel): $displayTitle"
                     } else {
                         "Відкрито у CloudStream: $displayTitle"
                     }
-                    TvRemoteLogger.info("Прямий запуск CloudStream успішний: $successMsg")
+                    TvRemoteLogger.info("Доставка [ACTION_VIEW] успішна (${providerLabel ?: "URL"}): $directUrl")
                     return CloudStreamLaunchOutcome(
                         launched = true,
-                        message = successMsg
+                        message = successMsg,
+                        method = "ACTION_VIEW"
                     )
                 } catch (e: ActivityNotFoundException) {
-                    TvRemoteLogger.error("ActivityNotFoundException при прямому запуску $directUrl", e)
+                    TvRemoteLogger.warn("Спроба [ACTION_VIEW] не підійшла (ActivityNotFoundException): ${e.message ?: "немає обробника"} — перехід до ACTION_SEND")
                 } catch (e: Exception) {
-                    TvRemoteLogger.error("Помилка прямого запуску CloudStream для $directUrl", e)
+                    TvRemoteLogger.error("Помилка спроби [ACTION_VIEW] для $directUrl — перехід до ACTION_SEND", e)
                 }
-            } else {
-                TvRemoteLogger.warn("CloudStream не має ACTION_VIEW фільтра для $directUrl — запуск fallback")
+            }
+
+            // Attempt 2: Intent.ACTION_SEND text/plain (CloudStream's built-in link-sharing receiver)
+            try {
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, directUrl)
+                    setPackage(CLOUDSTREAM_PACKAGE)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(sendIntent)
+                val successMsg = if (providerLabel != null) {
+                    "Передано у CloudStream ($providerLabel): $displayTitle"
+                } else {
+                    "Передано у CloudStream: $displayTitle"
+                }
+                TvRemoteLogger.info("Доставка [ACTION_SEND] успішна (${providerLabel ?: "URL"}): $directUrl")
+                return CloudStreamLaunchOutcome(
+                    launched = true,
+                    message = successMsg,
+                    method = "ACTION_SEND"
+                )
+            } catch (e: ActivityNotFoundException) {
+                TvRemoteLogger.warn("Спроба [ACTION_SEND] не підійшла (ActivityNotFoundException): ${e.message ?: "немає обробника"} — перехід до FALLBACK")
+            } catch (e: Exception) {
+                TvRemoteLogger.error("Помилка спроби [ACTION_SEND] для $directUrl — перехід до FALLBACK", e)
             }
         }
 
-        // 3. Fallback: launch CloudStream main activity + Toast with copied title
+        // 3. Attempt 3 (Home-screen fallback): launch CloudStream main activity + Toast with copied title
         val launchIntent = context.packageManager.getLaunchIntentForPackage(CLOUDSTREAM_PACKAGE)
         if (launchIntent != null) {
             launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -88,38 +113,31 @@ object CloudStreamLauncher {
                 context.startActivity(launchIntent)
                 val toastText = "Відкрито CloudStream • Назву скопійовано: $displayTitle"
                 Toast.makeText(context, toastText, Toast.LENGTH_LONG).show()
-                TvRemoteLogger.info("Fallback-запуск CloudStream виконано: $toastText")
-                CloudStreamLaunchOutcome(launched = true, message = toastText)
+                TvRemoteLogger.info("Доставка [FALLBACK] виконана: $toastText")
+                CloudStreamLaunchOutcome(
+                    launched = true,
+                    message = toastText,
+                    method = "FALLBACK"
+                )
             } catch (e: Exception) {
-                TvRemoteLogger.error("Помилка fallback-запуску CloudStream", e)
+                TvRemoteLogger.error("Помилка [FALLBACK] запуску CloudStream", e)
                 val msg = "Не вдалося відкрити CloudStream. Надайте дозвіл «Поверх інших вікон»."
                 Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                CloudStreamLaunchOutcome(launched = false, message = msg)
+                CloudStreamLaunchOutcome(
+                    launched = false,
+                    message = msg,
+                    method = "ERROR"
+                )
             }
         }
 
         val notInstalled = "CloudStream не встановлено на цьому TV"
-        TvRemoteLogger.warn(notInstalled)
+        TvRemoteLogger.warn("Доставка неможлива: $notInstalled")
         Toast.makeText(context, notInstalled, Toast.LENGTH_LONG).show()
-        return CloudStreamLaunchOutcome(launched = false, message = notInstalled)
-    }
-
-    @Suppress("DEPRECATION")
-    private fun queryCloudStreamMatches(context: Context, intent: Intent): Int {
-        return runCatching {
-            val pm = context.packageManager
-            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.queryIntentActivities(
-                    intent,
-                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
-                )
-            } else {
-                pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
-            }
-            resolved.size
-        }.getOrElse { err ->
-            TvRemoteLogger.error("queryIntentActivities помилка", err)
-            0
-        }
+        return CloudStreamLaunchOutcome(
+            launched = false,
+            message = notInstalled,
+            method = "NOT_INSTALLED"
+        )
     }
 }
