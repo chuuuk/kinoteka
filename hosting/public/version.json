@@ -1,7 +1,7 @@
 {
-    "versionCode":  44,
-    "versionName":  "1.3.3",
-    "apkUrl":  "https://github.com/chuuuk/kinoteka/releases/download/v1.3.3/kinoteka-1.3.3.apk",
+    "versionCode":  45,
+    "versionName":  "1.3.4",
+    "apkUrl":  "https://github.com/chuuuk/kinoteka/releases/download/v1.3.4/kinoteka-1.3.4.apk",
     "tvApkUrl":  "https://github.com/chuuuk/kinoteka/releases/download/v1.3.3/kinoteka-tv-1.3.3.apk",
-    "changelog":  "## ✨ Нове у v1.3.3\n• Виправлено миттєве вимикання перемикача «Автопошук у CloudStream» на Android 14 TV: оновлено accessibility_service_config.xml, маніфест і захищено всі методи життєвого циклу CloudStreamAutoSearchService блоками try/catch із логуванням у «Логи ТБ».\n• Виправлено самозбіг бейджа «Спільне»: суворе виключення поточного акаунта за UID, email та іменем користувача (лише зовнішні акаунти в поповері, без спрацювання лише за addedBy).\n• Додано автозакриття поповера «Спільне» при прокрутці або свайпі сторінки на екрані деталей."
+    "changelog":  "## ✨ Нове у v1.3.4\n• Додано нативний анімований спліш-екран на Jetpack Compose (~1,85 с) із безшовним переходом від системного Android 12+ splash (поява «К» → виїзд «Кінотека» → експоненційний зум у синій #1E6BE6 → м\u0027яке розчинення, пропуск дотиком).\n• Перероблено анімації поповера «Сповіщення» через MutableTransitionState у кореневому оверлеї: плавне пружинне відкриття (~240 мс) і закриття (~170 мс) від кнопки дзвіночка, анімований контейнер/іконка дзвіночка з bounce-ефектом та плавне оновлення списку через Modifier.animateItem()."
 }

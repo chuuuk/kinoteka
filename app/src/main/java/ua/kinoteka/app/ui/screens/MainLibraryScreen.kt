@@ -5,7 +5,10 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -77,6 +80,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -525,18 +529,11 @@ fun MainLibraryScreen(
     }
 
     var notificationsPopupOpen by remember { mutableStateOf(false) }
-    var notificationsPopupMounted by remember { mutableStateOf(false) }
+    val notificationsTransitionState = remember { MutableTransitionState(false) }.apply {
+        targetState = notificationsPopupOpen
+    }
     var activeNotifMenuId by remember { mutableStateOf<String?>(null) }
     var newlyThankedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-
-    LaunchedEffect(notificationsPopupOpen) {
-        if (notificationsPopupOpen) {
-            notificationsPopupMounted = true
-        } else if (notificationsPopupMounted) {
-            delay(200L)
-            notificationsPopupMounted = false
-        }
-    }
 
     fun closeNotificationsPopover() {
         activeNotifMenuId = null
@@ -894,19 +891,67 @@ fun MainLibraryScreen(
                                     val topBarActionTint = MaterialTheme.colorScheme.onSurfaceVariant
 
                                     // Notifications Bell directly to the LEFT of View Mode toggle
+                                    val bellBounce = remember { Animatable(1f) }
+                                    val bellContainerColor by animateColorAsState(
+                                        targetValue = if (notificationsPopupOpen) {
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                        } else {
+                                            Color.Transparent
+                                        },
+                                        animationSpec = tween(180, easing = FastOutSlowInEasing),
+                                        label = "bellContainerColor"
+                                    )
+                                    val bellIconTint by animateColorAsState(
+                                        targetValue = if (notificationsPopupOpen) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            topBarActionTint
+                                        },
+                                        animationSpec = tween(180, easing = FastOutSlowInEasing),
+                                        label = "bellIconTint"
+                                    )
                                     IconButton(
                                         onClick = {
                                             focusManager.clearFocus()
                                             keyboardController?.hide()
                                             notificationsPopupOpen = !notificationsPopupOpen
-                                        }
+                                            scope.launch {
+                                                bellBounce.snapTo(0.92f)
+                                                bellBounce.animateTo(
+                                                    targetValue = 1f,
+                                                    animationSpec = spring(
+                                                        dampingRatio = 0.55f,
+                                                        stiffness = 500f
+                                                    )
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .graphicsLayer {
+                                                scaleX = bellBounce.value
+                                                scaleY = bellBounce.value
+                                            }
+                                            .clip(CircleShape)
+                                            .background(bellContainerColor)
                                     ) {
                                         Box {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Notifications,
-                                                contentDescription = "Сповіщення",
-                                                tint = topBarActionTint
-                                            )
+                                            AnimatedContent(
+                                                targetState = notificationsPopupOpen,
+                                                transitionSpec = {
+                                                    fadeIn(tween(150)) togetherWith fadeOut(tween(120))
+                                                },
+                                                label = "bellIconCrossfade"
+                                            ) { isOpen ->
+                                                Icon(
+                                                    imageVector = if (isOpen) {
+                                                        Icons.Rounded.Notifications
+                                                    } else {
+                                                        Icons.Outlined.Notifications
+                                                    },
+                                                    contentDescription = "Сповіщення",
+                                                    tint = bellIconTint
+                                                )
+                                            }
                                             if (unreadCount > 0) {
                                                 Box(
                                                     modifier = Modifier
@@ -2153,8 +2198,9 @@ fun MainLibraryScreen(
         modifier = Modifier.align(Alignment.BottomCenter)
     )
 
-    // Cleanly anchored top-right Notifications Popover rendered directly in root overlay (zero PopupWindow rectangular shadow/background artifact)
-    if (notificationsPopupMounted) {
+    // Cleanly anchored top-right Notifications Popover rendered directly in root overlay
+    // Driven by MutableTransitionState so both enter (~240ms spring) and exit (~170ms) animate cleanly on frame 1
+    if (notificationsTransitionState.currentState || notificationsTransitionState.targetState) {
         val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
         val maxPopoverWidth = (screenWidthDp - 32.dp).coerceAtMost(332.dp).coerceAtLeast(260.dp)
         BackHandler(enabled = notificationsPopupOpen) {
@@ -2175,18 +2221,30 @@ fun MainLibraryScreen(
                 .statusBarsPadding()
                 .padding(start = 16.dp, end = 16.dp, top = 58.dp, bottom = 14.dp)
         ) {
-            androidx.compose.animation.AnimatedVisibility(
-                visible = notificationsPopupOpen,
-                enter = scaleIn(
-                    initialScale = 0.92f,
-                    transformOrigin = TransformOrigin(0.85f, 0f),
-                    animationSpec = tween(220, easing = FastOutSlowInEasing)
-                ) + fadeIn(tween(180, easing = FastOutSlowInEasing)),
-                exit = scaleOut(
-                    targetScale = 0.92f,
-                    transformOrigin = TransformOrigin(0.85f, 0f),
+            AnimatedVisibility(
+                visibleState = notificationsTransitionState,
+                enter = fadeIn(
                     animationSpec = tween(180, easing = FastOutSlowInEasing)
-                ) + fadeOut(tween(150, easing = FastOutSlowInEasing))
+                ) + scaleIn(
+                    initialScale = 0.86f,
+                    transformOrigin = TransformOrigin(pivotFractionX = 0.82f, pivotFractionY = 0f),
+                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f)
+                ) + expandVertically(
+                    expandFrom = Alignment.Top,
+                    initialHeight = { (it * 0.65f).toInt() },
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f)
+                ),
+                exit = fadeOut(
+                    animationSpec = tween(150, easing = FastOutLinearInEasing)
+                ) + scaleOut(
+                    targetScale = 0.90f,
+                    transformOrigin = TransformOrigin(pivotFractionX = 0.82f, pivotFractionY = 0f),
+                    animationSpec = tween(160)
+                ) + shrinkVertically(
+                    shrinkTowards = Alignment.Top,
+                    targetHeight = { (it * 0.75f).toInt() },
+                    animationSpec = tween(160)
+                )
             ) {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
@@ -2222,14 +2280,14 @@ fun MainLibraryScreen(
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
                                 )
                             } else {
-                                Column(
+                                val visibleNotifs = remember(notifications) { notifications.take(20) }
+                                LazyColumn(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(max = 330.dp)
-                                        .verticalScroll(rememberScrollState())
-                                        .padding(vertical = 4.dp)
+                                        .heightIn(max = 330.dp),
+                                    contentPadding = PaddingValues(vertical = 4.dp)
                                 ) {
-                                    notifications.take(20).forEach { notif ->
+                                    items(visibleNotifs, key = { it.id }) { notif ->
                                         val rowShape = RoundedCornerShape(14.dp)
                                         val itemAlpha by animateFloatAsState(
                                             targetValue = if (notif.isRead) 0.64f else 1f,
@@ -2247,6 +2305,7 @@ fun MainLibraryScreen(
 
                                         Box(
                                             modifier = Modifier
+                                                .animateItem()
                                                 .fillMaxWidth()
                                                 .padding(horizontal = 8.dp, vertical = 3.dp)
                                         ) {

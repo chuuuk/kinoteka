@@ -38,7 +38,9 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -50,6 +52,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import kotlinx.coroutines.flow.MutableStateFlow
+import ua.kinoteka.app.ui.components.AnimatedSplashOverlay
 import ua.kinoteka.app.ui.components.CustomFirebaseDialog
 import ua.kinoteka.app.ui.components.LoginDialog
 import ua.kinoteka.app.ui.components.OtaUpdateDialog
@@ -95,6 +98,7 @@ class MainActivity : ComponentActivity() {
     private val pendingPrefillSearch = MutableStateFlow<Pair<String, Long>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleIncomingIntent(intent)
@@ -103,19 +107,29 @@ class MainActivity : ComponentActivity() {
             val prefs by viewModel.preferences.collectAsState()
             val deepLinkTarget by pendingDeepLink.collectAsState()
             val prefillSearch by pendingPrefillSearch.collectAsState()
+            var showSplashOverlay by rememberSaveable { mutableStateOf(true) }
 
             KinotekaTheme(
                 themeMode = prefs.themeMode,
                 colorPalette = prefs.colorPalette,
                 customAccentColorArgb = prefs.customAccentColorArgb
             ) {
-                KinotekaNavHost(
-                    viewModel = viewModel,
-                    pendingDeepLink = deepLinkTarget,
-                    onConsumeDeepLink = { pendingDeepLink.value = null },
-                    pendingPrefillSearch = prefillSearch,
-                    onConsumePrefillSearch = { pendingPrefillSearch.value = null }
-                )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    KinotekaNavHost(
+                        viewModel = viewModel,
+                        pendingDeepLink = deepLinkTarget,
+                        onConsumeDeepLink = { pendingDeepLink.value = null },
+                        pendingPrefillSearch = prefillSearch,
+                        onConsumePrefillSearch = { pendingPrefillSearch.value = null },
+                        suppressDialogs = showSplashOverlay
+                    )
+
+                    if (showSplashOverlay) {
+                        AnimatedSplashOverlay(
+                            onFinished = { showSplashOverlay = false }
+                        )
+                    }
+                }
             }
         }
     }
@@ -175,7 +189,8 @@ private fun KinotekaNavHost(
     pendingDeepLink: DeepLinkFilmTarget?,
     onConsumeDeepLink: () -> Unit,
     pendingPrefillSearch: Pair<String, Long>?,
-    onConsumePrefillSearch: () -> Unit
+    onConsumePrefillSearch: () -> Unit,
+    suppressDialogs: Boolean = false
 ) {
     val navController = rememberNavController()
     val context = LocalContext.current
@@ -547,8 +562,8 @@ private fun KinotekaNavHost(
         }
     }
 
-    // Non-dismissible Login Dialog until signed in via Firebase
-    if (shouldShowLogin && !showCustomFirebaseDialog && !showUniversalConfigDialog) {
+    // Non-dismissible Login Dialog until signed in via Firebase (deferred until splash overlay finishes)
+    if (!suppressDialogs && shouldShowLogin && !showCustomFirebaseDialog && !showUniversalConfigDialog) {
         LoginDialog(
             dismissible = false,
             firebaseProjectId = authState.projectId,
@@ -583,7 +598,7 @@ private fun KinotekaNavHost(
         )
     }
 
-    if (otaState.availableRelease != null) {
+    if (!suppressDialogs && otaState.availableRelease != null) {
         OtaUpdateDialog(
             state = otaState,
             onDismiss = { viewModel.dismissOtaDialog() },
