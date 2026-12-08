@@ -2,11 +2,13 @@ package ua.kinoteka.app
 
 import android.Manifest
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -23,6 +25,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
@@ -31,6 +34,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -52,6 +56,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import kotlinx.coroutines.flow.MutableStateFlow
+import ua.kinoteka.app.data.model.ThemeMode
 import ua.kinoteka.app.ui.components.AnimatedSplashOverlay
 import ua.kinoteka.app.ui.components.CustomFirebaseDialog
 import ua.kinoteka.app.ui.components.LoginDialog
@@ -98,9 +103,15 @@ class MainActivity : ComponentActivity() {
     private val pendingPrefillSearch = MutableStateFlow<Pair<String, Long>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splashScreen = installSplashScreen()
+        // Keep OS splash briefly only while DataStore reads saved theme/palette (~10ms),
+        // so frame 0 of Compose renders the exact user theme with zero color flash.
+        splashScreen.setKeepOnScreenCondition { !viewModel.prefsLoaded.value }
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+
+        val initialSystemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        applyEdgeToEdgeBars(isDark = initialSystemDark)
         handleIncomingIntent(intent)
 
         setContent {
@@ -108,6 +119,17 @@ class MainActivity : ComponentActivity() {
             val deepLinkTarget by pendingDeepLink.collectAsState()
             val prefillSearch by pendingPrefillSearch.collectAsState()
             var showSplashOverlay by rememberSaveable { mutableStateOf(true) }
+
+            val systemDark = isSystemInDarkTheme()
+            val resolvedDark = when (prefs.themeMode) {
+                ThemeMode.SYSTEM -> systemDark
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK, ThemeMode.AMOLED -> true
+            }
+            DisposableEffect(resolvedDark) {
+                applyEdgeToEdgeBars(isDark = resolvedDark)
+                onDispose {}
+            }
 
             KinotekaTheme(
                 themeMode = prefs.themeMode,
@@ -126,12 +148,29 @@ class MainActivity : ComponentActivity() {
 
                     if (showSplashOverlay) {
                         AnimatedSplashOverlay(
+                            themeMode = prefs.themeMode,
+                            colorPalette = prefs.colorPalette,
                             onFinished = { showSplashOverlay = false }
                         )
                     }
                 }
             }
         }
+    }
+
+    private fun applyEdgeToEdgeBars(isDark: Boolean) {
+        val barStyle = if (isDark) {
+            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        } else {
+            SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            )
+        }
+        enableEdgeToEdge(
+            statusBarStyle = barStyle,
+            navigationBarStyle = barStyle
+        )
     }
 
     override fun onNewIntent(intent: Intent) {
