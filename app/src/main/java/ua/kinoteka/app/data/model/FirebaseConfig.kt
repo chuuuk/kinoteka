@@ -12,15 +12,17 @@ data class FirebaseCustomConfig(
     fun isValid(): Boolean =
         projectId.isNotBlank() && apiKey.isNotBlank() && appId.isNotBlank()
 
-    fun toBase64(): String {
-        val json = JSONObject().apply {
-            put("project_id", projectId.trim())
-            put("api_key", apiKey.trim())
-            put("mobilesdk_app_id", appId.trim())
-            if (storageBucket.isNotBlank()) {
-                put("storage_bucket", storageBucket.trim())
-            }
+    fun toJsonObject(): JSONObject = JSONObject().apply {
+        put("project_id", projectId.trim())
+        put("api_key", apiKey.trim())
+        put("mobilesdk_app_id", appId.trim())
+        if (storageBucket.isNotBlank()) {
+            put("storage_bucket", storageBucket.trim())
         }
+    }
+
+    fun toBase64(): String {
+        val json = toJsonObject()
         return Base64.encodeToString(
             json.toString().toByteArray(Charsets.UTF_8),
             Base64.NO_WRAP
@@ -31,13 +33,22 @@ data class FirebaseCustomConfig(
         fun parseGoogleServicesJson(rawJson: String): Result<FirebaseCustomConfig> = runCatching {
             val root = JSONObject(rawJson.trim())
 
-            // Format 1: compact config JSON { project_id, api_key, mobilesdk_app_id }
-            if (root.has("project_id") && root.has("api_key") && root.has("mobilesdk_app_id")) {
+            // Format 1: compact config JSON (snake_case or camelCase)
+            val flatProjectId = root.optString("project_id", "").trim()
+                .ifBlank { root.optString("projectId", "").trim() }
+            val flatApiKey = root.optString("api_key", "").trim()
+                .ifBlank { root.optString("apiKey", "").trim() }
+            val flatAppId = root.optString("mobilesdk_app_id", "").trim()
+                .ifBlank { root.optString("appId", "").trim() }
+                .ifBlank { root.optString("applicationId", "").trim() }
+            val flatBucket = root.optString("storage_bucket", "").trim()
+                .ifBlank { root.optString("storageBucket", "").trim() }
+            if (flatProjectId.isNotBlank() && flatApiKey.isNotBlank() && flatAppId.isNotBlank()) {
                 val cfg = FirebaseCustomConfig(
-                    projectId = root.getString("project_id").trim(),
-                    apiKey = root.getString("api_key").trim(),
-                    appId = root.getString("mobilesdk_app_id").trim(),
-                    storageBucket = root.optString("storage_bucket", "").trim()
+                    projectId = flatProjectId,
+                    apiKey = flatApiKey,
+                    appId = flatAppId,
+                    storageBucket = flatBucket
                 )
                 require(cfg.isValid()) { "Неповний конфіг Firebase" }
                 return@runCatching cfg

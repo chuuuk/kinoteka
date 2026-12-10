@@ -20,9 +20,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -30,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,8 +51,11 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ua.kinoteka.app.data.model.FirebaseCustomConfig
+import ua.kinoteka.app.util.QuickSignInApplyOutcome
 import ua.kinoteka.app.util.UniversalConfigImport
 import ua.kinoteka.app.util.UniversalConfigParser
 
@@ -509,6 +515,210 @@ fun CustomFirebaseDialog(
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Text("Підключити")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun QuickSignInDialog(
+    onDismiss: () -> Unit,
+    onApplyQuickSignIn: suspend (UniversalConfigImport) -> Result<QuickSignInApplyOutcome>,
+    onSuccessOutcome: (QuickSignInApplyOutcome) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var rawText by remember { mutableStateOf("") }
+    var errorText by remember { mutableStateOf<String?>(null) }
+    var isApplying by remember { mutableStateOf(false) }
+
+    fun parseAndApply(content: String) {
+        val parsed = UniversalConfigParser.parse(content)
+        parsed.fold(
+            onSuccess = { cfg ->
+                scope.launch {
+                    isApplying = true
+                    errorText = null
+                    val res = onApplyQuickSignIn(cfg)
+                    isApplying = false
+                    res.fold(
+                        onSuccess = { outcome ->
+                            onSuccessOutcome(outcome)
+                            onDismiss()
+                        },
+                        onFailure = { e ->
+                            errorText = e.message ?: "Помилка застосування конфігурації"
+                        }
+                    )
+                }
+            },
+            onFailure = { e ->
+                errorText = e.message ?: "Невірний формат файлу або ключа"
+            }
+        )
+    }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isApplying = true
+            errorText = null
+            val readRes = runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                        it.readText()
+                    } ?: error("Не вдалося відкрити файл")
+                }
+            }
+            isApplying = false
+            readRes.fold(
+                onSuccess = { content ->
+                    rawText = content
+                    parseAndApply(content)
+                },
+                onFailure = { err ->
+                    errorText = err.message ?: "Помилка читання файлу"
+                }
+            )
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { if (!isApplying) onDismiss() },
+        properties = DialogProperties(
+            dismissOnBackPress = !isApplying,
+            dismissOnClickOutside = !isApplying,
+            usePlatformDefaultWidth = false
+        )
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = "Швидкий вхід",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                Text(
+                    text = "Оберіть файл доступу (.json / .txt) або вставте ключ швидкого входу, щоб автоматично підключити сервіси та увійти в акаунт.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                // Prominent primary-accent CTA for picking .json / .txt file
+                Button(
+                    onClick = {
+                        errorText = null
+                        filePicker.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    },
+                    enabled = !isApplying,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                ) {
+                    if (isApplying) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "Підключення...",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Key,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Обрати файл (.json / .txt)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                // Compact, low-profile paste field below primary button
+                OutlinedTextField(
+                    value = rawText,
+                    onValueChange = {
+                        rawText = it
+                        errorText = null
+                    },
+                    enabled = !isApplying,
+                    label = {
+                        Text(
+                            text = "Або вставте текст ключа / конфігу",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    },
+                    singleLine = false,
+                    minLines = 1,
+                    maxLines = 2,
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                AnimatedVisibility(visible = errorText != null) {
+                    Text(
+                        text = errorText.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        enabled = !isApplying
+                    ) {
+                        Text("Скасувати")
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = { parseAndApply(rawText) },
+                        enabled = !isApplying && rawText.isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Text("Застосувати")
                     }
                 }
             }

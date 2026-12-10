@@ -1675,6 +1675,127 @@ class FirebaseManager(private val context: Context) {
     }
 
     /**
+     * Admin-only: Provisions a real Firebase Auth account using a temporary secondary `FirebaseApp`
+     * (`"admin-provisioner"`) so the admin remains signed in, creates/syncs the user's Firestore profile
+     * (merging any pre-added `users/pending_*` contacts), and deletes the secondary app afterwards.
+     */
+    suspend fun adminProvisionNewUser(
+        email: String,
+        password: String,
+        displayName: String
+    ): Result<AppUser> {
+        val db = activeFirestore ?: return Result.failure(IllegalStateException("Firebase не підключено"))
+        val currentEmail = activeAuth?.currentUser?.email
+        if (!isAdminEmail(currentEmail)) {
+            return Result.failure(IllegalStateException("Доступ лише для адміністратора"))
+        }
+
+        val normEmail = email.trim().lowercase()
+        if (normEmail.isBlank() || !normEmail.contains("@") || !normEmail.substringAfter("@").contains(".")) {
+            return Result.failure(IllegalArgumentException("Введіть коректний email"))
+        }
+        if (password.length < 6) {
+            return Result.failure(IllegalArgumentException("Пароль має містити щонайменше 6 символів"))
+        }
+
+        val baseOptions = activeApp?.options ?: activeConfig?.takeIf { it.isValid() }?.let { cfg ->
+            val builder = FirebaseOptions.Builder()
+                .setProjectId(cfg.projectId)
+                .setApiKey(cfg.apiKey)
+                .setApplicationId(cfg.appId)
+            if (cfg.storageBucket.isNotBlank()) {
+                builder.setStorageBucket(cfg.storageBucket)
+            }
+            builder.build()
+        } ?: return Result.failure(IllegalStateException("Конфігурація Firebase недоступна"))
+
+        val cleanName = displayName.trim().ifBlank { normEmail.substringBefore("@") }
+        val provisionerAppName = "admin-provisioner"
+
+        // Ensure no stale secondary app remains before provisioning
+        FirebaseApp.getApps(context)
+            .firstOrNull { it.name == provisionerAppName }
+            ?.let { runCatching { it.delete() } }
+
+        var secondaryApp: FirebaseApp? = null
+        var secondaryAuth: FirebaseAuth? = null
+        val createdUid: String = try {
+            secondaryApp = FirebaseApp.initializeApp(context, baseOptions, provisionerAppName)
+            secondaryAuth = FirebaseAuth.getInstance(secondaryApp)
+            val result = secondaryAuth.createUserWithEmailAndPassword(normEmail, password).await()
+            result.user?.uid?.takeIf { it.isNotBlank() }
+                ?: return Result.failure(IllegalStateException("Firebase не повернув UID нового користувача"))
+        } catch (e: com.google.firebase.auth.FirebaseAuthUserCollisionException) {
+            AppLogger.warn(LogSource.FIREBASE, "Акаунт $normEmail вже існує у Firebase Auth")
+            return Result.failure(IllegalStateException("Акаунт із email $normEmail вже існує у Firebase. Оберіть «Існуючий користувач»."))
+        } catch (e: com.google.firebase.auth.FirebaseAuthWeakPasswordException) {
+            return Result.failure(IllegalArgumentException("Надто простий пароль — введіть щонайменше 6 символів"))
+        } catch (e: Exception) {
+            AppLogger.error(LogSource.FIREBASE, "Помилка створення користувача $normEmail у Firebase Auth", e)
+            return Result.failure(IllegalStateException(e.message ?: "Не вдалося створити акаунт у Firebase", e))
+        } finally {
+            runCatching { secondaryAuth?.signOut() }
+            runCatching { secondaryApp?.delete() }
+        }
+
+        // Write active user profile in Firestore (merging any pending pre-added profile if present)
+        val now = System.currentTimeMillis()
+        val defaultContacts = listOfNotNull(ADMIN_EMAIL.takeIf { it.isNotBlank() })
+        val pendingId = pendingDocId(normEmail)
+
+        return try {
+            val pendingDoc = runCatching {
+                db.collection(COLLECTION_USERS).document(pendingId).get(Source.SERVER).await()
+            }.getOrNull()
+
+            val contacts = if (pendingDoc != null && pendingDoc.exists() && pendingDoc.contains("allowedContacts")) {
+                (pendingDoc.get("allowedContacts") as? List<*>)
+                    ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotBlank() } }
+                    ?.distinct()
+                    ?: defaultContacts
+            } else {
+                defaultContacts
+            }
+
+            val profilePayload = hashMapOf<String, Any>(
+                "uid" to createdUid,
+                "email" to normEmail,
+                "displayName" to cleanName,
+                "isAdmin" to isAdminEmail(normEmail),
+                "isPending" to false,
+                "allowedContacts" to contacts,
+                "createdAt" to now,
+                "updatedAt" to now
+            )
+            db.collection(COLLECTION_USERS)
+                .document(createdUid)
+                .set(profilePayload, SetOptions.merge())
+                .await()
+
+            if (pendingDoc != null && pendingDoc.exists()) {
+                runCatching {
+                    db.collection(COLLECTION_USERS).document(pendingId).delete().await()
+                }
+            }
+
+            AppLogger.info(LogSource.FIREBASE, "Адмін створив нового користувача у Firebase: $normEmail ($createdUid)")
+            Result.success(
+                AppUser(
+                    uid = createdUid,
+                    displayName = cleanName,
+                    email = normEmail,
+                    isAdmin = isAdminEmail(normEmail),
+                    isPending = false,
+                    allowedContacts = contacts
+                )
+            )
+        } catch (e: Exception) {
+            AppLogger.error(LogSource.FIREBASE, "Акаунт Auth створено ($createdUid), але помилка запису профілю Firestore", e)
+            Result.failure(IllegalStateException("Акаунт створено у Firebase Auth, але не вдалося зберегти профіль: ${e.message}", e))
+        }
+    }
+
+    /**
      * Admin-only: Pre-adds a user as `users/pending_{normalizedEmail}` so they appear in
      * visibility settings & list sharing even before installing/opening the app.
      */

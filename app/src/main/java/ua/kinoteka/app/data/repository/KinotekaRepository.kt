@@ -71,6 +71,7 @@ import ua.kinoteka.app.util.OtaReleaseInfo
 import ua.kinoteka.app.util.OtaUpdateManager
 import ua.kinoteka.app.util.RecommendationChipProvider
 import ua.kinoteka.app.util.TitleLocalizationHelper
+import ua.kinoteka.app.util.QuickSignInApplyOutcome
 import ua.kinoteka.app.util.UniversalConfigImport
 import ua.kinoteka.app.worker.NotificationAlarmScheduler
 import ua.kinoteka.app.worker.NotificationPollWorker
@@ -574,37 +575,94 @@ class KinotekaRepository(
         }
     }
 
-    suspend fun applyUniversalConfig(config: UniversalConfigImport): Result<UniversalConfigImport> =
+    suspend fun saveDisplayNameImmediate(rawName: String) {
+        val current = preferencesRepository.getPreferencesOnce()
+        val updated = current.copy(displayName = rawName.trim())
+        commitEditableSettings(updated)
+    }
+
+    suspend fun getEffectiveApiKeys(): Triple<String, String, String> {
+        val prefs = preferencesRepository.getPreferencesOnce()
+        val tmdb = prefs.tmdbApiKeyOverride.trim().ifBlank { BuildConfig.DEFAULT_TMDB_API_KEY.trim() }
+        val omdb = prefs.omdbApiKeyOverride.trim().ifBlank { BuildConfig.DEFAULT_OMDB_API_KEY.trim() }
+        val gemini = prefs.geminiApiKeyOverride.trim().ifBlank { BuildConfig.DEFAULT_GEMINI_API_KEY.trim() }
+        return Triple(tmdb, omdb, gemini)
+    }
+
+    suspend fun adminProvisionNewUser(
+        email: String,
+        password: String,
+        displayName: String
+    ): Result<AppUser> = firebaseManager.adminProvisionNewUser(email, password, displayName)
+
+    suspend fun applyQuickSignInConfig(config: UniversalConfigImport): Result<QuickSignInApplyOutcome> =
         runCatching {
             config.tmdbKey?.let { preferencesRepository.setTmdbApiKey(it) }
             config.omdbKey?.let { preferencesRepository.setOmdbApiKey(it) }
             config.geminiKey?.let { preferencesRepository.setGeminiApiKey(it) }
+            config.displayName?.takeIf { it.isNotBlank() }?.let { name ->
+                preferencesRepository.setDisplayName(name)
+            }
+
             config.firebaseConfig?.let { fb ->
                 preferencesRepository.setCustomFirebaseConfig(fb)
                 firebaseManager.initialize(fb)
-                if (firebaseManager.isSignedIn) {
-                    val prefs = preferencesRepository.getPreferencesOnce()
-                    firebaseManager.upsertCurrentUser(prefs.displayName)
-                    firebaseManager.migrateLegacyFilmsIfEligible(prefs.displayName)
-                    startCloudSync()
-                    NotificationPollWorker.schedule(appContext)
-                    NotificationAlarmScheduler.scheduleNext(appContext)
-                }
             }
-            if (firebaseManager.isSignedIn) {
+
+            if (config.hasCredentials) {
+                val signInRes = signIn(config.email!!, config.password!!)
+                if (signInRes.isFailure) {
+                    throw signInRes.exceptionOrNull()
+                        ?: IllegalStateException("Не вдалося виконати вхід із даними файлу")
+                }
                 val updated = preferencesRepository.getPreferencesOnce()
                 firebaseManager.pushSharedApiKeys(
                     tmdbKey = updated.tmdbApiKeyOverride,
                     omdbKey = updated.omdbApiKeyOverride,
                     geminiKey = updated.geminiApiKeyOverride
                 )
+                AppLogger.info(
+                    LogSource.APP,
+                    "Швидкий вхід виконано: ${config.summaryLabels().joinToString(", ")}"
+                )
+                return@runCatching QuickSignInApplyOutcome(
+                    config = config,
+                    signedIn = true,
+                    message = "Вхід виконано (${config.email})"
+                )
             }
-            AppLogger.info(
-                LogSource.APP,
-                "Імпортовано універсальний конфіг: ${config.summaryLabels().joinToString(", ")}"
+
+            if (firebaseManager.isSignedIn) {
+                val updated = preferencesRepository.getPreferencesOnce()
+                if (config.firebaseConfig != null) {
+                    firebaseManager.upsertCurrentUser(updated.displayName)
+                    firebaseManager.migrateLegacyFilmsIfEligible(updated.displayName)
+                    startCloudSync()
+                    NotificationPollWorker.schedule(appContext)
+                    NotificationAlarmScheduler.scheduleNext(appContext)
+                }
+                firebaseManager.pushSharedApiKeys(
+                    tmdbKey = updated.tmdbApiKeyOverride,
+                    omdbKey = updated.omdbApiKeyOverride,
+                    geminiKey = updated.geminiApiKeyOverride
+                )
+            }
+
+            val message = if (!firebaseManager.isSignedIn && config.firebaseConfig != null) {
+                "Firebase підключено — введіть Email та пароль"
+            } else {
+                "Імпортовано: ${config.summaryLabels().joinToString(", ")}"
+            }
+            AppLogger.info(LogSource.APP, "Імпортовано конфіг: ${config.summaryLabels().joinToString(", ")}")
+            QuickSignInApplyOutcome(
+                config = config,
+                signedIn = firebaseManager.isSignedIn,
+                message = message
             )
-            config
         }
+
+    suspend fun applyUniversalConfig(config: UniversalConfigImport): Result<UniversalConfigImport> =
+        applyQuickSignInConfig(config).map { it.config }
 
     suspend fun sendRecommendation(recipientUid: String, film: FilmEntity): Result<Unit> {
         val senderName = effectiveAddedBy()

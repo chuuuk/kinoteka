@@ -58,6 +58,7 @@ import ua.kinoteka.app.util.Formatters
 import ua.kinoteka.app.util.InstallLaunchOutcome
 import ua.kinoteka.app.util.OtaReleaseInfo
 import ua.kinoteka.app.util.OtaUpdateManager
+import ua.kinoteka.app.util.QuickSignInApplyOutcome
 import ua.kinoteka.app.util.UniversalConfigImport
 import java.text.Collator
 import java.util.Locale
@@ -1823,6 +1824,26 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
 
     suspend fun applyUniversalConfig(config: UniversalConfigImport): Result<UniversalConfigImport> =
         repository.applyUniversalConfig(config)
+
+    suspend fun applyQuickSignInConfig(config: UniversalConfigImport): Result<QuickSignInApplyOutcome> =
+        repository.applyQuickSignInConfig(config)
+
+    suspend fun adminProvisionNewUser(
+        email: String,
+        password: String,
+        displayName: String
+    ): Result<AppUser> = repository.adminProvisionNewUser(email, password, displayName)
+
+    suspend fun getEffectiveApiKeys(): Triple<String, String, String> =
+        repository.getEffectiveApiKeys()
+
+    fun saveDisplayNameImmediate(newName: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.saveDisplayNameImmediate(newName)
+            _previewPreferences.update { current -> current?.copy(displayName = newName.trim()) }
+            onDone()
+        }
+    }
 
     fun getActiveFirebaseConfig(): FirebaseCustomConfig? =
         savedPreferences.value.customFirebaseConfig ?: repository.firebaseManager.currentConfig()

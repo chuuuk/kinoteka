@@ -48,6 +48,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.CastConnected
@@ -66,8 +67,10 @@ import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -101,6 +104,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -152,7 +156,7 @@ import ua.kinoteka.app.ui.components.AdminUserManagementSheet
 import ua.kinoteka.app.ui.components.CustomFirebaseDialog
 import ua.kinoteka.app.ui.components.KinotekaDynamicLogo
 import ua.kinoteka.app.ui.components.KinotekaSnackbarHost
-import ua.kinoteka.app.ui.components.LoginDialog
+import ua.kinoteka.app.ui.components.QuickSignInExportDialog
 import ua.kinoteka.app.ui.components.TabDeleteConfirmDialog
 import ua.kinoteka.app.ui.components.UniversalConfigDialog
 import ua.kinoteka.app.ui.viewmodel.LibraryTab
@@ -250,12 +254,15 @@ fun SettingsScreen(
     val showResetAppearanceButton = prefs.hasNonDefaultAppearanceSettings || savedPrefs.hasNonDefaultAppearanceSettings
 
     // Collapsible accordions
-    var accountExpanded by remember { mutableStateOf(false) }
+    var adminExpanded by remember { mutableStateOf(false) }
     var appearanceExpanded by remember { mutableStateOf(true) }
     var notificationsExpanded by remember { mutableStateOf(false) }
     var libraryExpanded by remember { mutableStateOf(false) }
-    var apiKeysExpanded by remember { mutableStateOf(false) }
     var aboutExpanded by remember { mutableStateOf(false) }
+
+    var showAccountModal by remember { mutableStateOf(false) }
+    var showQuickExportDialog by remember { mutableStateOf(false) }
+    var effectiveExportKeys by remember { mutableStateOf(Triple("", "", "")) }
 
     var editingDndTimeTarget by remember { mutableStateOf<String?>(null) } // "start" or "end"
     var isBackupBusy by remember { mutableStateOf(false) }
@@ -329,7 +336,6 @@ fun SettingsScreen(
         }
     }
 
-    var showLoginDialog by remember { mutableStateOf(false) }
     var showFirebaseDialog by remember { mutableStateOf(false) }
     var showUniversalConfigDialog by remember { mutableStateOf(false) }
     var showManageListsDialog by remember { mutableStateOf(false) }
@@ -586,130 +592,27 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 1. Акаунт
-            SettingsAccordionCard(
-                title = "Акаунт",
-                subtitle = auth.email ?: "Не авторизовано",
-                expanded = accountExpanded,
-                onToggle = { accountExpanded = !accountExpanded }
-            ) {
-                OutlinedTextField(
-                    value = prefs.displayName,
-                    onValueChange = { v -> viewModel.updateSettingsPreview { it.copy(displayName = v) } },
-                    label = { Text("Ім'я користувача (для підпису «Додав:»)") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (auth.isSignedIn) {
-                        OutlinedButton(
-                            onClick = {
-                                viewModel.signOut()
-                                scope.launch { snackbarHostState.showSnackbar("Ви вийшли з акаунту") }
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Вийти", color = MaterialTheme.colorScheme.error)
-                        }
-                    } else {
-                        Button(
-                            onClick = { showLoginDialog = true },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Увійти")
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = { showFirebaseDialog = true },
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Свій Firebase")
-                    }
+            // 1. Single-tap «Акаунт» card (visible only when signed in; no expand chevron)
+            if (auth.isSignedIn) {
+                val accountCardShape = RoundedCornerShape(16.dp)
+                val displayNameLabel = savedPrefs.displayName.trim()
+                val emailLabel = auth.email.orEmpty()
+                val accountSubtitle = when {
+                    displayNameLabel.isNotBlank() && emailLabel.isNotBlank() -> "$displayNameLabel · $emailLabel"
+                    displayNameLabel.isNotBlank() -> displayNameLabel
+                    emailLabel.isNotBlank() -> emailLabel
+                    else -> "Авторизовано"
                 }
-
-                OutlinedButton(
-                    onClick = { showUniversalConfigDialog = true },
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FileOpen,
-                        contentDescription = null,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("Імпортувати конфіг (.txt / .json)")
-                }
-
-                val activeFbConfig = viewModel.getActiveFirebaseConfig()
-                if (activeFbConfig != null && activeFbConfig.isValid()) {
-                    OutlinedButton(
-                        onClick = {
-                            clipboard.setText(AnnotatedString(activeFbConfig.toBase64()))
-                            scope.launch {
-                                snackbarHostState.showSnackbar("Base64-конфіг Firebase скопійовано")
-                            }
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ContentCopy,
-                            contentDescription = null,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Поділитися конфігом")
-                    }
-                }
-
-                if (auth.isSignedIn) {
-                    OutlinedButton(
-                        onClick = { showClearLibraryDialog = true },
-                        enabled = !isClearingLibrary,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteSweep,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (isClearingLibrary) "Очищення..." else "Очистити мою бібліотеку",
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
-            }
-
-            // 1.5. Admin-only «Керування користувачами» card (visible exclusively to configured ADMIN_EMAIL)
-            if (isCurrentUserAdmin) {
-                val adminCardShape = RoundedCornerShape(16.dp)
                 Surface(
-                    shape = adminCardShape,
+                    shape = accountCardShape,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(adminCardShape)
-                        .clickable { showAdminUsersSheet = true }
+                        .clip(accountCardShape)
+                        .clickable { showAccountModal = true }
                 ) {
                     Row(
                         modifier = Modifier
@@ -718,31 +621,265 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AdminPanelSettings,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AccountCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Керування користувачами",
+                                text = "Акаунт",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Користувачів: ${adminManagedUsers.size} · Видимість та доступ",
+                                text = accountSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 1.5. Unified Admin-only «Адміністрування» section (users, visibility, API keys & quick sign-in export)
+            if (auth.isSignedIn && isCurrentUserAdmin) {
+                val activeCount = adminManagedUsers.count { !it.isPending }
+                val pendingCount = adminManagedUsers.count { it.isPending }
+                val configuredKeysCount = listOf(
+                    prefs.tmdbApiKeyOverride,
+                    prefs.omdbApiKeyOverride,
+                    prefs.geminiApiKeyOverride
+                ).count { it.isNotBlank() }
+
+                SettingsAccordionCard(
+                    title = "Адміністрування",
+                    subtitle = "Користувачів: ${adminManagedUsers.size} · API-ключі (${configuredKeysCount}/3) та швидкий вхід",
+                    expanded = adminExpanded,
+                    onToggle = { adminExpanded = !adminExpanded }
+                ) {
+                    // Subsection 1: Користувачі та видимість
+                    Text(
+                        text = "Користувачі та видимість",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+
+                    val usersRowShape = RoundedCornerShape(12.dp)
+                    Surface(
+                        shape = usersRowShape,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(usersRowShape)
+                            .clickable { showAdminUsersSheet = true }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AdminPanelSettings,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Керування користувачами",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Активних: $activeCount · Очікують входу: $pendingCount · Видимість контактів",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.padding(vertical = 2.dp)
+                    )
+
+                    // Subsection 2: API-ключі та швидкий вхід
+                    Text(
+                        text = "API-ключі та швидкий вхід",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+
+                    Text(
+                        text = "Ключі автоматично синхронізуються між підключеними акаунтами Firebase після збереження.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    ApiKeyOverrideField(
+                        label = "TMDB API Key / Token",
+                        value = prefs.tmdbApiKeyOverride,
+                        onValueChange = { v -> viewModel.updateSettingsPreview { it.copy(tmdbApiKeyOverride = v) } },
+                        onWhereToGetClick = {
+                            apiKeyGuideInfo = ApiKeyGuideInfo(
+                                title = "Де взяти TMDB API Key",
+                                instructions = "Увійдіть на themoviedb.org і відкрийте Налаштування → API.\nСкопіюйте API Key (v3 auth) або API Read Access Token і вставте у поле.",
+                                url = "https://www.themoviedb.org/settings/api"
+                            )
+                        },
+                        onHelpClick = {
+                            helpTooltipInfo = "TMDB API" to
+                                "Використовується для пошуку фільмів, серіалів, постерів, описів українською та трейлерів. Ключ можна отримати на themoviedb.org/settings/api."
+                        }
+                    )
+
+                    ApiKeyOverrideField(
+                        label = "OMDb API Key",
+                        value = prefs.omdbApiKeyOverride,
+                        onValueChange = { v -> viewModel.updateSettingsPreview { it.copy(omdbApiKeyOverride = v) } },
+                        onWhereToGetClick = {
+                            apiKeyGuideInfo = ApiKeyGuideInfo(
+                                title = "Де взяти OMDb API Key",
+                                instructions = "Відкрийте omdbapi.com, оберіть безкоштовний тариф FREE та вкажіть свій email.\nПідтвердіть лист на пошті й скопіюйте надісланий ключ у це поле.",
+                                url = "https://www.omdbapi.com/apikey.aspx"
+                            )
+                        },
+                        onHelpClick = {
+                            helpTooltipInfo = "OMDb API" to
+                                "Використовується для одноразового отримання офіційного рейтингу IMDb під час додавання фільму. Ключ можна отримати на omdbapi.com/apikey.aspx."
+                        }
+                    )
+
+                    ApiKeyOverrideField(
+                        label = "Gemini API Key",
+                        value = prefs.geminiApiKeyOverride,
+                        onValueChange = { v -> viewModel.updateSettingsPreview { it.copy(geminiApiKeyOverride = v) } },
+                        onWhereToGetClick = {
+                            apiKeyGuideInfo = ApiKeyGuideInfo(
+                                title = "Де взяти Gemini API Key",
+                                instructions = "Увійдіть у Google AI Studio зі своїм Google-акаунтом та натисніть «Create API key».\nСкопіюйте створений ключ для розпізнавання скриншотів і перекладу описів.",
+                                url = "https://aistudio.google.com/apikey"
+                            )
+                        },
+                        onHelpClick = {
+                            helpTooltipInfo = "Gemini API" to
+                                "Використовується для розпізнавання скриншотів, тексту/посилань та автоматичного перекладу описів (модель gemini-flash-lite-latest)."
+                        }
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Кнопка Gemini у вкладках",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Показувати кнопку ✨ поруч із «+» у верхній панелі вкладок",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
+                        Switch(
+                            checked = savedPrefs.showGeminiTabButton,
+                            onCheckedChange = { viewModel.setShowGeminiTabButton(it) }
                         )
+                    }
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.padding(vertical = 2.dp)
+                    )
+
+                    // Prominent Quick Sign-In Bundle Export button (supports admin, existing user, and new Firebase user provisioning)
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                val (effTmdb, effOmdb, effGemini) = viewModel.getEffectiveApiKeys()
+                                effectiveExportKeys = Triple(
+                                    prefs.tmdbApiKeyOverride.trim().ifBlank { effTmdb },
+                                    prefs.omdbApiKeyOverride.trim().ifBlank { effOmdb },
+                                    prefs.geminiApiKeyOverride.trim().ifBlank { effGemini }
+                                )
+                                showQuickExportDialog = true
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Key,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Експортувати файл швидкого входу",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { showFirebaseDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "Свій Firebase",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { showUniversalConfigDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "Імпорт конфігу",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -818,24 +955,25 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. Сповіщення та «Не турбувати»
-            val grantedPermCount = listOf(
-                notificationsAllowed,
-                exactAlarmsAllowed,
-                batteryUnrestricted
-            ).count { it }
-            val notifSubtitle = when {
-                !notificationsAllowed -> "Потрібен дозвіл сповіщень"
-                savedPrefs.dndEnabled -> "Не турбувати: ${savedPrefs.dndStartFormatted}–${savedPrefs.dndEndFormatted}"
-                grantedPermCount == 3 -> "Усі системні дозволи активні"
-                else -> "Дозволів: $grantedPermCount / 3"
-            }
-            SettingsAccordionCard(
-                title = "Сповіщення",
-                subtitle = notifSubtitle,
-                expanded = notificationsExpanded,
-                onToggle = { notificationsExpanded = !notificationsExpanded }
-            ) {
+            if (auth.isSignedIn) {
+                // 3. Сповіщення та «Не турбувати»
+                val grantedPermCount = listOf(
+                    notificationsAllowed,
+                    exactAlarmsAllowed,
+                    batteryUnrestricted
+                ).count { it }
+                val notifSubtitle = when {
+                    !notificationsAllowed -> "Потрібен дозвіл сповіщень"
+                    savedPrefs.dndEnabled -> "Не турбувати: ${savedPrefs.dndStartFormatted}–${savedPrefs.dndEndFormatted}"
+                    grantedPermCount == 3 -> "Усі системні дозволи активні"
+                    else -> "Дозволів: $grantedPermCount / 3"
+                }
+                SettingsAccordionCard(
+                    title = "Сповіщення",
+                    subtitle = notifSubtitle,
+                    expanded = notificationsExpanded,
+                    onToggle = { notificationsExpanded = !notificationsExpanded }
+                ) {
                 // 1. «Не турбувати» toggle
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1341,106 +1479,33 @@ fun SettingsScreen(
                         )
                     }
                 }
-            }
-
-            // 4. API-ключі (TMDB, OMDb, Gemini overrides kept here as technical config)
-            val configuredKeysCount = listOf(
-                prefs.tmdbApiKeyOverride,
-                prefs.omdbApiKeyOverride,
-                prefs.geminiApiKeyOverride
-            ).count { it.isNotBlank() }
-            SettingsAccordionCard(
-                title = "API-ключі",
-                subtitle = if (configuredKeysCount > 0) "Задано: $configuredKeysCount / 3" else "За замовчуванням",
-                expanded = apiKeysExpanded,
-                onToggle = { apiKeysExpanded = !apiKeysExpanded }
-            ) {
-                Text(
-                    text = "Ключі автоматично синхронізуються між підключеними акаунтами Firebase після збереження.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                ApiKeyOverrideField(
-                    label = "TMDB API Key / Token",
-                    value = prefs.tmdbApiKeyOverride,
-                    onValueChange = { v -> viewModel.updateSettingsPreview { it.copy(tmdbApiKeyOverride = v) } },
-                    onWhereToGetClick = {
-                        apiKeyGuideInfo = ApiKeyGuideInfo(
-                            title = "Де взяти TMDB API Key",
-                            instructions = "Увійдіть на themoviedb.org і відкрийте Налаштування → API.\nСкопіюйте API Key (v3 auth) або API Read Access Token і вставте у поле.",
-                            url = "https://www.themoviedb.org/settings/api"
-                        )
-                    },
-                    onHelpClick = {
-                        helpTooltipInfo = "TMDB API" to
-                            "Використовується для пошуку фільмів, серіалів, постерів, описів українською та трейлерів. Ключ можна отримати на themoviedb.org/settings/api."
-                    }
-                )
-
-                ApiKeyOverrideField(
-                    label = "OMDb API Key",
-                    value = prefs.omdbApiKeyOverride,
-                    onValueChange = { v -> viewModel.updateSettingsPreview { it.copy(omdbApiKeyOverride = v) } },
-                    onWhereToGetClick = {
-                        apiKeyGuideInfo = ApiKeyGuideInfo(
-                            title = "Де взяти OMDb API Key",
-                            instructions = "Відкрийте omdbapi.com, оберіть безкоштовний тариф FREE та вкажіть свій email.\nПідтвердіть лист на пошті й скопіюйте надісланий ключ у це поле.",
-                            url = "https://www.omdbapi.com/apikey.aspx"
-                        )
-                    },
-                    onHelpClick = {
-                        helpTooltipInfo = "OMDb API" to
-                            "Використовується для одноразового отримання офіційного рейтингу IMDb під час додавання фільму. Ключ можна отримати на omdbapi.com/apikey.aspx."
-                    }
-                )
-
-                ApiKeyOverrideField(
-                    label = "Gemini API Key",
-                    value = prefs.geminiApiKeyOverride,
-                    onValueChange = { v -> viewModel.updateSettingsPreview { it.copy(geminiApiKeyOverride = v) } },
-                    onWhereToGetClick = {
-                        apiKeyGuideInfo = ApiKeyGuideInfo(
-                            title = "Де взяти Gemini API Key",
-                            instructions = "Увійдіть у Google AI Studio зі своїм Google-акаунтом та натисніть «Create API key».\nСкопіюйте створений ключ для розпізнавання скриншотів і перекладу описів.",
-                            url = "https://aistudio.google.com/apikey"
-                        )
-                    },
-                    onHelpClick = {
-                        helpTooltipInfo = "Gemini API" to
-                            "Використовується для розпізнавання скриншотів, тексту/посилань та автоматичного перекладу описів (модель gemini-flash-lite-latest)."
-                    }
-                )
 
                 HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
                     modifier = Modifier.padding(vertical = 2.dp)
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                OutlinedButton(
+                    onClick = { showClearLibraryDialog = true },
+                    enabled = !isClearingLibrary,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
-                            text = "Кнопка Gemini у вкладках",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Показувати кнопку ✨ поруч із «+» у верхній панелі вкладок",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = savedPrefs.showGeminiTabButton,
-                        onCheckedChange = { viewModel.setShowGeminiTabButton(it) }
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteSweep,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isClearingLibrary) "Очищення..." else "Очистити мою бібліотеку",
+                        color = MaterialTheme.colorScheme.error
                     )
                 }
             }
+            } // end if (auth.isSignedIn)
 
             // Collapsible «Про застосунок» section with concise overview and centered author links
             SettingsAccordionCard(
@@ -1809,24 +1874,48 @@ fun SettingsScreen(
         )
     }
 
-    if (showLoginDialog) {
-        LoginDialog(
-            dismissible = true,
-            firebaseProjectId = auth.projectId,
-            onDismiss = { showLoginDialog = false },
-            onSignIn = { email, pass -> viewModel.signIn(email, pass) },
-            onOpenUniversalConfig = {
-                showLoginDialog = false
-                showUniversalConfigDialog = true
+    if (showAccountModal && auth.isSignedIn) {
+        AccountProfileDialog(
+            email = auth.email.orEmpty(),
+            initialDisplayName = savedPrefs.displayName,
+            onDismiss = { showAccountModal = false },
+            onSaveDisplayName = { newName ->
+                viewModel.saveDisplayNameImmediate(newName) {
+                    showAccountModal = false
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Ім'я користувача збережено")
+                    }
+                }
             },
-            onOpenCustomFirebase = {
-                showLoginDialog = false
-                showFirebaseDialog = true
+            onSignOut = {
+                showAccountModal = false
+                viewModel.signOut()
+                Toast.makeText(context, "Ви вийшли з акаунту", Toast.LENGTH_SHORT).show()
+                onBack()
             }
         )
     }
 
-    if (showUniversalConfigDialog) {
+    if (showQuickExportDialog && isCurrentUserAdmin) {
+        QuickSignInExportDialog(
+            currentAdminEmail = auth.email.orEmpty(),
+            currentAdminDisplayName = savedPrefs.displayName,
+            managedUsers = adminManagedUsers,
+            activeFirebaseConfig = viewModel.getActiveFirebaseConfig(),
+            tmdbApiKey = effectiveExportKeys.first,
+            omdbApiKey = effectiveExportKeys.second,
+            geminiApiKey = effectiveExportKeys.third,
+            onDismiss = { showQuickExportDialog = false },
+            onProvisionNewUser = { email, pass, name ->
+                viewModel.adminProvisionNewUser(email, pass, name)
+            },
+            onNotify = { msg ->
+                scope.launch { snackbarHostState.showSnackbar(msg) }
+            }
+        )
+    }
+
+    if (showUniversalConfigDialog && isCurrentUserAdmin) {
         UniversalConfigDialog(
             onDismiss = { showUniversalConfigDialog = false },
             onApplyConfig = { cfg ->
@@ -1843,7 +1932,7 @@ fun SettingsScreen(
         )
     }
 
-    if (showFirebaseDialog) {
+    if (showFirebaseDialog && isCurrentUserAdmin) {
         CustomFirebaseDialog(
             onDismiss = { showFirebaseDialog = false },
             onSaveConfig = { cfg ->
@@ -1923,6 +2012,132 @@ fun SettingsScreen(
         AppDescriptionBottomSheet(
             onDismiss = { showAppDescriptionSheet = false }
         )
+    }
+}
+
+@Composable
+private fun AccountProfileDialog(
+    email: String,
+    initialDisplayName: String,
+    onDismiss: () -> Unit,
+    onSaveDisplayName: (String) -> Unit,
+    onSignOut: () -> Unit
+) {
+    var nameInput by remember(initialDisplayName) { mutableStateOf(initialDisplayName) }
+    var isSaving by remember { mutableStateOf(false) }
+
+    Dialog(onDismissRequest = { if (!isSaving) onDismiss() }) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(42.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.AccountCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Акаунт",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (email.isNotBlank()) {
+                            Text(
+                                text = email,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { nameInput = it },
+                    label = { Text("Ім'я користувача (для підпису «Додав:»)") },
+                    singleLine = true,
+                    enabled = !isSaving,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Button(
+                    onClick = {
+                        isSaving = true
+                        onSaveDisplayName(nameInput.trim())
+                    },
+                    enabled = !isSaving && nameInput.trim() != initialDisplayName.trim(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Зберегти")
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onSignOut,
+                        enabled = !isSaving,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Logout,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Вийти", color = MaterialTheme.colorScheme.error)
+                    }
+
+                    TextButton(
+                        onClick = onDismiss,
+                        enabled = !isSaving
+                    ) {
+                        Text("Закрити")
+                    }
+                }
+            }
+        }
     }
 }
 

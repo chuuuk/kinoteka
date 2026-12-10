@@ -15,6 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -24,6 +25,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -58,10 +60,8 @@ import androidx.navigation.navArgument
 import kotlinx.coroutines.flow.MutableStateFlow
 import ua.kinoteka.app.data.model.ThemeMode
 import ua.kinoteka.app.ui.components.AnimatedSplashOverlay
-import ua.kinoteka.app.ui.components.CustomFirebaseDialog
-import ua.kinoteka.app.ui.components.LoginDialog
 import ua.kinoteka.app.ui.components.OtaUpdateDialog
-import ua.kinoteka.app.ui.components.UniversalConfigDialog
+import ua.kinoteka.app.ui.screens.AuthGateScreen
 import ua.kinoteka.app.ui.screens.BulkImportScreen
 import ua.kinoteka.app.ui.screens.EngineeringScreen
 import ua.kinoteka.app.ui.screens.FilmDetailPagerScreen
@@ -233,7 +233,7 @@ private fun KinotekaNavHost(
 ) {
     val navController = rememberNavController()
     val context = LocalContext.current
-    val shouldShowLogin by viewModel.shouldShowLoginDialog.collectAsState()
+    val prefsLoaded by viewModel.prefsLoaded.collectAsState()
     val authState by viewModel.authState.collectAsState()
     val isOpeningExternal by viewModel.isOpeningExternalFilm.collectAsState()
     val otaState by viewModel.otaState.collectAsState()
@@ -243,8 +243,6 @@ private fun KinotekaNavHost(
         viewModel.checkForOtaUpdateSilentlyOnce()
     }
 
-    var showCustomFirebaseDialog by remember { mutableStateOf(false) }
-    var showUniversalConfigDialog by remember { mutableStateOf(false) }
     var activeDetailIds by remember { mutableStateOf<List<String>>(emptyList()) }
     var notificationPermissionRequested by remember { mutableStateOf(false) }
 
@@ -267,10 +265,12 @@ private fun KinotekaNavHost(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ -> }
 
-    // Request POST_NOTIFICATIONS permission gracefully on Android 13+ once signed in
+    // Clear stale overlays when user signs out
     LaunchedEffect(authState.isSignedIn) {
-        if (authState.isSignedIn &&
-            !notificationPermissionRequested &&
+        if (!authState.isSignedIn) {
+            mainDetailOverlayStack = emptyList()
+            lastRenderedOverlayEntry = null
+        } else if (!notificationPermissionRequested &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !NotificationHelper.hasNotificationPermission(context)
         ) {
@@ -358,107 +358,143 @@ private fun KinotekaNavHost(
             }
         ) {
             composable(Routes.MAIN) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    MainLibraryScreen(
-                        viewModel = viewModel,
-                        tabRowState = mainTabRowState,
-                        listStates = mainListStates,
-                        gridStates = mainGridStates,
-                        discoverListState = mainDiscoverListState,
-                        onOpenFilmDetail = { filmIds, index, fromPreview ->
-                            mainDetailOverlayStack = mainDetailOverlayStack + DetailOverlayEntry(
-                                filmIds = filmIds,
-                                initialIndex = index,
-                                fromPreview = fromPreview
+                val mainUiMode = when {
+                    !prefsLoaded || !authState.isInitialized -> 0 // Loading (behind splash)
+                    !authState.isSignedIn -> 1 // Dedicated Auth Gate Screen
+                    else -> 2 // Authenticated Main Library
+                }
+                AnimatedContent(
+                    targetState = mainUiMode,
+                    transitionSpec = {
+                        fadeIn(animationSpec = tween(260, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(animationSpec = tween(200, easing = FastOutSlowInEasing))
+                    },
+                    label = "authGateTransition",
+                    modifier = Modifier.fillMaxSize()
+                ) { mode ->
+                    when (mode) {
+                        0 -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(MaterialTheme.colorScheme.background)
                             )
-                        },
-                        onOpenNotificationFilm = { notif ->
-                            if (!notif.isRead) {
-                                viewModel.markNotificationRead(notif.id)
-                            }
-                            openExternalFilmById(
-                                tmdbId = notif.tmdbId,
-                                mediaType = notif.mediaType,
-                                openInMainOverlay = true
-                            )
-                        },
-                        onOpenGenre = { genre ->
-                            navController.navigate(Routes.genre(genre))
-                        },
-                        onOpenExternalFilm = { tmdbId, mediaType, preselectedLists ->
-                            openExternalFilmById(
-                                tmdbId = tmdbId,
-                                mediaType = mediaType,
-                                preselectedLists = preselectedLists,
-                                sourceTag = "search",
-                                openInMainOverlay = true
-                            )
-                        },
-                        onOpenSearchTmdb = {
-                            navController.navigate(Routes.SEARCH)
-                        },
-                        onOpenSettings = {
-                            navController.navigate(Routes.SETTINGS)
                         }
-                    )
 
-                    // Keep MainLibraryScreen mounted underneath while FilmDetailPagerScreen is shown as an overlay
-                    BackHandler(enabled = mainDetailOverlayStack.isNotEmpty()) {
-                        mainDetailOverlayStack = mainDetailOverlayStack.dropLast(1)
-                    }
+                        1 -> {
+                            AuthGateScreen(
+                                viewModel = viewModel,
+                                onOpenSettings = {
+                                    navController.navigate(Routes.SETTINGS)
+                                }
+                            )
+                        }
 
-                    val activeOverlay = mainDetailOverlayStack.lastOrNull() ?: lastRenderedOverlayEntry
-                    val fromPreviewAnim = activeOverlay?.fromPreview == true
-                    AnimatedVisibility(
-                        visible = mainDetailOverlayStack.isNotEmpty() && activeOverlay != null,
-                        enter = if (fromPreviewAnim) {
-                            slideInVertically(
-                                initialOffsetY = { it / 5 },
-                                animationSpec = tween(260, easing = FastOutSlowInEasing)
-                            ) + fadeIn(tween(220, easing = FastOutSlowInEasing))
-                        } else {
-                            slideInHorizontally(initialOffsetX = { it / 4 }, animationSpec = navEnterSpec) +
-                                fadeIn(animationSpec = navFadeInSpec)
-                        },
-                        exit = if (fromPreviewAnim) {
-                            slideOutVertically(
-                                targetOffsetY = { it / 5 },
-                                animationSpec = tween(240, easing = FastOutSlowInEasing)
-                            ) + fadeOut(tween(190, easing = FastOutSlowInEasing))
-                        } else {
-                            slideOutHorizontally(targetOffsetX = { it / 4 }, animationSpec = navEnterSpec) +
-                                fadeOut(animationSpec = navFadeOutSpec)
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        val entry = activeOverlay ?: return@AnimatedVisibility
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(MaterialTheme.colorScheme.background)
-                                .pointerInput(Unit) {}
-                        ) {
-                            key(entry.id) {
-                                FilmDetailPagerScreen(
-                                    filmIdsSnapshot = entry.filmIds,
-                                    initialIndex = entry.initialIndex,
+                        else -> {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                MainLibraryScreen(
                                     viewModel = viewModel,
-                                    onBack = {
-                                        if (mainDetailOverlayStack.isNotEmpty()) {
-                                            mainDetailOverlayStack = mainDetailOverlayStack.dropLast(1)
+                                    tabRowState = mainTabRowState,
+                                    listStates = mainListStates,
+                                    gridStates = mainGridStates,
+                                    discoverListState = mainDiscoverListState,
+                                    onOpenFilmDetail = { filmIds, index, fromPreview ->
+                                        mainDetailOverlayStack = mainDetailOverlayStack + DetailOverlayEntry(
+                                            filmIds = filmIds,
+                                            initialIndex = index,
+                                            fromPreview = fromPreview
+                                        )
+                                    },
+                                    onOpenNotificationFilm = { notif ->
+                                        if (!notif.isRead) {
+                                            viewModel.markNotificationRead(notif.id)
                                         }
+                                        openExternalFilmById(
+                                            tmdbId = notif.tmdbId,
+                                            mediaType = notif.mediaType,
+                                            openInMainOverlay = true
+                                        )
                                     },
                                     onOpenGenre = { genre ->
                                         navController.navigate(Routes.genre(genre))
                                     },
-                                    onOpenOtherFilm = { tmdbId, mediaType ->
+                                    onOpenExternalFilm = { tmdbId, mediaType, preselectedLists ->
                                         openExternalFilmById(
                                             tmdbId = tmdbId,
                                             mediaType = mediaType,
+                                            preselectedLists = preselectedLists,
+                                            sourceTag = "search",
                                             openInMainOverlay = true
                                         )
+                                    },
+                                    onOpenSearchTmdb = {
+                                        navController.navigate(Routes.SEARCH)
+                                    },
+                                    onOpenSettings = {
+                                        navController.navigate(Routes.SETTINGS)
                                     }
                                 )
+
+                                // Keep MainLibraryScreen mounted underneath while FilmDetailPagerScreen is shown as an overlay
+                                BackHandler(enabled = mainDetailOverlayStack.isNotEmpty()) {
+                                    mainDetailOverlayStack = mainDetailOverlayStack.dropLast(1)
+                                }
+
+                                val activeOverlay = mainDetailOverlayStack.lastOrNull() ?: lastRenderedOverlayEntry
+                                val fromPreviewAnim = activeOverlay?.fromPreview == true
+                                AnimatedVisibility(
+                                    visible = mainDetailOverlayStack.isNotEmpty() && activeOverlay != null,
+                                    enter = if (fromPreviewAnim) {
+                                        slideInVertically(
+                                            initialOffsetY = { it / 5 },
+                                            animationSpec = tween(260, easing = FastOutSlowInEasing)
+                                        ) + fadeIn(tween(220, easing = FastOutSlowInEasing))
+                                    } else {
+                                        slideInHorizontally(initialOffsetX = { it / 4 }, animationSpec = navEnterSpec) +
+                                            fadeIn(animationSpec = navFadeInSpec)
+                                    },
+                                    exit = if (fromPreviewAnim) {
+                                        slideOutVertically(
+                                            targetOffsetY = { it / 5 },
+                                            animationSpec = tween(240, easing = FastOutSlowInEasing)
+                                        ) + fadeOut(tween(190, easing = FastOutSlowInEasing))
+                                    } else {
+                                        slideOutHorizontally(targetOffsetX = { it / 4 }, animationSpec = navEnterSpec) +
+                                            fadeOut(animationSpec = navFadeOutSpec)
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    val entry = activeOverlay ?: return@AnimatedVisibility
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(MaterialTheme.colorScheme.background)
+                                            .pointerInput(Unit) {}
+                                    ) {
+                                        key(entry.id) {
+                                            FilmDetailPagerScreen(
+                                                filmIdsSnapshot = entry.filmIds,
+                                                initialIndex = entry.initialIndex,
+                                                viewModel = viewModel,
+                                                onBack = {
+                                                    if (mainDetailOverlayStack.isNotEmpty()) {
+                                                        mainDetailOverlayStack = mainDetailOverlayStack.dropLast(1)
+                                                    }
+                                                },
+                                                onOpenGenre = { genre ->
+                                                    navController.navigate(Routes.genre(genre))
+                                                },
+                                                onOpenOtherFilm = { tmdbId, mediaType ->
+                                                    openExternalFilmById(
+                                                        tmdbId = tmdbId,
+                                                        mediaType = mediaType,
+                                                        openInMainOverlay = true
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -599,42 +635,6 @@ private fun KinotekaNavHost(
                 CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             }
         }
-    }
-
-    // Non-dismissible Login Dialog until signed in via Firebase (deferred until splash overlay finishes)
-    if (!suppressDialogs && shouldShowLogin && !showCustomFirebaseDialog && !showUniversalConfigDialog) {
-        LoginDialog(
-            dismissible = false,
-            firebaseProjectId = authState.projectId,
-            onDismiss = {},
-            onSignIn = { email, password -> viewModel.signIn(email, password) },
-            onOpenUniversalConfig = { showUniversalConfigDialog = true },
-            onOpenCustomFirebase = { showCustomFirebaseDialog = true }
-        )
-    }
-
-    if (showUniversalConfigDialog) {
-        UniversalConfigDialog(
-            onDismiss = { showUniversalConfigDialog = false },
-            onApplyConfig = { cfg ->
-                val res = viewModel.applyUniversalConfig(cfg)
-                if (res.isSuccess) {
-                    Toast.makeText(
-                        context,
-                        "Імпортовано: ${cfg.summaryLabels().joinToString(", ")}",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-                res
-            }
-        )
-    }
-
-    if (showCustomFirebaseDialog) {
-        CustomFirebaseDialog(
-            onDismiss = { showCustomFirebaseDialog = false },
-            onSaveConfig = { cfg -> viewModel.configureCustomFirebase(cfg) }
-        )
     }
 
     if (!suppressDialogs && otaState.availableRelease != null) {

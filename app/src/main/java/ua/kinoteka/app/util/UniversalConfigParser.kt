@@ -1,5 +1,6 @@
 package ua.kinoteka.app.util
 
+import android.util.Base64
 import org.json.JSONObject
 import ua.kinoteka.app.data.model.FirebaseCustomConfig
 
@@ -7,32 +8,56 @@ data class UniversalConfigImport(
     val tmdbKey: String? = null,
     val omdbKey: String? = null,
     val geminiKey: String? = null,
-    val firebaseConfig: FirebaseCustomConfig? = null
+    val firebaseConfig: FirebaseCustomConfig? = null,
+    val email: String? = null,
+    val password: String? = null,
+    val displayName: String? = null
 ) {
     val isEmpty: Boolean
-        get() = tmdbKey == null && omdbKey == null && geminiKey == null && firebaseConfig == null
+        get() = tmdbKey == null &&
+            omdbKey == null &&
+            geminiKey == null &&
+            firebaseConfig == null &&
+            email == null &&
+            password == null
+
+    val hasCredentials: Boolean
+        get() = !email.isNullOrBlank() && !password.isNullOrBlank()
 
     fun summaryLabels(): List<String> = buildList {
+        if (firebaseConfig != null) add("Firebase (${firebaseConfig.projectId})")
         if (tmdbKey != null) add("TMDB")
         if (omdbKey != null) add("OMDb")
         if (geminiKey != null) add("Gemini")
-        if (firebaseConfig != null) add("Firebase (${firebaseConfig.projectId})")
+        if (!email.isNullOrBlank()) add("Акаунт ($email)")
     }
 }
+
+data class QuickSignInApplyOutcome(
+    val config: UniversalConfigImport,
+    val signedIn: Boolean,
+    val message: String
+)
 
 object UniversalConfigParser {
 
     fun parse(rawInput: String): Result<UniversalConfigImport> = runCatching {
-        val text = rawInput.trim()
-        require(text.isNotEmpty()) { "Вміст конфігурації порожній" }
+        val rawTrimmed = rawInput.trim()
+        require(rawTrimmed.isNotEmpty()) { "Вміст конфігурації порожній" }
+
+        // Support whole-payload Base64 encoded JSON quick sign-in bundle as well as raw JSON / txt
+        val text = maybeDecodeBase64Json(rawTrimmed) ?: rawTrimmed
 
         var tmdbKey: String? = null
         var omdbKey: String? = null
         var geminiKey: String? = null
         var firebaseConfig: FirebaseCustomConfig? = null
+        var email: String? = null
+        var password: String? = null
+        var displayName: String? = null
 
         // 1. Scan ALL balanced top-level JSON objects anywhere in the file
-        // (supports pure JSON files AND combined kinoteka_config.txt + raw google-services.json!)
+        // (supports full Master Quick Sign-In Bundle, pure google-services.json, and combined .txt files)
         val embeddedJsonBlocks = extractTopLevelJsonBlocks(text)
         for (block in embeddedJsonBlocks) {
             val fromJson = parseJsonObject(block)
@@ -43,6 +68,9 @@ object UniversalConfigParser {
                 if (firebaseConfig == null && fromJson.firebaseConfig != null) {
                     firebaseConfig = fromJson.firebaseConfig
                 }
+                if (email == null && fromJson.email != null) email = fromJson.email
+                if (password == null && fromJson.password != null) password = fromJson.password
+                if (displayName == null && fromJson.displayName != null) displayName = fromJson.displayName
             }
         }
 
@@ -53,7 +81,6 @@ object UniversalConfigParser {
             val line = lines[idx].trim()
             idx++
             if (line.isEmpty() || line.startsWith("#") || line.startsWith("//")) continue
-            // Skip lines that look like JSON object properties when already inside JSON
             if (line.startsWith("\"") || line.startsWith("{") || line.startsWith("}") || line.startsWith("[") || line.startsWith("]")) {
                 continue
             }
@@ -81,6 +108,9 @@ object UniversalConfigParser {
                 "tmdb", "tmdb_key", "tmdb_api_key", "tmdb_token" -> tmdbKey = value
                 "omdb", "omdb_key", "omdb_api_key" -> omdbKey = value
                 "gemini", "gemini_key", "gemini_api_key" -> geminiKey = value
+                "email", "user_email", "login" -> email = value
+                "password", "pass", "user_password" -> password = value
+                "display_name", "name", "nickname" -> displayName = value
                 "firebase", "firebase_config", "firebase_b64", "firebase_base64", "google_services" -> {
                     FirebaseCustomConfig.fromBase64OrJson(value).getOrNull()?.let {
                         firebaseConfig = it
@@ -91,19 +121,57 @@ object UniversalConfigParser {
 
         // 3. Fallback: whole text might be a single Base64-encoded Firebase config
         if (tmdbKey == null && omdbKey == null && geminiKey == null && firebaseConfig == null) {
-            firebaseConfig = FirebaseCustomConfig.fromBase64OrJson(text).getOrNull()
+            firebaseConfig = FirebaseCustomConfig.fromBase64OrJson(rawTrimmed).getOrNull()
         }
 
         val result = UniversalConfigImport(
             tmdbKey = tmdbKey,
             omdbKey = omdbKey,
             geminiKey = geminiKey,
-            firebaseConfig = firebaseConfig
+            firebaseConfig = firebaseConfig,
+            email = email,
+            password = password,
+            displayName = displayName
         )
         require(!result.isEmpty) {
-            "Не знайдено жодного ключа (TMDB, OMDB, GEMINI або FIREBASE / google-services.json). Перевірте формат файлу."
+            "Не розпізнано жодних даних доступу (Firebase, API-ключі або Email/пароль). Перевірте файл або текст."
         }
         result
+    }
+
+    /**
+     * Generates a clean JSON Master Quick Sign-In Bundle ready to be imported in 1 tap via «Швидкий вхід».
+     */
+    fun buildQuickSignInBundleJson(
+        firebaseConfig: FirebaseCustomConfig,
+        tmdbApiKey: String,
+        omdbApiKey: String,
+        geminiApiKey: String,
+        email: String,
+        password: String,
+        displayName: String = ""
+    ): String {
+        val root = JSONObject().apply {
+            put("format", "kinoteka_quick_signin_v1")
+            put("firebase", firebaseConfig.toJsonObject())
+            if (tmdbApiKey.isNotBlank()) put("tmdbApiKey", tmdbApiKey.trim())
+            if (omdbApiKey.isNotBlank()) put("omdbApiKey", omdbApiKey.trim())
+            if (geminiApiKey.isNotBlank()) put("geminiApiKey", geminiApiKey.trim())
+            if (email.isNotBlank()) put("email", email.trim())
+            if (password.isNotBlank()) put("password", password)
+            if (displayName.isNotBlank()) put("displayName", displayName.trim())
+        }
+        return root.toString(2)
+    }
+
+    private fun maybeDecodeBase64Json(raw: String): String? {
+        if (raw.startsWith("{") || raw.contains("=") && raw.contains("\n")) return null
+        val compact = raw.replace(Regex("\\s+"), "")
+        if (compact.length < 16) return null
+        return runCatching {
+            val decoded = String(Base64.decode(compact, Base64.DEFAULT), Charsets.UTF_8).trim()
+            if (decoded.startsWith("{") && decoded.endsWith("}")) decoded else null
+        }.getOrNull()
     }
 
     private fun extractTopLevelJsonBlocks(text: String): List<String> {
@@ -154,6 +222,14 @@ object UniversalConfigParser {
             val omdb = firstNonBlank(root, "OMDB", "omdb", "omdb_key", "omdbApiKey", "omdb_api_key")
             val gemini = firstNonBlank(root, "GEMINI", "gemini", "gemini_key", "geminiApiKey", "gemini_api_key")
 
+            val authObj = root.optJSONObject("auth") ?: root.optJSONObject("credentials")
+            val email = firstNonBlank(root, "email", "EMAIL", "userEmail", "user_email", "login")
+                ?: authObj?.let { firstNonBlank(it, "email", "EMAIL", "login") }
+            val password = firstNonBlank(root, "password", "PASSWORD", "userPassword", "user_password", "pass")
+                ?: authObj?.let { firstNonBlank(it, "password", "PASSWORD", "pass") }
+            val displayName = firstNonBlank(root, "displayName", "display_name", "name", "nickname")
+                ?: authObj?.let { firstNonBlank(it, "displayName", "display_name", "name") }
+
             var fb = directFb
             if (fb == null) {
                 val fbKey = listOf("FIREBASE", "firebase", "firebase_config", "firebaseConfig", "google_services")
@@ -172,7 +248,10 @@ object UniversalConfigParser {
                 tmdbKey = tmdb,
                 omdbKey = omdb,
                 geminiKey = gemini,
-                firebaseConfig = fb
+                firebaseConfig = fb,
+                email = email,
+                password = password,
+                displayName = displayName
             )
         }.getOrNull()
     }
