@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.AlertDialog
@@ -87,6 +88,8 @@ import ua.kinoteka.app.data.remote.SharedSyncStats
 import ua.kinoteka.app.data.remote.StreamingSearchResult
 import ua.kinoteka.app.ui.components.KinotekaSnackbarHost
 import ua.kinoteka.app.util.AppLogger
+import ua.kinoteka.app.util.CloudStreamLauncher
+import ua.kinoteka.app.util.LocalAdbTestResult
 import ua.kinoteka.app.util.LogLevel
 import ua.kinoteka.app.util.NotificationHelper
 import ua.kinoteka.app.util.TestNotificationType
@@ -97,6 +100,8 @@ fun EngineeringScreen(
     libraryFilms: List<FilmEntity> = emptyList(),
     sharedSyncStats: SharedSyncStats = SharedSyncStats(),
     connectedAiProviders: List<AiProviderSettings> = emptyList(),
+    localAdbEnabled: Boolean = false,
+    localAdbPort: Int = 5555,
     onBack: () -> Unit,
     onTestAiProvider: suspend (AiProviderSettings) -> Result<String>,
     onSearchStreaming: suspend (titleUk: String, originalTitle: String?, year: Int?) -> List<StreamingSearchResult>,
@@ -119,6 +124,10 @@ fun EngineeringScreen(
 
     // Shared lists force-sync diagnostic state
     var isSyncingSharedLists by remember { mutableStateOf(false) }
+
+    // Local ADB connection diagnostic state
+    var isTestingAdb by remember { mutableStateOf(false) }
+    var adbTestResult by remember { mutableStateOf<LocalAdbTestResult?>(null) }
 
     // Streaming search diagnostics state
     var testTitleUk by remember { mutableStateOf("Дюна") }
@@ -195,7 +204,10 @@ fun EngineeringScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "v1.4.2\n" +
+                    text = "v1.4.3\n" +
+                        "• Перенесено кнопку CloudStream (LiveTv) із повторюваних рядків джерел на єдину кнопку в заголовку шторки «Де подивитись» ліворуч від оновлення (на планшетах і телефонах): один дотик запускає чистий пошук/відкриття стрічки в CloudStream із копіюванням назви в буфер та опційним локальним ADB.\n" +
+                        "• Додано «Тест ADB» в Інженерному меню (Тестування та діагностика) для перевірки підключення до 127.0.0.1:<port> із зрозумілим статусом українською та детальним логуванням діагностичних кодів (reachable, auth_required / 0x48545541, connection_refused, disabled).\n\n" +
+                        "v1.4.2\n" +
                         "• Виправлено падіння локального запуску CloudStream у DownloadedPlayerActivity: повністю прибрано Intent.ACTION_SEND, запуск тепер чисто відкриває MainActivity із копіюванням назви в буфер, інженерною діагностикою PackageManager та опційним локальним ADB автопошуком (127.0.0.1:<port>) у Налаштуваннях.\n" +
                         "• Клікабельні вайб-теги на картках і у швидкому перегляді: натискання на будь-який вайб-тег миттєво відкриває «Рекомендації» із заповненим і запущеним запитом «Фільми з вайбом: <тег>» для пошуку схожих стрічок у бібліотеці та IMDb.\n" +
                         "• Збалансовано генерацію вайб-тегів (3–4 практичні українські теги: явні тематичні/контекстні на кшталт «Різдвяний фільм», «Геловін», «Сімейний перегляд», «Подорожі в часі» + настрій/темп) та посилено надійність із автоматичним переходом на резервний провайдер при порожній чи некоректній відповіді й детальним діагностичним логуванням причин помилок.\n\n" +
@@ -764,6 +776,101 @@ fun EngineeringScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+
+                Text(
+                    text = "Тест ADB (локальний)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Перевіряє підключення до 127.0.0.1:$localAdbPort (" +
+                        (if (localAdbEnabled) "увімкнено в Налаштуваннях" else "вимкнено в Налаштуваннях") +
+                        ") і записує діагностичний статус у журнал.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedButton(
+                    onClick = {
+                        if (isTestingAdb) return@OutlinedButton
+                        isTestingAdb = true
+                        scope.launch {
+                            val res = CloudStreamLauncher.testLocalAdbConnection(
+                                enabled = localAdbEnabled,
+                                port = localAdbPort
+                            )
+                            adbTestResult = res
+                            isTestingAdb = false
+                            snackbarHostState.showSnackbar(res.messageUk)
+                        }
+                    },
+                    enabled = !isTestingAdb,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isTestingAdb) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Перевірка 127.0.0.1:$localAdbPort...")
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Terminal,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Тест ADB",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                adbTestResult?.let { res ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (res.isOk) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                        },
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (res.isOk) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                            } else {
+                                MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                            }
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "${res.messageUk}\n[${res.diagnosticCode}]",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace
+                            ),
+                            color = if (res.isOk) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
                     }
                 }
 
