@@ -244,19 +244,196 @@ data class SpecialEpisodeItem(
     val stableKey: String get() = "${tvTmdbId}_S${seasonNumber}E${episodeNumber}"
 
     /**
-     * User-facing subtitle that NEVER shows "Сезон 0":
-     * - Ukrainian: "Спецвипуск #4 • 2023 • 55 хв"
-     * - English:   "Special #4 • 2023 • 55 min"
+     * Clear technical + human-readable subtitle for Season 0 specials:
+     * `S00E04 · 2023 · 55 хв` (or `S00E04 · 2023 · 55 min` for English).
      */
     fun formatSubtitle(appLanguage: String = "uk"): String {
         val isEn = appLanguage.equals("en", ignoreCase = true)
         val parts = mutableListOf<String>()
-        parts.add(if (isEn) "Special #$episodeNumber" else "Спецвипуск #$episodeNumber")
+        parts.add(String.format(java.util.Locale.US, "S00E%02d", episodeNumber.coerceAtLeast(0)))
         airDate?.take(4)?.takeIf { it.length == 4 && it.all(Char::isDigit) }?.let { parts.add(it) }
         runtimeMinutes?.takeIf { it > 0 }?.let { mins ->
             parts.add(if (isEn) "$mins min" else "$mins хв")
         }
-        return parts.joinToString(" • ")
+        return parts.joinToString(" · ")
+    }
+}
+
+/**
+ * AI-discovered themed/holiday episode from regular TV series seasons (separate from TMDB Season 0).
+ * Persisted directly inside the series document in Room (`themedEpisodesJson`) and Firestore (`themedEpisodes`).
+ */
+data class ThemedEpisodeItem(
+    val seasonNumber: Int,
+    val episodeNumber: Int,
+    val titleUk: String,
+    val originalTitle: String = "",
+    val year: Int? = null,
+    val reasonUk: String = "",
+    val themeLabel: String = "",
+    val isWatched: Boolean = false
+) {
+    val stableKey: String
+        get() = "S${seasonNumber}E${episodeNumber}"
+
+    val codeLabel: String
+        get() = String.format(java.util.Locale.US, "S%02dE%02d", seasonNumber.coerceAtLeast(1), episodeNumber.coerceAtLeast(1))
+
+    val ukEpisodeLabel: String
+        get() = "Сезон $seasonNumber, Серія $episodeNumber"
+}
+
+object ThemedEpisodeSerializer {
+    fun toJson(items: List<ThemedEpisodeItem>): String {
+        val arr = org.json.JSONArray()
+        items.forEach { ep ->
+            val obj = org.json.JSONObject().apply {
+                put("seasonNumber", ep.seasonNumber)
+                put("episodeNumber", ep.episodeNumber)
+                put("titleUk", ep.titleUk)
+                put("originalTitle", ep.originalTitle)
+                if (ep.year != null) put("year", ep.year)
+                put("reasonUk", ep.reasonUk)
+                put("themeLabel", ep.themeLabel)
+                put("isWatched", ep.isWatched)
+            }
+            arr.put(obj)
+        }
+        return arr.toString()
+    }
+
+    fun fromJson(raw: String?): List<ThemedEpisodeItem> {
+        if (raw.isNullOrBlank() || raw.trim() == "[]") return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            val result = mutableListOf<ThemedEpisodeItem>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val s = obj.optInt("seasonNumber", 0)
+                val e = obj.optInt("episodeNumber", 0)
+                if (s <= 0 || e <= 0) continue
+                val titleUk = obj.optString("titleUk", "").trim()
+                val orig = obj.optString("originalTitle", "").trim()
+                if (titleUk.isBlank() && orig.isBlank()) continue
+                val year = obj.optInt("year", 0).takeIf { it in 1920..2100 }
+                result.add(
+                    ThemedEpisodeItem(
+                        seasonNumber = s,
+                        episodeNumber = e,
+                        titleUk = titleUk.ifBlank { orig },
+                        originalTitle = orig,
+                        year = year,
+                        reasonUk = obj.optString("reasonUk", "").trim(),
+                        themeLabel = obj.optString("themeLabel", "").trim(),
+                        isWatched = obj.optBoolean("isWatched", false)
+                    )
+                )
+            }
+            result
+        }.getOrDefault(emptyList())
+    }
+
+    fun toFirestoreList(items: List<ThemedEpisodeItem>): List<Map<String, Any?>> =
+        items.map { ep ->
+            hashMapOf<String, Any?>(
+                "seasonNumber" to ep.seasonNumber,
+                "episodeNumber" to ep.episodeNumber,
+                "titleUk" to ep.titleUk,
+                "originalTitle" to ep.originalTitle,
+                "year" to ep.year,
+                "reasonUk" to ep.reasonUk,
+                "themeLabel" to ep.themeLabel,
+                "isWatched" to ep.isWatched
+            )
+        }
+
+    fun fromFirestoreList(raw: Any?): List<ThemedEpisodeItem> {
+        val list = raw as? List<*> ?: return emptyList()
+        val result = mutableListOf<ThemedEpisodeItem>()
+        list.forEach { entry ->
+            val map = entry as? Map<*, *> ?: return@forEach
+            val s = (map["seasonNumber"] as? Number)?.toInt() ?: 0
+            val e = (map["episodeNumber"] as? Number)?.toInt() ?: 0
+            if (s <= 0 || e <= 0) return@forEach
+            val titleUk = (map["titleUk"] as? String)?.trim().orEmpty()
+            val orig = (map["originalTitle"] as? String)?.trim().orEmpty()
+            if (titleUk.isBlank() && orig.isBlank()) return@forEach
+            val year = (map["year"] as? Number)?.toInt()?.takeIf { it in 1920..2100 }
+            val reasonUk = (map["reasonUk"] as? String)?.trim().orEmpty()
+            val themeLabel = (map["themeLabel"] as? String)?.trim().orEmpty()
+            val isWatched = (map["isWatched"] as? Boolean) ?: false
+            result.add(
+                ThemedEpisodeItem(
+                    seasonNumber = s,
+                    episodeNumber = e,
+                    titleUk = titleUk.ifBlank { orig },
+                    originalTitle = orig,
+                    year = year,
+                    reasonUk = reasonUk,
+                    themeLabel = themeLabel,
+                    isWatched = isWatched
+                )
+            )
+        }
+        return result
+    }
+}
+
+/**
+ * Reorderable accordion blocks shown on TV series detail cards.
+ */
+enum class SeriesAccordionBlock(val key: String, val labelUk: String) {
+    SPECIAL_EPISODES("special_episodes", "Спеціальні епізоди"),
+    THEMED_EPISODES("themed_episodes", "Тематичні та святкові серії"),
+    SIMILAR("similar", "Схожі");
+
+    companion object {
+        val defaultOrder: List<SeriesAccordionBlock> = listOf(
+            SPECIAL_EPISODES,
+            THEMED_EPISODES,
+            SIMILAR
+        )
+
+        fun fromKey(key: String?): SeriesAccordionBlock? =
+            entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) }
+
+        fun normalizeOrder(rawKeys: List<String>): List<SeriesAccordionBlock> {
+            val resolved = rawKeys.mapNotNull(::fromKey).distinct().toMutableList()
+            defaultOrder.forEach { block ->
+                if (!resolved.contains(block)) resolved.add(block)
+            }
+            return resolved
+        }
+    }
+}
+
+/**
+ * Routing mode for «Де подивитись» CloudStream playback/search launch.
+ */
+enum class WatchTargetMode(
+    val key: String,
+    val labelUk: String,
+    val descriptionUk: String
+) {
+    AUTO(
+        key = "auto",
+        labelUk = "Авто",
+        descriptionUk = "Локальний CloudStream на цьому пристрої (якщо встановлено), інакше — запуск на ТБ"
+    ),
+    ALWAYS_TV(
+        key = "tv",
+        labelUk = "Завжди на ТБ",
+        descriptionUk = "Завжди надсилати посилання або назву на підключений телевізор"
+    ),
+    ALWAYS_LOCAL(
+        key = "local",
+        labelUk = "Завжди на цьому пристрої",
+        descriptionUk = "Завжди відкривати в локальному CloudStream на цьому пристрої"
+    );
+
+    companion object {
+        fun fromKey(key: String?): WatchTargetMode =
+            entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) } ?: AUTO
     }
 }
 

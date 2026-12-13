@@ -125,6 +125,7 @@ fun GeminiAssistantBottomSheet(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         tonalElevation = 0.dp
     ) {
+        SyncDialogWindowSystemBars()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -687,6 +688,7 @@ fun GeminiRecommendationsBottomSheet(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         tonalElevation = 0.dp
     ) {
+        SyncDialogWindowSystemBars()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

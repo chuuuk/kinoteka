@@ -127,6 +127,7 @@ fun AdminUserManagementSheet(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         tonalElevation = 0.dp
     ) {
+        SyncDialogWindowSystemBars()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

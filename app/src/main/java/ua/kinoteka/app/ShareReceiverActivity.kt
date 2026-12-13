@@ -366,6 +366,7 @@ private fun ShareReceiverBottomSheet(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         tonalElevation = 0.dp
     ) {
+        ua.kinoteka.app.ui.components.SyncDialogWindowSystemBars()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

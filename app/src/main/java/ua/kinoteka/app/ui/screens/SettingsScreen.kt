@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -135,6 +136,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -587,10 +589,16 @@ fun SettingsScreen(
             }
         }
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
+        ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 720.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1343,6 +1351,83 @@ fun SettingsScreen(
                     modifier = Modifier.padding(vertical = 2.dp)
                 )
 
+                // «Де подивитись» playback target routing (Auto / Always TV / Always This Device)
+                val localCloudStreamPkg = remember(context) {
+                    ua.kinoteka.app.util.CloudStreamLauncher.findInstalledPackage(context)
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Ціль запуску «Де подивитись»",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (localCloudStreamPkg != null) {
+                            "Локальний CloudStream знайдено на цьому пристрої"
+                        } else {
+                            "Локальний CloudStream на цьому пристрої не знайдено"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (localCloudStreamPkg != null) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ua.kinoteka.app.data.model.WatchTargetMode.entries.forEach { mode ->
+                            val selected = savedPrefs.watchTargetMode == mode
+                            val chipShape = RoundedCornerShape(10.dp)
+                            Surface(
+                                shape = chipShape,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(chipShape)
+                                    .clickable { viewModel.setWatchTargetMode(mode) }
+                            ) {
+                                Text(
+                                    text = mode.labelUk,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = savedPrefs.watchTargetMode.descriptionUk,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(vertical = 2.dp)
+                )
+
                 // «Спеціальні епізоди» toggle (TV Season 0 specials grouped by holiday/theme)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1357,7 +1442,7 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Святкові та додаткові спецвипуски (Сезон 0) на картках серіалів",
+                            text = "Святкові та додаткові спецвипуски (Season 0) на картках серіалів",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1365,6 +1450,36 @@ fun SettingsScreen(
                     Switch(
                         checked = savedPrefs.showSpecialEpisodes,
                         onCheckedChange = { viewModel.setShowSpecialEpisodes(it) }
+                    )
+                }
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(vertical = 2.dp)
+                )
+
+                // «Тематичні серії серіалів» toggle (OFF by default)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Тематичні серії серіалів",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Блок «Тематичні та святкові серії» зі звичайних сезонів на картках серіалів",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = savedPrefs.showThemedEpisodes,
+                        onCheckedChange = { viewModel.setShowThemedEpisodes(it) }
                     )
                 }
 
@@ -1396,6 +1511,112 @@ fun SettingsScreen(
                         checked = savedPrefs.showSimilarFilms,
                         onCheckedChange = { viewModel.setShowSimilarFilms(it) }
                     )
+                }
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(vertical = 2.dp)
+                )
+
+                // Customizable vertical order of the 3 TV series accordion blocks
+                val blockOrder = savedPrefs.seriesBlockOrder
+                val isDefaultOrder = blockOrder == ua.kinoteka.app.data.model.SeriesAccordionBlock.defaultOrder
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Порядок блоків на картці серіалу",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Налаштуйте розташування секцій за допомогою стрілок ↑ / ↓",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (!isDefaultOrder) {
+                            TextButton(
+                                onClick = { viewModel.resetSeriesBlockOrder() },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("Скинути", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+
+                    blockOrder.forEachIndexed { idx, block ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "${idx + 1}.",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = block.labelUk,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = {
+                                        if (idx > 0) {
+                                            val next = blockOrder.toMutableList()
+                                            val moved = next.removeAt(idx)
+                                            next.add(idx - 1, moved)
+                                            viewModel.setSeriesBlockOrder(next)
+                                        }
+                                    },
+                                    enabled = idx > 0,
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                                        contentDescription = "Вгору",
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (idx < blockOrder.lastIndex) {
+                                            val next = blockOrder.toMutableList()
+                                            val moved = next.removeAt(idx)
+                                            next.add(idx + 1, moved)
+                                            viewModel.setSeriesBlockOrder(next)
+                                        }
+                                    },
+                                    enabled = idx < blockOrder.lastIndex,
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = "Вниз",
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1673,6 +1894,7 @@ fun SettingsScreen(
                         .padding(horizontal = 4.dp, vertical = 4.dp)
                 )
             }
+        }
         }
     }
 
@@ -2184,6 +2406,7 @@ private fun AppDescriptionBottomSheet(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         tonalElevation = 0.dp
     ) {
+        ua.kinoteka.app.ui.components.SyncDialogWindowSystemBars()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -3379,6 +3602,7 @@ private fun TvDiagnosticLogsBottomSheet(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         tonalElevation = 0.dp
     ) {
+        ua.kinoteka.app.ui.components.SyncDialogWindowSystemBars()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

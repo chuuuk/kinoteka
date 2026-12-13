@@ -20,9 +20,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -53,12 +55,15 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ua.kinoteka.app.data.local.FilmEntity
+import ua.kinoteka.app.data.model.WatchTargetMode
 import ua.kinoteka.app.data.remote.StreamingSearchResult
+import ua.kinoteka.app.util.CloudStreamLauncher
+import ua.kinoteka.app.util.ResolvedWatchTarget
 
 /**
  * ModalBottomSheet for «Де подивитись»: concurrently searches 4 Ukrainian streaming sites
- * and shows direct movie/series links or graceful «Пошук на сайті» fallbacks,
- * plus per-source Android TV CloudStream launch when TV pairing is active.
+ * and routes CloudStream playback/search dynamically between local on-device CloudStream
+ * and remote Android TV CloudStream based on [watchTargetMode].
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,12 +71,21 @@ fun WhereToWatchBottomSheet(
     film: FilmEntity,
     onSearch: suspend (titleUk: String, originalTitle: String?, year: Int?) -> List<StreamingSearchResult>,
     onDismiss: () -> Unit,
+    watchTargetMode: WatchTargetMode = WatchTargetMode.AUTO,
     onOpenOnTv: (suspend (directUrl: String, providerName: String) -> Result<Unit>)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+
+    val resolvedTarget = remember(context, watchTargetMode, onOpenOnTv != null) {
+        CloudStreamLauncher.resolveTarget(
+            context = context,
+            mode = watchTargetMode,
+            isTvPaired = onOpenOnTv != null
+        )
+    }
 
     var isLoading by remember(film.id) { mutableStateOf(true) }
     var results by remember(film.id) { mutableStateOf<List<StreamingSearchResult>>(emptyList()) }
@@ -92,6 +106,7 @@ fun WhereToWatchBottomSheet(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         tonalElevation = 0.dp
     ) {
+        SyncDialogWindowSystemBars()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -145,6 +160,104 @@ fun WhereToWatchBottomSheet(
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+            // Dynamic CloudStream target launch button (local on-device vs remote TV)
+            when (resolvedTarget) {
+                is ResolvedWatchTarget.Local -> {
+                    Button(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val launchRes = CloudStreamLauncher.launchLocal(
+                                context = context,
+                                titleUk = film.titleUk,
+                                originalTitle = film.originalTitle
+                            )
+                            launchRes.fold(
+                                onSuccess = { msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                },
+                                onFailure = { err ->
+                                    Toast.makeText(
+                                        context,
+                                        err.message ?: "CloudStream не встановлено на цьому пристрої",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhoneAndroid,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Відкрити в CloudStream (цей пристрій)",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                ResolvedWatchTarget.Tv -> {
+                    if (onOpenOnTv != null) {
+                        val primaryDirect = results.firstOrNull { it.isDirectLink } ?: results.firstOrNull()
+                        val isSendingQuick = sendingService == "__quick_tv__"
+                        Button(
+                            onClick = {
+                                if (sendingService != null) return@Button
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                sendingService = "__quick_tv__"
+                                scope.launch {
+                                    val res = onOpenOnTv(
+                                        primaryDirect?.url.orEmpty(),
+                                        primaryDirect?.serviceName ?: "CloudStream"
+                                    )
+                                    sendingService = null
+                                    res.fold(
+                                        onSuccess = {
+                                            Toast.makeText(context, "Відправлено на ТБ: ${film.titleUk}", Toast.LENGTH_SHORT).show()
+                                        },
+                                        onFailure = { err ->
+                                            Toast.makeText(context, err.message ?: "Помилка відправки на ТБ", Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                }
+                            },
+                            enabled = sendingService == null,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (isSendingQuick) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Надсилання на ТБ...")
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tv,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Відкрити в CloudStream (ТБ)",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                ResolvedWatchTarget.None -> Unit
+            }
 
             if (isLoading) {
                 Row(
@@ -242,7 +355,7 @@ fun WhereToWatchBottomSheet(
 
                                 Spacer(Modifier.width(8.dp))
 
-                                if (onOpenOnTv != null) {
+                                if (resolvedTarget is ResolvedWatchTarget.Tv && onOpenOnTv != null) {
                                     val isSendingThis = sendingService == item.serviceName
                                     val isSentThis = sentService == item.serviceName
                                     val tvBtnShape = RoundedCornerShape(10.dp)

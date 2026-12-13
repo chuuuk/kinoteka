@@ -340,20 +340,39 @@ class KinotekaRepository(
             }
             _sharedListFilmIds.value = activeSharedIds.toSet()
 
+            val existingLocalById = filmDao.getAllFilmsOnce().associateBy { it.id }
             val allIds = (personalFilmsCache.keys + sharedFilmFallback.keys).distinct()
             val mergedFilms = allIds.mapNotNull { filmId ->
                 val personal = personalFilmsCache[filmId]
+                val localExisting = existingLocalById[filmId]
                 val sharedListsForFilm = sharedMembershipsByFilm[filmId].orEmpty()
                 if (personal != null) {
                     val combinedLists = (personal.customLists + sharedListsForFilm).distinct()
+                    val preservedVibes = personal.vibeTags.ifEmpty { localExisting?.vibeTags.orEmpty() }
+                    val preservedThemed = if (personal.themedEpisodesJson.isNotBlank() && personal.themedEpisodesJson != "[]") {
+                        personal.themedEpisodesJson
+                    } else {
+                        localExisting?.themedEpisodesJson?.takeIf { it.isNotBlank() } ?: "[]"
+                    }
                     personal.copy(
                         customLists = combinedLists,
-                        isPersonal = true
+                        isPersonal = true,
+                        vibeTags = preservedVibes,
+                        themedEpisodesJson = preservedThemed
                     )
                 } else {
-                    sharedFilmFallback[filmId]?.copy(
+                    val sharedFilm = sharedFilmFallback[filmId] ?: return@mapNotNull null
+                    val preservedVibes = sharedFilm.vibeTags.ifEmpty { localExisting?.vibeTags.orEmpty() }
+                    val preservedThemed = if (sharedFilm.themedEpisodesJson.isNotBlank() && sharedFilm.themedEpisodesJson != "[]") {
+                        sharedFilm.themedEpisodesJson
+                    } else {
+                        localExisting?.themedEpisodesJson?.takeIf { it.isNotBlank() } ?: "[]"
+                    }
+                    sharedFilm.copy(
                         customLists = sharedListsForFilm.distinct(),
-                        isPersonal = false
+                        isPersonal = false,
+                        vibeTags = preservedVibes,
+                        themedEpisodesJson = preservedThemed
                     )
                 }
             }
@@ -994,15 +1013,15 @@ class KinotekaRepository(
         firebaseManager.adminProvisionNewUser(email, password, displayName)
     }
 
+    /**
+     * Standard cloud-first Quick Sign-In import:
+     * Applies ONLY Firebase project configuration and account login credentials (`email` + `password`).
+     * Any legacy AI key fields present in older `.json` files are ignored gracefully and NEVER overwrite
+     * `app_config/shared_keys`; AI keys/models, watchlists, and profile data sync automatically from Firestore.
+     */
     suspend fun applyQuickSignInConfig(config: UniversalConfigImport): Result<QuickSignInApplyOutcome> =
         runOnAppScope {
             runCatching {
-                val hasImportedKeys = !config.tmdbKey.isNullOrBlank() ||
-                    !config.omdbKey.isNullOrBlank() ||
-                    !config.geminiKey.isNullOrBlank()
-                config.tmdbKey?.let { preferencesRepository.setTmdbApiKey(it) }
-                config.omdbKey?.let { preferencesRepository.setOmdbApiKey(it) }
-                config.geminiKey?.let { preferencesRepository.setGeminiApiKey(it) }
                 config.displayName?.takeIf { it.isNotBlank() }?.let { name ->
                     preferencesRepository.setDisplayName(name)
                 }
@@ -1018,51 +1037,33 @@ class KinotekaRepository(
                         throw signInRes.exceptionOrNull()
                             ?: IllegalStateException("Не вдалося виконати вхід із даними файлу")
                     }
-                    if (isCurrentUserAdminNow && hasImportedKeys) {
-                        val updated = preferencesRepository.getPreferencesOnce()
-                        firebaseManager.pushSharedApiKeys(
-                            tmdbKey = updated.tmdbApiKeyOverride,
-                            omdbKey = updated.omdbApiKeyOverride,
-                            geminiKey = updated.geminiApiKeyOverride,
-                            aiRoutingConfigJson = updated.aiRoutingConfig.toJson(encryptKeys = false)
-                        )
-                    }
                     AppLogger.info(
                         LogSource.APP,
-                        "Швидкий вхід виконано: ${config.summaryLabels().joinToString(", ")}"
+                        "Quick sign-in completed for ${config.email} (cloud-first sync active)"
                     )
                     return@runCatching QuickSignInApplyOutcome(
                         config = config,
                         signedIn = true,
-                        message = "Вхід виконано (${config.email})"
+                        message = "Вхід виконано (${config.email}) — дані та ШІ синхронізуються з хмари"
                     )
                 }
 
-                if (firebaseManager.isSignedIn) {
+                if (firebaseManager.isSignedIn && config.firebaseConfig != null) {
                     val updated = preferencesRepository.getPreferencesOnce()
-                    if (config.firebaseConfig != null) {
-                        firebaseManager.upsertCurrentUser(updated.displayName)
-                        firebaseManager.migrateLegacyFilmsIfEligible(updated.displayName)
-                        startCloudSync()
-                        NotificationPollWorker.schedule(appContext)
-                        NotificationAlarmScheduler.scheduleNext(appContext)
-                    }
-                    if (isCurrentUserAdminNow && hasImportedKeys) {
-                        firebaseManager.pushSharedApiKeys(
-                            tmdbKey = updated.tmdbApiKeyOverride,
-                            omdbKey = updated.omdbApiKeyOverride,
-                            geminiKey = updated.geminiApiKeyOverride,
-                            aiRoutingConfigJson = updated.aiRoutingConfig.toJson(encryptKeys = false)
-                        )
-                    }
+                    firebaseManager.upsertCurrentUser(updated.displayName)
+                    firebaseManager.migrateLegacyFilmsIfEligible(updated.displayName)
+                    startCloudSync()
+                    pullSharedApiKeysIfAvailable()
+                    NotificationPollWorker.schedule(appContext)
+                    NotificationAlarmScheduler.scheduleNext(appContext)
                 }
 
                 val message = if (!firebaseManager.isSignedIn && config.firebaseConfig != null) {
                     "Firebase підключено — введіть Email та пароль"
                 } else {
-                    "Імпортовано: ${config.summaryLabels().joinToString(", ")}"
+                    "Підключено хмарну базу (${config.firebaseConfig?.projectId ?: "Firebase"})"
                 }
-                AppLogger.info(LogSource.APP, "Імпортовано конфіг: ${config.summaryLabels().joinToString(", ")}")
+                AppLogger.info(LogSource.APP, "Quick sign-in config applied (firebase=${config.firebaseConfig != null})")
                 QuickSignInApplyOutcome(
                     config = config,
                     signedIn = firebaseManager.isSignedIn,
@@ -1071,8 +1072,31 @@ class KinotekaRepository(
             }
         }
 
+    /**
+     * Admin-only technical config import (Settings -> «Джерела» -> «Імпорт конфігу»):
+     * Connects Firebase and, if signed in as Admin, optionally imports TMDB/OMDb service keys
+     * without clobbering existing AI routing config.
+     */
     suspend fun applyUniversalConfig(config: UniversalConfigImport): Result<UniversalConfigImport> =
-        applyQuickSignInConfig(config).map { it.config }
+        runOnAppScope {
+            runCatching {
+                if (isCurrentUserAdminNow) {
+                    config.tmdbKey?.let { preferencesRepository.setTmdbApiKey(it) }
+                    config.omdbKey?.let { preferencesRepository.setOmdbApiKey(it) }
+                }
+                applyQuickSignInConfig(config).getOrThrow()
+                if (isCurrentUserAdminNow && (!config.tmdbKey.isNullOrBlank() || !config.omdbKey.isNullOrBlank())) {
+                    val updated = preferencesRepository.getPreferencesOnce()
+                    firebaseManager.pushSharedApiKeys(
+                        tmdbKey = updated.tmdbApiKeyOverride,
+                        omdbKey = updated.omdbApiKeyOverride,
+                        geminiKey = updated.geminiApiKeyOverride,
+                        aiRoutingConfigJson = updated.aiRoutingConfig.toJson(encryptKeys = false)
+                    )
+                }
+                config
+            }
+        }
 
     suspend fun sendRecommendation(recipientUid: String, film: FilmEntity): Result<Unit> = runOnAppScope {
         val senderName = effectiveAddedBy()
@@ -2530,17 +2554,32 @@ class KinotekaRepository(
     }
 
     /**
-     * Generates and persists 2–3 short Ukrainian Vibe Tags once per saved film when Gemini key is configured.
+     * Generates and persists 2–3 short Ukrainian Vibe Tags for a saved film across any configured AI provider.
+     * Supports explicit user-triggered refresh when [forceRefresh] is true.
      */
-    suspend fun ensureVibeTagsForFilm(film: FilmEntity): List<String> {
-        if (!film.isPersonal || film.vibeTags.isNotEmpty()) return film.vibeTags
-        val geminiKey = effectiveGeminiKey()
-        if (geminiKey.isBlank()) return emptyList()
-        if (vibeTagsInFlight.putIfAbsent(film.id, true) != null) return emptyList()
-        return try {
-            val latest = filmDao.getById(film.id) ?: return emptyList()
-            if (latest.vibeTags.isNotEmpty()) return latest.vibeTags
-            val generated = geminiApi.generateVibeTags(latest, geminiKey).getOrDefault(emptyList())
+    suspend fun ensureVibeTagsForFilm(
+        film: FilmEntity,
+        forceRefresh: Boolean = false
+    ): Result<List<String>> = runOnAppScope {
+        if (!film.isPersonal) return@runOnAppScope Result.success(film.vibeTags)
+        if (!forceRefresh && film.vibeTags.isNotEmpty()) return@runOnAppScope Result.success(film.vibeTags)
+        if (!hasAnyAiConfigured()) {
+            return@runOnAppScope Result.failure(
+                IllegalStateException("ШІ-провайдер не налаштовано")
+            )
+        }
+        if (vibeTagsInFlight.putIfAbsent(film.id, true) != null) {
+            return@runOnAppScope Result.success(film.vibeTags)
+        }
+        try {
+            val latest = filmDao.getById(film.id) ?: return@runOnAppScope Result.success(emptyList())
+            if (!forceRefresh && latest.vibeTags.isNotEmpty()) {
+                return@runOnAppScope Result.success(latest.vibeTags)
+            }
+            val res = geminiApi.generateVibeTags(latest, effectiveGeminiKey())
+            val generated = res.getOrElse { err ->
+                return@runOnAppScope Result.failure(err)
+            }
             if (generated.isNotEmpty()) {
                 val updated = latest.copy(
                     vibeTags = generated,
@@ -2552,10 +2591,93 @@ class KinotekaRepository(
                 filmDao.upsert(updated)
                 syncFilmToCloudDestinations(updated)
             }
-            generated
+            Result.success(generated)
         } finally {
             vibeTagsInFlight.remove(film.id)
         }
+    }
+
+    /**
+     * Finds regular-season themed/holiday episodes for a TV series via the active AI provider chain,
+     * merges/replaces them while preserving existing watched marks, and persists inside `users/{uid}/films/{id}`.
+     */
+    suspend fun findAndSaveThemedEpisodes(
+        film: FilmEntity,
+        themeQuery: String,
+        append: Boolean = true
+    ): Result<List<ua.kinoteka.app.data.model.ThemedEpisodeItem>> = runOnAppScope {
+        if (!hasAnyAiConfigured()) {
+            return@runOnAppScope Result.failure(
+                IllegalStateException("ШІ-провайдер не налаштовано. Адміністратор може додати ключ у Налаштуваннях → Джерела.")
+            )
+        }
+        val res = geminiApi.findThemedSeriesEpisodes(
+            film = film,
+            themeQuery = themeQuery,
+            apiKey = effectiveGeminiKey()
+        )
+        val discovered = res.getOrElse { err ->
+            return@runOnAppScope Result.failure(err)
+        }
+        val latest = filmDao.getById(film.id) ?: film
+        val existingList = ua.kinoteka.app.data.model.ThemedEpisodeSerializer.fromJson(latest.themedEpisodesJson)
+        val existingWatchedKeys = existingList.filter { it.isWatched }.map { it.stableKey }.toSet()
+
+        val mergedList = if (append && existingList.isNotEmpty()) {
+            val byKey = linkedMapOf<String, ua.kinoteka.app.data.model.ThemedEpisodeItem>()
+            existingList.forEach { byKey[it.stableKey] = it }
+            discovered.forEach { ep ->
+                val prev = byKey[ep.stableKey]
+                byKey[ep.stableKey] = ep.copy(isWatched = prev?.isWatched ?: existingWatchedKeys.contains(ep.stableKey))
+            }
+            byKey.values.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+        } else {
+            discovered.map { ep ->
+                ep.copy(isWatched = existingWatchedKeys.contains(ep.stableKey))
+            }
+        }
+
+        if (latest.isPersonal && mergedList.isNotEmpty()) {
+            val updated = latest.copy(
+                themedEpisodesJson = ua.kinoteka.app.data.model.ThemedEpisodeSerializer.toJson(mergedList),
+                updatedAt = System.currentTimeMillis()
+            )
+            syncMergeMutex.withLock {
+                personalFilmsCache = personalFilmsCache + (updated.id to updated)
+            }
+            filmDao.upsert(updated)
+            syncFilmToCloudDestinations(updated)
+        }
+        Result.success(mergedList)
+    }
+
+    /**
+     * Toggles the watched flag on a single themed episode inside a TV series and syncs to Firestore.
+     */
+    suspend fun toggleThemedEpisodeWatched(
+        filmId: String,
+        episodeStableKey: String
+    ): List<ua.kinoteka.app.data.model.ThemedEpisodeItem> = runOnAppScope {
+        val latest = filmDao.getById(filmId) ?: return@runOnAppScope emptyList()
+        val current = ua.kinoteka.app.data.model.ThemedEpisodeSerializer.fromJson(latest.themedEpisodesJson)
+        if (current.isEmpty()) return@runOnAppScope emptyList()
+        val toggled = current.map { ep ->
+            if (ep.stableKey == episodeStableKey) ep.copy(isWatched = !ep.isWatched) else ep
+        }
+        val updated = latest.copy(
+            themedEpisodesJson = ua.kinoteka.app.data.model.ThemedEpisodeSerializer.toJson(toggled),
+            updatedAt = System.currentTimeMillis()
+        )
+        syncMergeMutex.withLock {
+            if (updated.isPersonal) {
+                personalFilmsCache = personalFilmsCache + (updated.id to updated)
+            }
+        }
+        filmDao.upsert(updated)
+        if (updated.isPersonal) {
+            syncFilmToCloudDestinations(updated)
+        }
+        toggled
     }
 
     /**

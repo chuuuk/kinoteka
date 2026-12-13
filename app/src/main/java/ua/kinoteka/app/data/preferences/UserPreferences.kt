@@ -5,8 +5,10 @@ import ua.kinoteka.app.data.model.BuiltInTabs
 import ua.kinoteka.app.data.model.ColorPalette
 import ua.kinoteka.app.data.model.FirebaseCustomConfig
 import ua.kinoteka.app.data.model.ListDensity
+import ua.kinoteka.app.data.model.SeriesAccordionBlock
 import ua.kinoteka.app.data.model.ThemeMode
 import ua.kinoteka.app.data.model.ViewMode
+import ua.kinoteka.app.data.model.WatchTargetMode
 import java.util.Locale
 
 data class UserPreferences(
@@ -27,10 +29,13 @@ data class UserPreferences(
     val hiddenBuiltInTabs: Set<String> = emptySet(),
     val builtInTabTitles: Map<String, String> = emptyMap(),
     val showWhereToWatchButton: Boolean = false,
+    val watchTargetMode: WatchTargetMode = WatchTargetMode.AUTO,
     val isTvSyncEnabled: Boolean = false,
     val pairedTvDeviceId: String = "",
     val showSpecialEpisodes: Boolean = true,
+    val showThemedEpisodes: Boolean = false,
     val showSimilarFilms: Boolean = true,
+    val seriesBlockOrder: List<SeriesAccordionBlock> = SeriesAccordionBlock.defaultOrder,
     val watchedSpecialEpisodes: Set<String> = emptySet(),
     val dndEnabled: Boolean = false,
     val dndStartHour: Int = DEFAULT_DND_START_HOUR,
@@ -52,10 +57,13 @@ data class UserPreferences(
         get() = hasNonDefaultAppearanceSettings ||
             viewMode != ViewMode.LIST ||
             showWhereToWatchButton ||
+            watchTargetMode != WatchTargetMode.AUTO ||
             isTvSyncEnabled ||
             pairedTvDeviceId.isNotBlank() ||
             !showSpecialEpisodes ||
+            showThemedEpisodes ||
             !showSimilarFilms ||
+            seriesBlockOrder != SeriesAccordionBlock.defaultOrder ||
             mainTabId != BuiltInTabs.WATCHLIST_ID ||
             hiddenBuiltInTabs.isNotEmpty() ||
             builtInTabTitles.isNotEmpty() ||

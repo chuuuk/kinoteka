@@ -2258,10 +2258,26 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
 
     // --- Vibe Tags & Taste Evaluation ---
 
-    fun ensureVibeTags(film: FilmEntity) {
-        if (!film.isPersonal || film.vibeTags.isNotEmpty() || !hasGeminiKey.value) return
+    fun ensureVibeTags(film: FilmEntity, forceRefresh: Boolean = false) {
+        if (!film.isPersonal || (!forceRefresh && film.vibeTags.isNotEmpty()) || !hasGeminiKey.value) return
         viewModelScope.launch {
-            repository.ensureVibeTagsForFilm(film)
+            repository.ensureVibeTagsForFilm(film, forceRefresh = forceRefresh)
+        }
+    }
+
+    suspend fun refreshVibeTags(film: FilmEntity): Result<List<String>> =
+        repository.ensureVibeTagsForFilm(film, forceRefresh = true)
+
+    suspend fun findThemedEpisodesForSeries(
+        film: FilmEntity,
+        themeQuery: String,
+        append: Boolean = true
+    ): Result<List<ua.kinoteka.app.data.model.ThemedEpisodeItem>> =
+        repository.findAndSaveThemedEpisodes(film, themeQuery, append)
+
+    fun toggleThemedEpisodeWatched(filmId: String, episodeStableKey: String) {
+        viewModelScope.launch {
+            repository.toggleThemedEpisodeWatched(filmId, episodeStableKey)
         }
     }
 
@@ -2371,7 +2387,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     suspend fun testAiProvider(settings: AiProviderSettings): Result<String> =
         repository.testAiProvider(settings)
 
-    // --- Card Features: Special Episodes & Similar Films ---
+    // --- Card Features: Special Episodes, Themed Episodes, Block Order, Similar Films & Watch Target ---
 
     fun setShowSpecialEpisodes(enabled: Boolean) {
         viewModelScope.launch {
@@ -2379,9 +2395,31 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         }
     }
 
+    fun setShowThemedEpisodes(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.preferencesRepository.setShowThemedEpisodes(enabled)
+        }
+    }
+
     fun setShowSimilarFilms(enabled: Boolean) {
         viewModelScope.launch {
             repository.preferencesRepository.setShowSimilarFilms(enabled)
+        }
+    }
+
+    fun setSeriesBlockOrder(order: List<ua.kinoteka.app.data.model.SeriesAccordionBlock>) {
+        viewModelScope.launch {
+            repository.preferencesRepository.setSeriesBlockOrder(order)
+        }
+    }
+
+    fun resetSeriesBlockOrder() {
+        setSeriesBlockOrder(ua.kinoteka.app.data.model.SeriesAccordionBlock.defaultOrder)
+    }
+
+    fun setWatchTargetMode(mode: ua.kinoteka.app.data.model.WatchTargetMode) {
+        viewModelScope.launch {
+            repository.preferencesRepository.setWatchTargetMode(mode)
         }
     }
 

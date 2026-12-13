@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Translate
@@ -71,6 +73,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -99,13 +102,17 @@ import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.launch
 import ua.kinoteka.app.data.local.FilmEntity
 import ua.kinoteka.app.data.model.AppUser
+import ua.kinoteka.app.data.model.SeriesAccordionBlock
 import ua.kinoteka.app.data.model.SharedAccountMatch
 import ua.kinoteka.app.data.model.SimilarFilmItem
 import ua.kinoteka.app.data.model.SpecialEpisodeItem
 import ua.kinoteka.app.data.model.SpecialEpisodeTheme
 import ua.kinoteka.app.data.model.TasteEvaluationResult
+import ua.kinoteka.app.data.model.ThemedEpisodeItem
+import ua.kinoteka.app.data.model.ThemedEpisodeSerializer
 import ua.kinoteka.app.data.model.TmdbCollectionDetails
 import ua.kinoteka.app.data.model.TmdbSearchResult
+import ua.kinoteka.app.data.model.WatchTargetMode
 import ua.kinoteka.app.data.remote.StreamingSearchResult
 import ua.kinoteka.app.ui.components.ActionBannerModel
 import ua.kinoteka.app.ui.components.FavoriteFlameAccent
@@ -119,10 +126,14 @@ import ua.kinoteka.app.ui.components.PosterImage
 import ua.kinoteka.app.ui.components.SharedBadgeChip
 import ua.kinoteka.app.ui.components.TasteCheckCapsuleButton
 import ua.kinoteka.app.ui.components.TasteEvaluationDialog
+import ua.kinoteka.app.ui.components.ThemedEpisodesAccordion
 import ua.kinoteka.app.ui.components.WhereToWatchBottomSheet
 import ua.kinoteka.app.ui.components.isFilmShared
+import ua.kinoteka.app.ui.util.rememberAdaptiveWindowInfo
 import ua.kinoteka.app.ui.viewmodel.MainViewModel
+import ua.kinoteka.app.util.CloudStreamLauncher
 import ua.kinoteka.app.util.Formatters
+import ua.kinoteka.app.util.ResolvedWatchTarget
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -152,6 +163,11 @@ fun FilmDetailPagerScreen(
     var listsSheetFilmId by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val topBarHaptics = LocalHapticFeedback.current
+    val pagerContext = LocalContext.current
+    val isTvPaired = prefs.isTvSyncEnabled && prefs.pairedTvDeviceId.isNotBlank()
+    val hasCloudStreamTarget = remember(pagerContext, prefs.watchTargetMode, isTvPaired) {
+        CloudStreamLauncher.resolveTarget(pagerContext, prefs.watchTargetMode, isTvPaired) != ResolvedWatchTarget.None
+    }
     val currentUid = authState.uid.orEmpty().trim()
     val currentEmail = authState.email.orEmpty().trim().lowercase()
     val selfNames = remember(authState, prefs.displayName, usersByUid) {
@@ -361,11 +377,22 @@ fun FilmDetailPagerScreen(
                         )
                     }
                 },
-                showWhereToWatchButton = prefs.showWhereToWatchButton || (prefs.isTvSyncEnabled && prefs.pairedTvDeviceId.isNotBlank()),
+                showWhereToWatchButton = prefs.showWhereToWatchButton || isTvPaired || hasCloudStreamTarget,
+                watchTargetMode = prefs.watchTargetMode,
                 showSpecialEpisodes = prefs.showSpecialEpisodes,
+                showThemedEpisodes = prefs.showThemedEpisodes,
                 showSimilarFilms = prefs.showSimilarFilms,
+                seriesBlockOrder = prefs.seriesBlockOrder,
                 watchedSpecialEpisodes = prefs.watchedSpecialEpisodes,
-                isTvReady = prefs.isTvSyncEnabled && prefs.pairedTvDeviceId.isNotBlank(),
+                isTvReady = isTvPaired,
+                onRefreshVibeTags = { viewModel.refreshVibeTags(film) },
+                onShowBanner = { msg -> activeBanner = ActionBannerModel.Info(msg) },
+                onFindThemedEpisodes = { themeQuery, append ->
+                    viewModel.findThemedEpisodesForSeries(film, themeQuery, append)
+                },
+                onToggleThemedEpisodeWatched = { key ->
+                    viewModel.toggleThemedEpisodeWatched(film.id, key)
+                },
                 onLoadSpecialEpisodes = { viewModel.loadTvSpecialEpisodes(film.tmdbId) },
                 onEnrichSpecialEpisodes = { episodes ->
                     viewModel.enrichTvSpecialEpisodesOnExpand(film, episodes, appLanguage = "uk")
@@ -460,10 +487,17 @@ private fun FilmDetailPage(
     onOpenCollectionPart: (TmdbSearchResult) -> Unit,
     onAddCollectionPart: (TmdbSearchResult) -> Unit,
     showWhereToWatchButton: Boolean,
+    watchTargetMode: WatchTargetMode,
     showSpecialEpisodes: Boolean,
+    showThemedEpisodes: Boolean,
     showSimilarFilms: Boolean,
+    seriesBlockOrder: List<SeriesAccordionBlock>,
     watchedSpecialEpisodes: Set<String>,
     isTvReady: Boolean,
+    onRefreshVibeTags: suspend () -> Result<List<String>>,
+    onShowBanner: (String) -> Unit,
+    onFindThemedEpisodes: suspend (themeQuery: String, append: Boolean) -> Result<List<ThemedEpisodeItem>>,
+    onToggleThemedEpisodeWatched: (String) -> Unit,
     onLoadSpecialEpisodes: suspend () -> List<SpecialEpisodeItem>,
     onEnrichSpecialEpisodes: suspend (List<SpecialEpisodeItem>) -> List<SpecialEpisodeItem>,
     onToggleWatchedSpecialEpisode: (String) -> Unit,
@@ -475,7 +509,9 @@ private fun FilmDetailPage(
 ) {
     val haptics = LocalHapticFeedback.current
     val context = LocalContext.current
+    val windowInfo = rememberAdaptiveWindowInfo()
     val scrollState = rememberScrollState()
+    val rightPaneScrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
 
     var resolvedTrailerKey by remember(film.id, film.trailerKey) { mutableStateOf(film.trailerKey) }
@@ -486,10 +522,18 @@ private fun FilmDetailPage(
     var showShareMenu by remember(film.id) { mutableStateOf(false) }
     var showUserPickerDialog by remember(film.id) { mutableStateOf(false) }
     var isTranslating by remember(film.id) { mutableStateOf(false) }
+    var isRefreshingVibeTags by remember(film.id) { mutableStateOf(false) }
     var showFullscreenPoster by remember(film.id) { mutableStateOf(false) }
     var showWhereToWatch by remember(film.id) { mutableStateOf(false) }
     var showTasteDialog by remember(film.id) { mutableStateOf(false) }
     var showSharedAuthorPopover by remember(film.id) { mutableStateOf(false) }
+
+    val themedEpisodes = remember(film.themedEpisodesJson) {
+        ThemedEpisodeSerializer.fromJson(film.themedEpisodesJson)
+    }
+    val resolvedWatchTarget = remember(context, watchTargetMode, isTvReady) {
+        CloudStreamLauncher.resolveTarget(context, watchTargetMode, isTvReady)
+    }
 
     // Card spoilers (all closed by default)
     var watchOrderExpanded by remember(film.id) { mutableStateOf(false) }
@@ -547,8 +591,8 @@ private fun FilmDetailPage(
         }
     }
 
-    LaunchedEffect(scrollState.isScrollInProgress) {
-        if (scrollState.isScrollInProgress && showSharedAuthorPopover) {
+    LaunchedEffect(scrollState.isScrollInProgress, rightPaneScrollState.isScrollInProgress) {
+        if ((scrollState.isScrollInProgress || rightPaneScrollState.isScrollInProgress) && showSharedAuthorPopover) {
             showSharedAuthorPopover = false
         }
     }
@@ -559,13 +603,149 @@ private fun FilmDetailPage(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .imePadding()
-            .verticalScroll(scrollState)
-            .padding(horizontal = 18.dp, vertical = 8.dp)
-    ) {
+    val triggerVibeRefresh: () -> Unit = {
+        if (!isRefreshingVibeTags) {
+            isRefreshingVibeTags = true
+            scope.launch {
+                val res = onRefreshVibeTags()
+                isRefreshingVibeTags = false
+                res.fold(
+                    onSuccess = { tags ->
+                        if (tags.isEmpty()) {
+                            onShowBanner("Не вдалося підібрати вайб-теги")
+                        }
+                    },
+                    onFailure = { err ->
+                        onShowBanner(err.message ?: "Помилка оновлення вайб-тегів")
+                    }
+                )
+            }
+        }
+    }
+
+    val vibeTagsBlock: @Composable (Boolean) -> Unit = { horizontalFlow ->
+        if (film.vibeTags.isNotEmpty()) {
+            if (horizontalFlow) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FlowRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        film.vibeTags.forEach { vibeTag ->
+                            VibeTagPill(vibeTag)
+                        }
+                    }
+                    if (isInLibrary && hasGeminiKey) {
+                        IconButton(
+                            onClick = triggerVibeRefresh,
+                            enabled = !isRefreshingVibeTags,
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            if (isRefreshingVibeTags) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 1.8.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Оновити вайб-теги",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.padding(top = 2.dp)
+                ) {
+                    film.vibeTags.forEachIndexed { idx, vibeTag ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            VibeTagPill(vibeTag)
+                            if (idx == 0 && isInLibrary && hasGeminiKey) {
+                                IconButton(
+                                    onClick = triggerVibeRefresh,
+                                    enabled = !isRefreshingVibeTags,
+                                    modifier = Modifier.size(24.dp)
+                                ) {
+                                    if (isRefreshingVibeTags) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(12.dp),
+                                            strokeWidth = 1.6.dp
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = "Оновити вайб-теги",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (isInLibrary && hasGeminiKey) {
+            val pillShape = RoundedCornerShape(50)
+            Surface(
+                shape = pillShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
+                modifier = Modifier
+                    .padding(top = if (horizontalFlow) 0.dp else 2.dp, bottom = if (horizontalFlow) 12.dp else 0.dp)
+                    .clip(pillShape)
+                    .clickable(enabled = !isRefreshingVibeTags) { triggerVibeRefresh() }
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    if (isRefreshingVibeTags) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(13.dp),
+                            strokeWidth = 1.8.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    Text(
+                        text = if (isRefreshingVibeTags) "Підбираємо теги..." else "Підібрати вайб-теги",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    }
+
+    val headerBlock: @Composable (Boolean) -> Unit = { includeVibeTags ->
         // 1. Compact Horizontal Header: 120dp Poster on left + Info Column on right (Reference 1 & 2)
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -814,50 +994,14 @@ private fun FilmDetailPage(
                 }
 
                 // Vertical stack of rounded pill vibe-tag chips inside the right column (Reference 1 & 2)
-                if (film.vibeTags.isNotEmpty()) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier.padding(top = 2.dp)
-                    ) {
-                        film.vibeTags.forEach { vibeTag ->
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
-                                ),
-                                tonalElevation = 0.dp,
-                                shadowElevation = 0.dp
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = vibeTag,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
+                if (includeVibeTags) {
+                    vibeTagsBlock(false)
                 }
             }
         }
+    }
 
+    val actionControlsBlock: @Composable () -> Unit = {
         // Prominent «+ Додати в бібліотеку» button when opened from Search / Notification / Deep link
         AnimatedVisibility(
             visible = !isInLibrary,
@@ -1168,7 +1312,7 @@ private fun FilmDetailPage(
             }
         }
 
-        // 3.5. Full-width «Де подивитись?» Button (TV playback lives per-source inside the bottom sheet)
+        // 3.5. Full-width «Де подивитись?» Button (routes to local CloudStream / TV / Ukrainian sites inside the sheet)
         if (showWhereToWatchButton) {
             OutlinedButton(
                 onClick = { showWhereToWatch = true },
@@ -1185,16 +1329,22 @@ private fun FilmDetailPage(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(Modifier.width(8.dp))
+                val watchLabel = when (resolvedWatchTarget) {
+                    is ResolvedWatchTarget.Local -> "Де подивитись? · CloudStream"
+                    ResolvedWatchTarget.Tv -> "Де подивитись? · ТБ"
+                    ResolvedWatchTarget.None -> "Де подивитись?"
+                }
                 Text(
-                    text = "Де подивитись?",
+                    text = watchLabel,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Medium
                 )
             }
         }
+    }
 
+    val descriptionCardBlock: @Composable () -> Unit = {
         // 4. Full Description (Strict Ukrainian Rule + optional «Перекласти» button)
-        Spacer(Modifier.height(14.dp))
         val hasUkOverview = Formatters.hasUkrainianOverview(film.overview)
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -1264,7 +1414,9 @@ private fun FilmDetailPage(
                 )
             }
         }
+    }
 
+    val watchOrderCardBlock: @Composable () -> Unit = {
         // 4.5. Franchise Watch Order Spoiler: «Порядок перегляду» (collapsed by default; hidden for standalone titles)
         val collectionParts = collectionDetails?.parts.orEmpty()
         val showWatchOrderCard = film.collectionId != null && (isLoadingCollection || collectionParts.size > 1)
@@ -1487,7 +1639,9 @@ private fun FilmDetailPage(
                 }
             }
         }
+    }
 
+    val specialsAccordionBlock: @Composable () -> Unit = {
         // 4.6. Special Episodes Spoiler («Спеціальні епізоди» for TV shows — hidden completely when empty)
         val showSpecialsCard = showSpecialEpisodes &&
             film.mediaType.equals("tv", ignoreCase = true) &&
@@ -1620,6 +1774,17 @@ private fun FilmDetailPage(
                                                 maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )
+                                            if (ep.originalTitle.isNotBlank() &&
+                                                !ep.originalTitle.equals(ep.title, ignoreCase = true)
+                                            ) {
+                                                Text(
+                                                    text = ep.originalTitle,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                             Text(
                                                 text = epMeta,
                                                 style = MaterialTheme.typography.labelSmall,
@@ -1671,7 +1836,22 @@ private fun FilmDetailPage(
                 }
             }
         }
+    }
 
+    val themedAccordionBlock: @Composable () -> Unit = {
+        if (showThemedEpisodes && film.mediaType.equals("tv", ignoreCase = true)) {
+            Spacer(Modifier.height(12.dp))
+            ThemedEpisodesAccordion(
+                filmId = film.id,
+                episodes = themedEpisodes,
+                hasAiConfigured = hasGeminiKey,
+                onFindThemedEpisodes = onFindThemedEpisodes,
+                onToggleWatched = onToggleThemedEpisodeWatched
+            )
+        }
+    }
+
+    val similarAccordionBlock: @Composable () -> Unit = {
         // 4.7. Similar Films / Series Spoiler («Схожі» — lazy-loaded on expand with caching; hidden when empty)
         val showSimilarCard = showSimilarFilms && film.tmdbId > 0 && (!similarLoaded || similarItems.isNotEmpty())
         if (showSimilarCard) {
@@ -1853,7 +2033,19 @@ private fun FilmDetailPage(
                 }
             }
         }
+    }
 
+    val reorderableAccordionsBlock: @Composable () -> Unit = {
+        seriesBlockOrder.forEach { block ->
+            when (block) {
+                SeriesAccordionBlock.SPECIAL_EPISODES -> specialsAccordionBlock()
+                SeriesAccordionBlock.THEMED_EPISODES -> themedAccordionBlock()
+                SeriesAccordionBlock.SIMILAR -> similarAccordionBlock()
+            }
+        }
+    }
+
+    val footerAndTasteBlock: @Composable () -> Unit = {
         val showTasteCheckButton = watchedCount >= 15 && hasGeminiKey
 
         if (isInLibrary) {
@@ -1895,7 +2087,7 @@ private fun FilmDetailPage(
             Spacer(Modifier.height(18.dp))
         }
 
-        // 6. Personalized Taste Evaluation («✨ Чи підійде мені?») — strictly shown only when >= 15 watched & Gemini key configured
+        // 6. Personalized Taste Evaluation («✨ Чи підійде мені?») — shown only when >= 15 watched & AI configured
         if (showTasteCheckButton) {
             Box(
                 modifier = Modifier
@@ -1907,6 +2099,62 @@ private fun FilmDetailPage(
                     onClick = { showTasteDialog = true }
                 )
             }
+        }
+    }
+
+    // Adaptive Layout: Two-Column Pane on Expanded (>= 840dp), Single Column on Compact / Medium
+    if (windowInfo.useTwoPaneDetail) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(380.dp)
+                    .fillMaxHeight()
+                    .verticalScroll(scrollState)
+                    .padding(bottom = 16.dp)
+            ) {
+                headerBlock(false)
+                actionControlsBlock()
+                footerAndTasteBlock()
+            }
+            VerticalDivider(
+                modifier = Modifier.fillMaxHeight(),
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .verticalScroll(rightPaneScrollState)
+                    .padding(bottom = 24.dp)
+            ) {
+                vibeTagsBlock(true)
+                descriptionCardBlock()
+                watchOrderCardBlock()
+                reorderableAccordionsBlock()
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding()
+                .verticalScroll(scrollState)
+                .padding(horizontal = 18.dp, vertical = 8.dp)
+        ) {
+            headerBlock(true)
+            actionControlsBlock()
+            Spacer(Modifier.height(14.dp))
+            descriptionCardBlock()
+            watchOrderCardBlock()
+            reorderableAccordionsBlock()
+            footerAndTasteBlock()
         }
     }
 
@@ -2023,6 +2271,7 @@ private fun FilmDetailPage(
         WhereToWatchBottomSheet(
             film = film,
             onSearch = onSearchStreaming,
+            watchTargetMode = watchTargetMode,
             onOpenOnTv = if (isTvReady) {
                 { directUrl, providerName ->
                     onOpenOnTv(directUrl, providerName)
@@ -2065,6 +2314,42 @@ private fun FilmDetailPage(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun VibeTagPill(vibeTag: String) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+        border = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+        ),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = vibeTag,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

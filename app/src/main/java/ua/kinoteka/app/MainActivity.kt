@@ -172,6 +172,10 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = barStyle,
             navigationBarStyle = barStyle
         )
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !isDark
+            isAppearanceLightNavigationBars = !isDark
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -21,8 +21,10 @@ import ua.kinoteka.app.data.model.BuiltInTabs
 import ua.kinoteka.app.data.model.ColorPalette
 import ua.kinoteka.app.data.model.FirebaseCustomConfig
 import ua.kinoteka.app.data.model.ListDensity
+import ua.kinoteka.app.data.model.SeriesAccordionBlock
 import ua.kinoteka.app.data.model.ThemeMode
 import ua.kinoteka.app.data.model.ViewMode
+import ua.kinoteka.app.data.model.WatchTargetMode
 import ua.kinoteka.app.util.AiKeyValidator
 import ua.kinoteka.app.util.NotificationHelper
 import ua.kinoteka.app.util.SecureKeyStore
@@ -49,10 +51,13 @@ class PreferencesRepository(private val context: Context) {
         val HIDDEN_BUILTIN_TABS = stringPreferencesKey("hidden_builtin_tabs_json")
         val BUILTIN_TAB_TITLES = stringPreferencesKey("builtin_tab_titles_json")
         val SHOW_WHERE_TO_WATCH = booleanPreferencesKey("show_where_to_watch_button")
+        val WATCH_TARGET_MODE = stringPreferencesKey("watch_target_mode")
         val IS_TV_SYNC_ENABLED = booleanPreferencesKey("is_tv_sync_enabled")
         val PAIRED_TV_DEVICE_ID = stringPreferencesKey("paired_tv_device_id")
         val SHOW_SPECIAL_EPISODES = booleanPreferencesKey("show_special_episodes")
+        val SHOW_THEMED_EPISODES = booleanPreferencesKey("show_themed_episodes")
         val SHOW_SIMILAR_FILMS = booleanPreferencesKey("show_similar_films")
+        val SERIES_BLOCK_ORDER = stringPreferencesKey("series_block_order_json")
         val WATCHED_SPECIAL_EPISODES = stringSetPreferencesKey("watched_special_episodes")
         val DND_ENABLED = booleanPreferencesKey("dnd_enabled")
         val DND_START_HOUR = intPreferencesKey("dnd_start_hour")
@@ -126,6 +131,16 @@ class PreferencesRepository(private val context: Context) {
         }
         val effectiveGemini = parsedAiCfg.geminiSettings.apiKey.ifBlank { decGemini }
 
+        val seriesBlockOrderRaw = prefs[Keys.SERIES_BLOCK_ORDER]
+        val seriesBlockOrder = if (!seriesBlockOrderRaw.isNullOrBlank()) {
+            runCatching {
+                val arr = JSONArray(seriesBlockOrderRaw)
+                SeriesAccordionBlock.normalizeOrder(List(arr.length()) { arr.optString(it) })
+            }.getOrDefault(SeriesAccordionBlock.defaultOrder)
+        } else {
+            SeriesAccordionBlock.defaultOrder
+        }
+
         val resolved = UserPreferences(
             displayName = prefs[Keys.DISPLAY_NAME] ?: "",
             themeMode = ThemeMode.fromKey(prefs[Keys.THEME_MODE]),
@@ -144,10 +159,13 @@ class PreferencesRepository(private val context: Context) {
             hiddenBuiltInTabs = hiddenBuiltInTabs,
             builtInTabTitles = builtInTabTitles,
             showWhereToWatchButton = prefs[Keys.SHOW_WHERE_TO_WATCH] ?: false,
+            watchTargetMode = WatchTargetMode.fromKey(prefs[Keys.WATCH_TARGET_MODE]),
             isTvSyncEnabled = prefs[Keys.IS_TV_SYNC_ENABLED] ?: false,
             pairedTvDeviceId = prefs[Keys.PAIRED_TV_DEVICE_ID] ?: "",
             showSpecialEpisodes = prefs[Keys.SHOW_SPECIAL_EPISODES] ?: true,
+            showThemedEpisodes = prefs[Keys.SHOW_THEMED_EPISODES] ?: false,
             showSimilarFilms = prefs[Keys.SHOW_SIMILAR_FILMS] ?: true,
+            seriesBlockOrder = seriesBlockOrder,
             watchedSpecialEpisodes = prefs[Keys.WATCHED_SPECIAL_EPISODES] ?: emptySet(),
             dndEnabled = prefs[Keys.DND_ENABLED] ?: false,
             dndStartHour = (prefs[Keys.DND_START_HOUR] ?: UserPreferences.DEFAULT_DND_START_HOUR).coerceIn(0, 23),
@@ -220,8 +238,23 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.SHOW_SPECIAL_EPISODES] = enabled }
     }
 
+    suspend fun setShowThemedEpisodes(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_THEMED_EPISODES] = enabled }
+    }
+
     suspend fun setShowSimilarFilms(enabled: Boolean) {
         context.dataStore.edit { it[Keys.SHOW_SIMILAR_FILMS] = enabled }
+    }
+
+    suspend fun setSeriesBlockOrder(order: List<SeriesAccordionBlock>) {
+        val normalized = SeriesAccordionBlock.normalizeOrder(order.map { it.key })
+        val arr = JSONArray()
+        normalized.forEach { arr.put(it.key) }
+        context.dataStore.edit { it[Keys.SERIES_BLOCK_ORDER] = arr.toString() }
+    }
+
+    suspend fun setWatchTargetMode(mode: WatchTargetMode) {
+        context.dataStore.edit { it[Keys.WATCH_TARGET_MODE] = mode.key }
     }
 
     suspend fun toggleWatchedSpecialEpisode(episodeKey: String): Boolean {
@@ -397,10 +430,13 @@ class PreferencesRepository(private val context: Context) {
             it[Keys.HIDDEN_BUILTIN_TABS] = "[]"
             it[Keys.BUILTIN_TAB_TITLES] = "{}"
             it[Keys.SHOW_WHERE_TO_WATCH] = false
+            it[Keys.WATCH_TARGET_MODE] = WatchTargetMode.AUTO.key
             it[Keys.IS_TV_SYNC_ENABLED] = false
             it[Keys.PAIRED_TV_DEVICE_ID] = ""
             it[Keys.SHOW_SPECIAL_EPISODES] = true
+            it[Keys.SHOW_THEMED_EPISODES] = false
             it[Keys.SHOW_SIMILAR_FILMS] = true
+            it.remove(Keys.SERIES_BLOCK_ORDER)
             it[Keys.DND_ENABLED] = false
             it[Keys.DND_START_HOUR] = UserPreferences.DEFAULT_DND_START_HOUR
             it[Keys.DND_START_MINUTE] = UserPreferences.DEFAULT_DND_START_MINUTE

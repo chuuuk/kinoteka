@@ -1046,7 +1046,9 @@ class GeminiApiService(
     }
 
     /**
-     * Generates 2–3 short Ukrainian atmospheric Vibe Tags (2–3 words each) for a movie/series once.
+     * Generates 2–3 short Ukrainian atmospheric Vibe Tags (2–3 words each) for a movie/series
+     * across all configured AI providers using a JSON object schema compatible with strict
+     * OpenAI/Groq/Mistral `json_object` mode as well as Gemini/OpenRouter/Anthropic.
      */
     suspend fun generateVibeTags(
         film: FilmEntity,
@@ -1070,8 +1072,8 @@ class GeminiApiService(
                 Generate 2 to 3 ultra-short Ukrainian atmospheric vibe tags (2 to 3 words each, NO hashtags, NO emojis) describing the mood, pacing, or signature feel of the title in the external metadata block below.
                 Examples: "Непередбачуваний фінал", "Затишна осінь", "Напружений трилер", "Сімейне тепло", "Стильний нуар".
                 Do NOT repeat generic genre names alone.
-                Return ONLY a valid raw JSON array of 2 to 3 short Ukrainian strings (no markdown fences or extra text), e.g.:
-                ["Непередбачуваний фінал", "Стильний нуар"]
+                Return ONLY a valid raw JSON object (no markdown fences or extra text) with key "tags":
+                {"tags": ["Непередбачуваний фінал", "Стильний нуар"]}
 
                 $wrappedMeta
             """.trimIndent()
@@ -1087,11 +1089,39 @@ class GeminiApiService(
 
             val cleaned = sanitizeMalformedJson(stripMarkdownCodeFence(extractCandidateText(callResult.body)))
             PromptInjectionGuard.checkRawModelBlocked(cleaned, "vibe_tags")
-            val arrStart = cleaned.indexOf('[')
-            val arrEnd = cleaned.lastIndexOf(']')
-            val arr = if (arrStart >= 0 && arrEnd > arrStart) {
-                runCatching { JSONArray(cleaned.substring(arrStart, arrEnd + 1)) }.getOrNull()
-            } else null
+
+            // Parse either JSON object {"tags": [...]} / {"vibeTags": [...]} or raw JSON array [...]
+            var arr: JSONArray? = null
+            val objStart = cleaned.indexOf('{')
+            val objEnd = cleaned.lastIndexOf('}')
+            if (objStart >= 0 && objEnd > objStart) {
+                val parsedObj = runCatching { JSONObject(cleaned.substring(objStart, objEnd + 1)) }.getOrNull()
+                if (parsedObj != null) {
+                    PromptInjectionGuard.checkModelBlockedResponse(parsedObj, "vibe_tags")
+                    arr = parsedObj.optJSONArray("tags")
+                        ?: parsedObj.optJSONArray("vibeTags")
+                        ?: parsedObj.optJSONArray("vibes")
+                        ?: run {
+                            val keys = parsedObj.keys()
+                            var found: JSONArray? = null
+                            while (keys.hasNext()) {
+                                val candidate = parsedObj.optJSONArray(keys.next())
+                                if (candidate != null) {
+                                    found = candidate
+                                    break
+                                }
+                            }
+                            found
+                        }
+                }
+            }
+            if (arr == null) {
+                val arrStart = cleaned.indexOf('[')
+                val arrEnd = cleaned.lastIndexOf(']')
+                if (arrStart >= 0 && arrEnd > arrStart) {
+                    arr = runCatching { JSONArray(cleaned.substring(arrStart, arrEnd + 1)) }.getOrNull()
+                }
+            }
 
             val tags = mutableListOf<String>()
             if (arr != null) {
@@ -1100,13 +1130,124 @@ class GeminiApiService(
                         .replace("#", "")
                         .replace("✨", "")
                         .trim()
-                    if (tag.length in 3..36 && tags.none { it.equals(tag, ignoreCase = true) }) {
+                    if (tag.length in 3..42 && tags.none { it.equals(tag, ignoreCase = true) }) {
                         tags.add(tag)
                     }
                 }
             }
-            AppLogger.info(LogSource.GEMINI, "Вайб-теги для «${film.titleUk}»: ${tags.joinToString(", ")}")
+            AppLogger.info(
+                LogSource.GEMINI,
+                "Vibe tags generated via model=${callResult.model} for '${film.titleUk}': ${tags.joinToString(", ")}"
+            )
             tags.take(3)
+        }
+    }
+
+    /**
+     * Finds real episodes from regular seasons of a TV series matching a requested holiday/theme
+     * (e.g., Christmas/New Year, Halloween, Thanksgiving, time travel) using the active AI chain.
+     */
+    suspend fun findThemedSeriesEpisodes(
+        film: FilmEntity,
+        themeQuery: String,
+        apiKey: String
+    ): Result<List<ua.kinoteka.app.data.model.ThemedEpisodeItem>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanKey = apiKey.trim()
+            requireAiAvailable(cleanKey, requireVision = false)
+            val safeTheme = PromptInjectionGuard.sanitizeExternalMetadata(themeQuery, 120)
+            require(safeTheme.isNotBlank()) { "Вкажіть тему для пошуку серій" }
+
+            val safeTitle = PromptInjectionGuard.sanitizeExternalMetadata(film.titleUk, 140)
+            val safeOrig = PromptInjectionGuard.sanitizeExternalMetadata(film.originalTitle, 140)
+            val seasonsInfo = film.seasonsCount?.takeIf { it > 0 }?.toString() ?: "unknown"
+            val wrappedMeta = PromptInjectionGuard.wrapExternalMetadata(
+                "Series: $safeTitle ($safeOrig, ${film.year ?: "—"})\nSeasons: $seasonsInfo"
+            )
+            val wrappedTheme = PromptInjectionGuard.wrapUntrustedInput(safeTheme)
+
+            val prompt = """
+                You are a TV series episode expert. Find real, verified episodes from REGULAR seasons (Season >= 1, NOT Season 0 specials) of the TV series below that clearly match the user's requested theme.
+                Only include episodes you are confident genuinely exist in this series with accurate seasonNumber and episodeNumber. Do NOT invent fake episodes. If none match, return {"episodes": []}.
+                Return up to 12 most notable matching episodes sorted chronologically by seasonNumber, then episodeNumber.
+                Every episode must have:
+                - "seasonNumber": integer >= 1
+                - "episodeNumber": integer >= 1
+                - "titleUk": natural Ukrainian episode title (no Russianisms)
+                - "originalTitle": original English/native episode title
+                - "year": integer release year of that episode (or null if uncertain)
+                - "reasonUk": concise 1-sentence Ukrainian summary explaining why this episode fits the theme (max 140 chars)
+
+                Return ONLY a valid raw JSON object (no markdown fences):
+                {"episodes": [{"seasonNumber": 2, "episodeNumber": 10, "titleUk": "...", "originalTitle": "...", "year": 2005, "reasonUk": "..."}]}
+
+                $wrappedMeta
+                $wrappedTheme
+            """.trimIndent()
+
+            val callResult = executeWithFallback(
+                apiKey = cleanKey,
+                payload = buildTextRequestPayload(
+                    text = prompt,
+                    expectJson = true,
+                    temperature = 0.25
+                )
+            )
+
+            val cleaned = sanitizeMalformedJson(stripMarkdownCodeFence(extractCandidateText(callResult.body)))
+            PromptInjectionGuard.checkRawModelBlocked(cleaned, "themed_episodes")
+            val objStart = cleaned.indexOf('{')
+            val objEnd = cleaned.lastIndexOf('}')
+            val root = if (objStart >= 0 && objEnd > objStart) {
+                runCatching { JSONObject(cleaned.substring(objStart, objEnd + 1)) }.getOrNull()
+            } else null
+
+            if (root != null) {
+                PromptInjectionGuard.checkModelBlockedResponse(root, "themed_episodes")
+            }
+
+            val arr = root?.optJSONArray("episodes") ?: run {
+                val aStart = cleaned.indexOf('[')
+                val aEnd = cleaned.lastIndexOf(']')
+                if (aStart >= 0 && aEnd > aStart) {
+                    runCatching { JSONArray(cleaned.substring(aStart, aEnd + 1)) }.getOrNull()
+                } else null
+            }
+
+            val found = mutableListOf<ua.kinoteka.app.data.model.ThemedEpisodeItem>()
+            val seen = mutableSetOf<String>()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val s = item.optInt("seasonNumber", 0)
+                    val e = item.optInt("episodeNumber", 0)
+                    if (s <= 0 || e <= 0) continue
+                    val key = "S${s}E${e}"
+                    if (!seen.add(key)) continue
+                    val titleUk = item.optString("titleUk", "").trim()
+                    val orig = item.optString("originalTitle", "").trim()
+                    if (titleUk.isBlank() && orig.isBlank()) continue
+                    val year = item.optInt("year", 0).takeIf { it in 1920..2100 }
+                    val reasonUk = item.optString("reasonUk", "").trim().take(180)
+                    found.add(
+                        ua.kinoteka.app.data.model.ThemedEpisodeItem(
+                            seasonNumber = s,
+                            episodeNumber = e,
+                            titleUk = titleUk.ifBlank { orig },
+                            originalTitle = orig,
+                            year = year,
+                            reasonUk = reasonUk,
+                            themeLabel = safeTheme,
+                            isWatched = false
+                        )
+                    )
+                }
+            }
+            AppLogger.info(
+                LogSource.GEMINI,
+                "Themed episodes query model=${callResult.model} series='${film.titleUk}' theme='$safeTheme' count=${found.size}"
+            )
+            found.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
         }
     }
 

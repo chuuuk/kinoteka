@@ -595,6 +595,14 @@ class FirebaseManager(private val context: Context) {
             ?.distinct()
             ?.take(3)
             ?: emptyList()
+        val themedEpisodes = ua.kinoteka.app.data.model.ThemedEpisodeSerializer.fromFirestoreList(
+            doc.get("themedEpisodes")
+        )
+        val themedEpisodesJson = if (themedEpisodes.isNotEmpty()) {
+            ua.kinoteka.app.data.model.ThemedEpisodeSerializer.toJson(themedEpisodes)
+        } else {
+            "[]"
+        }
 
         val rawOverview = doc.getString("overview").orEmpty()
         val sanitizedOverview = if (Formatters.hasUkrainianOverview(rawOverview)) rawOverview else ""
@@ -635,44 +643,55 @@ class FirebaseManager(private val context: Context) {
             collectionName = doc.getString("collectionName")?.takeIf { it.isNotBlank() },
             theatricalReleaseDate = doc.getString("theatricalReleaseDate")?.takeIf { it.isNotBlank() },
             digitalReleaseDate = doc.getString("digitalReleaseDate")?.takeIf { it.isNotBlank() },
-            vibeTags = vibeTags
+            vibeTags = vibeTags,
+            themedEpisodesJson = themedEpisodesJson
         )
     }.getOrNull()
 
-    private fun filmToFirestoreMap(film: FilmEntity): HashMap<String, Any?> = hashMapOf(
-        "tmdbId" to film.tmdbId,
-        "mediaType" to film.mediaType,
-        "category" to film.category,
-        "titleUk" to film.titleUk,
-        "originalTitle" to film.originalTitle,
-        "overview" to film.overview,
-        "overviewEn" to film.overviewEn,
-        "posterUrl" to film.posterUrl,
-        "year" to film.year,
-        "imdbId" to film.imdbId,
-        "imdbRating" to film.imdbRating,
-        "tmdbRating" to film.tmdbRating,
-        "genres" to film.genres,
-        "genreIds" to film.genreIds,
-        "countries" to film.countries,
-        "runtimeMinutes" to film.runtimeMinutes,
-        "seasonsCount" to film.seasonsCount,
-        "trailerKey" to film.trailerKey,
-        "isWatched" to film.isWatched,
-        "isRewatch" to film.isRewatch,
-        "isFavorite" to film.isFavorite,
-        "customLists" to film.customLists,
-        "addedBy" to film.addedBy,
-        "addedByName" to film.addedBy,
-        "addedByUid" to film.addedByUid,
-        "addedAt" to film.addedAt,
-        "updatedAt" to film.updatedAt,
-        "collectionId" to film.collectionId,
-        "collectionName" to film.collectionName,
-        "theatricalReleaseDate" to film.theatricalReleaseDate,
-        "digitalReleaseDate" to film.digitalReleaseDate,
-        "vibeTags" to film.vibeTags
-    )
+    private fun filmToFirestoreMap(film: FilmEntity): HashMap<String, Any?> {
+        val map = hashMapOf<String, Any?>(
+            "tmdbId" to film.tmdbId,
+            "mediaType" to film.mediaType,
+            "category" to film.category,
+            "titleUk" to film.titleUk,
+            "originalTitle" to film.originalTitle,
+            "overview" to film.overview,
+            "overviewEn" to film.overviewEn,
+            "posterUrl" to film.posterUrl,
+            "year" to film.year,
+            "imdbId" to film.imdbId,
+            "imdbRating" to film.imdbRating,
+            "tmdbRating" to film.tmdbRating,
+            "genres" to film.genres,
+            "genreIds" to film.genreIds,
+            "countries" to film.countries,
+            "runtimeMinutes" to film.runtimeMinutes,
+            "seasonsCount" to film.seasonsCount,
+            "trailerKey" to film.trailerKey,
+            "isWatched" to film.isWatched,
+            "isRewatch" to film.isRewatch,
+            "isFavorite" to film.isFavorite,
+            "customLists" to film.customLists,
+            "addedBy" to film.addedBy,
+            "addedByName" to film.addedBy,
+            "addedByUid" to film.addedByUid,
+            "addedAt" to film.addedAt,
+            "updatedAt" to film.updatedAt,
+            "collectionId" to film.collectionId,
+            "collectionName" to film.collectionName,
+            "theatricalReleaseDate" to film.theatricalReleaseDate,
+            "digitalReleaseDate" to film.digitalReleaseDate
+        )
+        // Non-destructive merge: never overwrite existing Firestore vibeTags or themedEpisodes with empty lists
+        if (film.vibeTags.isNotEmpty()) {
+            map["vibeTags"] = film.vibeTags
+        }
+        val themedList = ua.kinoteka.app.data.model.ThemedEpisodeSerializer.fromJson(film.themedEpisodesJson)
+        if (themedList.isNotEmpty()) {
+            map["themedEpisodes"] = ua.kinoteka.app.data.model.ThemedEpisodeSerializer.toFirestoreList(themedList)
+        }
+        return map
+    }
 
     private fun parseSharedListDocument(doc: DocumentSnapshot): CustomListEntity? {
         val docId = doc.id.trim()

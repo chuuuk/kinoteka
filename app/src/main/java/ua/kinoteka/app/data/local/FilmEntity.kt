@@ -39,7 +39,8 @@ data class FilmEntity(
     val collectionName: String? = null,
     val theatricalReleaseDate: String? = null, // ISO YYYY-MM-DD (movie theatrical/primary or TV first_air_date)
     val digitalReleaseDate: String? = null, // ISO YYYY-MM-DD (TMDB movie release type 4, null if same as theatrical)
-    val vibeTags: List<String> = emptyList()
+    val vibeTags: List<String> = emptyList(),
+    val themedEpisodesJson: String = "[]"
 ) {
     val mediaCategory: MediaCategory
         get() = MediaCategory.resolve(mediaType, genreIds)

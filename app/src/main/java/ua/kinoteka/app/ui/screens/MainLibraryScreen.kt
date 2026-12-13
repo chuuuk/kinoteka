@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -77,7 +78,10 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.outlined.Notifications
@@ -100,6 +104,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -108,6 +114,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -204,10 +211,13 @@ import ua.kinoteka.app.ui.components.TabDeleteConfirmDialog
 import ua.kinoteka.app.ui.components.WhereToWatchBottomSheet
 import ua.kinoteka.app.ui.components.isFilmShared
 import ua.kinoteka.app.ui.theme.ImdbGold
+import ua.kinoteka.app.ui.util.rememberAdaptiveWindowInfo
 import ua.kinoteka.app.ui.viewmodel.LibraryDisplayItem
 import ua.kinoteka.app.ui.viewmodel.LibraryTab
 import ua.kinoteka.app.ui.viewmodel.MainViewModel
+import ua.kinoteka.app.util.CloudStreamLauncher
 import ua.kinoteka.app.util.Formatters
+import ua.kinoteka.app.util.ResolvedWatchTarget
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -262,6 +272,13 @@ fun MainLibraryScreen(
     }
 
     val context = LocalContext.current
+    val windowInfo = rememberAdaptiveWindowInfo()
+    val isWideListGrid = windowInfo.widthClass.isAtLeastMedium
+    val usesGridLayout = prefs.viewMode != ViewMode.LIST || isWideListGrid
+    val isTvPaired = prefs.isTvSyncEnabled && prefs.pairedTvDeviceId.isNotBlank()
+    val hasCloudStreamTarget = remember(context, prefs.watchTargetMode, isTvPaired) {
+        CloudStreamLauncher.resolveTarget(context, prefs.watchTargetMode, isTvPaired) != ResolvedWatchTarget.None
+    }
     val density = LocalDensity.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -518,9 +535,9 @@ fun MainLibraryScreen(
     val activeListState = listStates.getOrPut(selectedTabId) { LazyListState() }
     val activeGridState = gridStates.getOrPut(selectedTabId) { LazyGridState() }
 
-    val showScrollToTop by remember(prefs.viewMode, activeListState, activeGridState) {
+    val showScrollToTop by remember(usesGridLayout, activeListState, activeGridState) {
         derivedStateOf {
-            if (prefs.viewMode == ViewMode.LIST) {
+            if (!usesGridLayout) {
                 activeListState.firstVisibleItemIndex >= 5
             } else {
                 activeGridState.firstVisibleItemIndex >= 5
@@ -565,15 +582,15 @@ fun MainLibraryScreen(
     }
 
     // Auto-collapse filter panel when user scrolls list/grid down >= 2 items (unless a filter dropdown is open)
-    LaunchedEffect(activeListState, activeGridState, filterExpanded, anyFilterDropdownOpen, prefs.viewMode, filterInteractionToken) {
+    LaunchedEffect(activeListState, activeGridState, filterExpanded, anyFilterDropdownOpen, usesGridLayout, filterInteractionToken) {
         if (!filterExpanded || anyFilterDropdownOpen) return@LaunchedEffect
-        val startIdx = if (prefs.viewMode == ViewMode.LIST) {
+        val startIdx = if (!usesGridLayout) {
             activeListState.firstVisibleItemIndex
         } else {
             activeGridState.firstVisibleItemIndex
         }
         snapshotFlow {
-            if (prefs.viewMode == ViewMode.LIST) activeListState.firstVisibleItemIndex
+            if (!usesGridLayout) activeListState.firstVisibleItemIndex
             else activeGridState.firstVisibleItemIndex
         }
             .distinctUntilChanged()
@@ -657,7 +674,7 @@ fun MainLibraryScreen(
                 onClick = {
                     isSearchBarVisible = true
                     scope.launch {
-                        if (prefs.viewMode == ViewMode.LIST) {
+                        if (!usesGridLayout) {
                             activeListState.animateScrollToItem(0)
                         } else {
                             activeGridState.animateScrollToItem(0)
@@ -667,11 +684,87 @@ fun MainLibraryScreen(
             )
         }
     ) { innerPadding ->
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(bottom = innerPadding.calculateBottomPadding())
         ) {
+            if (windowInfo.useNavigationRail && tabs.isNotEmpty()) {
+                NavigationRail(
+                    containerColor = headerSurfaceColor,
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .statusBarsPadding()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                            .padding(vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        tabs.forEach { tab ->
+                            val isSelected = tab.id == activeTabIdForHighlight
+                            val tabIcon = when {
+                                tab.id == BuiltInTabs.WATCHLIST_ID -> Icons.Rounded.Home
+                                tab.id == BuiltInTabs.WATCHED_ID -> Icons.Rounded.Visibility
+                                tab.isShared -> Icons.Rounded.Group
+                                else -> Icons.Rounded.Folder
+                            }
+                            NavigationRailItem(
+                                selected = isSelected,
+                                onClick = { scrollToTabById(tab.id) },
+                                icon = {
+                                    Icon(
+                                        imageVector = tabIcon,
+                                        contentDescription = tab.title,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = "${tab.title} (${tab.count})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                alwaysShowLabel = true
+                            )
+                        }
+                        NavigationRailItem(
+                            selected = false,
+                            onClick = { showQuickCreateListDialog = true },
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "Новий список",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = "Створити",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
+                            },
+                            alwaysShowLabel = true
+                        )
+                    }
+                }
+                VerticalDivider(
+                    modifier = Modifier.fillMaxHeight(),
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+            ) {
             // Distinct Tonal Header Block
             Surface(
                 color = headerSurfaceColor,
@@ -1201,7 +1294,8 @@ fun MainLibraryScreen(
                         }
                     }
 
-                    // Horizontal Tabs: long-press + horizontal drag reorders any tab; stationary long-press opens tab actions menu (never triggers movie multi-select)
+                    // Horizontal Tabs (hidden on wide landscape tablets where NavigationRail displays tabs on the left)
+                    if (!windowInfo.useNavigationRail) {
                     ReorderableTabRow(
                         tabs = tabs,
                         selectedTabId = activeTabIdForHighlight,
@@ -1285,6 +1379,7 @@ fun MainLibraryScreen(
                             }
                         }
                     )
+                    }
 
                     HorizontalDivider(
                         thickness = 1.dp,
@@ -1675,7 +1770,7 @@ fun MainLibraryScreen(
                             modifier = Modifier.fillMaxSize()
                         ) { mode ->
                             Box(modifier = Modifier.fillMaxSize()) {
-                                if (mode == ViewMode.LIST) {
+                                if (mode == ViewMode.LIST && !isWideListGrid) {
                                     LazyColumn(
                                         state = pageListState,
                                         modifier = Modifier.fillMaxSize(),
@@ -1937,10 +2032,283 @@ fun MainLibraryScreen(
                                         totalItems = displayItems.size + if (showInlineImdbSection) inlineImdbResults.size + filteredImdbCollections.size else 0,
                                         modifier = Modifier.align(Alignment.CenterEnd)
                                     )
+                                } else if (mode == ViewMode.LIST && isWideListGrid) {
+                                    LazyVerticalGrid(
+                                        state = pageGridState,
+                                        columns = GridCells.Adaptive(minSize = 320.dp),
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = PaddingValues(
+                                            start = 16.dp,
+                                            end = 16.dp,
+                                            top = 8.dp,
+                                            bottom = 84.dp
+                                        ),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(prefs.listDensity.listSpacingDp.dp)
+                                    ) {
+                                        items(
+                                            items = displayItems,
+                                            key = { it.stableKey },
+                                            span = { item ->
+                                                if (item is LibraryDisplayItem.Stack && expandedLibraryStacks[item.collectionId] == true) {
+                                                    GridItemSpan(maxLineSpan)
+                                                } else {
+                                                    GridItemSpan(1)
+                                                }
+                                            }
+                                        ) { displayItem ->
+                                            val pageInEdit = isEditMode && pageTab.id == selectedTabId
+                                            val sharedListNamesSet = remember(customLists, authState.uid, authState.email) {
+                                                val myUid = authState.uid.orEmpty()
+                                                val myEmail = authState.email.orEmpty()
+                                                customLists.filter { it.hasExternalMember(myUid, myEmail) }.map { it.name }.toSet()
+                                            }
+                                            when (displayItem) {
+                                                is LibraryDisplayItem.Single -> {
+                                                    val filmItem = displayItem.film
+                                                    val hasPeerOverlap = peerLibraryIndex.findMatches(
+                                                        tmdbId = filmItem.tmdbId,
+                                                        imdbId = filmItem.imdbId,
+                                                        originalTitle = filmItem.originalTitle,
+                                                        year = filmItem.year
+                                                    ).isNotEmpty()
+                                                    val isFilmShared = hasPeerOverlap ||
+                                                        filmItem.id in sharedListFilmIds ||
+                                                        (filmItem.tmdbId > 0 && filmItem.tmdbId.toString() in sharedListFilmIds) ||
+                                                        isFilmShared(
+                                                            film = filmItem,
+                                                            sharedListNames = sharedListNamesSet,
+                                                            inSharedTab = pageTab.isShared && pageTab.title in sharedListNamesSet
+                                                        )
+                                                    FilmListCard(
+                                                        film = filmItem,
+                                                        density = prefs.listDensity,
+                                                        muted = pageIsCustomTab && filmItem.isWatched,
+                                                        isEditMode = pageInEdit,
+                                                        isSelected = selectedFilmIds.contains(filmItem.id),
+                                                        isSharedFilm = isFilmShared,
+                                                        onClick = {
+                                                            if (pageInEdit) {
+                                                                toggleFilmSelection(filmItem.id)
+                                                            } else {
+                                                                onOpenFilmDetail(pageFilmIds, displayItem.flatIndex, false)
+                                                            }
+                                                        },
+                                                        onLongClick = {
+                                                            closeNotificationsPopover()
+                                                            if (pageInEdit) {
+                                                                toggleFilmSelection(filmItem.id)
+                                                            } else {
+                                                                quickPreviewFilmId = filmItem.id
+                                                            }
+                                                        },
+                                                        onToggleWatched = { handleToggleWatched(filmItem) },
+                                                        onToggleFavorite = { viewModel.toggleFavorite(filmItem.id) },
+                                                        onGenreClick = onOpenGenre,
+                                                        modifier = Modifier.animateItem(
+                                                            fadeInSpec = itemFadeInSpec,
+                                                            fadeOutSpec = itemFadeOutSpec,
+                                                            placementSpec = itemPlacementSpec
+                                                        )
+                                                    )
+                                                }
+                                                is LibraryDisplayItem.Stack -> {
+                                                    val isStackExpanded = expandedLibraryStacks[displayItem.collectionId] == true
+                                                    LibraryListStackCard(
+                                                        stack = displayItem,
+                                                        density = prefs.listDensity,
+                                                        isCustomTab = pageIsCustomTab,
+                                                        expanded = isStackExpanded || pageInEdit,
+                                                        onToggleExpand = {
+                                                            expandedLibraryStacks[displayItem.collectionId] = !isStackExpanded
+                                                        },
+                                                        onFilmClick = { flatIdx ->
+                                                            onOpenFilmDetail(pageFilmIds, flatIdx, false)
+                                                        },
+                                                        onFilmLongClick = { f ->
+                                                            closeNotificationsPopover()
+                                                            if (pageInEdit) {
+                                                                toggleFilmSelection(f.id)
+                                                            } else {
+                                                                quickPreviewFilmId = f.id
+                                                            }
+                                                        },
+                                                        onToggleWatched = { f -> handleToggleWatched(f) },
+                                                        onToggleFavorite = { f -> viewModel.toggleFavorite(f.id) },
+                                                        onGenreClick = onOpenGenre,
+                                                        isEditMode = pageInEdit,
+                                                        selectedFilmIds = selectedFilmIds,
+                                                        onToggleSelectFilm = { f -> toggleFilmSelection(f.id) },
+                                                        isFilmShared = { f ->
+                                                            peerLibraryIndex.findMatches(
+                                                                tmdbId = f.tmdbId,
+                                                                imdbId = f.imdbId,
+                                                                originalTitle = f.originalTitle,
+                                                                year = f.year
+                                                            ).isNotEmpty() ||
+                                                                f.id in sharedListFilmIds ||
+                                                                (f.tmdbId > 0 && f.tmdbId.toString() in sharedListFilmIds) ||
+                                                                isFilmShared(
+                                                                    film = f,
+                                                                    sharedListNames = sharedListNamesSet,
+                                                                    inSharedTab = pageTab.isShared && pageTab.title in sharedListNamesSet
+                                                                )
+                                                        },
+                                                        modifier = Modifier.animateItem(
+                                                            fadeInSpec = itemFadeInSpec,
+                                                            fadeOutSpec = itemFadeOutSpec,
+                                                            placementSpec = itemPlacementSpec
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        if (showInlineImdbSection) {
+                                            item(
+                                                key = "wide_imdb_section_header",
+                                                span = { GridItemSpan(maxLineSpan) }
+                                            ) {
+                                                InlineImdbSectionHeader(
+                                                    title = "Знайдено в IMDb",
+                                                    isLoading = inlineImdbState.isLoading,
+                                                    hasLibraryItemsAbove = pageFilms.isNotEmpty()
+                                                )
+                                            }
+                                            items(
+                                                items = filteredImdbCollections,
+                                                key = { "wide_imdb_col_${it.collectionId}" },
+                                                span = { GridItemSpan(maxLineSpan) }
+                                            ) { col ->
+                                                val isColExpanded = expandedImdbCollections[col.collectionId] == true
+                                                InlineImdbCollectionCard(
+                                                    collection = col,
+                                                    details = collectionDetailsMap[col.collectionId],
+                                                    isLoadingDetails = loadingCollectionIds.contains(col.collectionId),
+                                                    isAddingWhole = addingCollectionIds.contains(col.collectionId),
+                                                    expanded = isColExpanded,
+                                                    libraryIds = libraryIds,
+                                                    addingItemIds = inlineImdbState.addingIds,
+                                                    onToggleExpand = {
+                                                        val next = !isColExpanded
+                                                        expandedImdbCollections[col.collectionId] = next
+                                                        if (next) viewModel.loadCollectionDetails(col.collectionId)
+                                                    },
+                                                    onPartClick = { part ->
+                                                        onOpenExternalFilm(part.tmdbId, part.mediaType, targetListsForPage)
+                                                    },
+                                                    onAddPart = { part ->
+                                                        viewModel.addFilmFromInlineSearch(
+                                                            result = part,
+                                                            customLists = targetListsForPage
+                                                        ) { res ->
+                                                            res.fold(
+                                                                onSuccess = { added ->
+                                                                    activeBanner = ActionBannerModel.AddedFromImdb(
+                                                                        addedFilm = added,
+                                                                        folderName = targetListsForPage.firstOrNull()
+                                                                    )
+                                                                },
+                                                                onFailure = { err ->
+                                                                    activeBanner = ActionBannerModel.Info(
+                                                                        err.message ?: "Не вдалося додати"
+                                                                    )
+                                                                }
+                                                            )
+                                                        }
+                                                    },
+                                                    onAddWholeCollection = {
+                                                        viewModel.addEntireCollection(col.collectionId, targetListsForPage) { count ->
+                                                            activeBanner = ActionBannerModel.Info(
+                                                                if (count > 0) "Додано частин серії: $count"
+                                                                else "Усі частини вже у бібліотеці"
+                                                            )
+                                                        }
+                                                    },
+                                                    modifier = Modifier.animateItem(
+                                                        fadeInSpec = itemFadeInSpec,
+                                                        fadeOutSpec = itemFadeOutSpec,
+                                                        placementSpec = itemPlacementSpec
+                                                    )
+                                                )
+                                            }
+                                            items(
+                                                items = inlineImdbResults,
+                                                key = { "wide_imdb_${it.compositeId}" }
+                                            ) { extItem ->
+                                                val isAdding = inlineImdbState.addingIds.contains(extItem.compositeId)
+                                                InlineImdbResultCard(
+                                                    item = extItem,
+                                                    isAdding = isAdding,
+                                                    onCardClick = {
+                                                        onOpenExternalFilm(
+                                                            extItem.tmdbId,
+                                                            extItem.mediaType,
+                                                            targetListsForPage
+                                                        )
+                                                    },
+                                                    onQuickAdd = {
+                                                        viewModel.addFilmFromInlineSearch(
+                                                            result = extItem,
+                                                            customLists = targetListsForPage
+                                                        ) { res ->
+                                                            res.fold(
+                                                                onSuccess = { added ->
+                                                                    activeBanner = ActionBannerModel.AddedFromImdb(
+                                                                        addedFilm = added,
+                                                                        folderName = targetListsForPage.firstOrNull()
+                                                                    )
+                                                                },
+                                                                onFailure = { err ->
+                                                                    activeBanner = ActionBannerModel.Info(
+                                                                        err.message ?: "Не вдалося додати"
+                                                                    )
+                                                                }
+                                                            )
+                                                        }
+                                                    },
+                                                    onToggleFavorite = {
+                                                        if (!isAdding) {
+                                                            viewModel.addFilmFromInlineSearch(
+                                                                result = extItem,
+                                                                customLists = targetListsForPage,
+                                                                isFavorite = true
+                                                            ) { res ->
+                                                                res.fold(
+                                                                    onSuccess = { added ->
+                                                                        activeBanner = ActionBannerModel.AddedFromImdb(
+                                                                            addedFilm = added,
+                                                                            folderName = targetListsForPage.firstOrNull()
+                                                                        )
+                                                                    },
+                                                                    onFailure = { err ->
+                                                                        activeBanner = ActionBannerModel.Info(
+                                                                            err.message ?: "Не вдалося додати"
+                                                                        )
+                                                                    }
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                    modifier = Modifier.animateItem(
+                                                        fadeInSpec = itemFadeInSpec,
+                                                        fadeOutSpec = itemFadeOutSpec,
+                                                        placementSpec = itemPlacementSpec
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                    GridFastScrollBar(
+                                        gridState = pageGridState,
+                                        totalItems = displayItems.size,
+                                        columns = (windowInfo.screenWidthDp.value / 340f).toInt().coerceAtLeast(2),
+                                        modifier = Modifier.align(Alignment.CenterEnd)
+                                    )
                                 } else {
                                     LazyVerticalGrid(
                                         state = pageGridState,
-                                        columns = GridCells.Fixed(prefs.shelfColumns),
+                                        columns = if (isWideListGrid) GridCells.Adaptive(minSize = 136.dp) else GridCells.Fixed(prefs.shelfColumns),
                                         modifier = Modifier.fillMaxSize(),
                                         contentPadding = PaddingValues(
                                             start = 16.dp,
@@ -2155,7 +2523,11 @@ fun MainLibraryScreen(
                                     GridFastScrollBar(
                                         gridState = pageGridState,
                                         totalItems = displayItems.size,
-                                        columns = prefs.shelfColumns,
+                                        columns = if (isWideListGrid) {
+                                            (windowInfo.screenWidthDp.value / 150f).toInt().coerceAtLeast(prefs.shelfColumns)
+                                        } else {
+                                            prefs.shelfColumns
+                                        },
                                         modifier = Modifier.align(Alignment.CenterEnd)
                                     )
                                 }
@@ -2165,6 +2537,7 @@ fun MainLibraryScreen(
                 }
                 }
             }
+        }
         }
     }
 
@@ -2685,19 +3058,19 @@ fun MainLibraryScreen(
                     }
                 },
                 onOpenFullCard = { onOpenFilmDetail(snapshotIds, previewIndex, true) },
-                onWhereToWatch = if (prefs.showWhereToWatchButton || (prefs.isTvSyncEnabled && prefs.pairedTvDeviceId.isNotBlank())) {
+                onWhereToWatch = if (prefs.showWhereToWatchButton || isTvPaired || hasCloudStreamTarget) {
                     { whereToWatchFilm = previewFilm }
                 } else null,
                 onEvaluateTaste = if (watchedCount >= 15 && hasGeminiKey) {
                     { viewModel.evaluateTasteForFilm(previewFilm) }
                 } else null,
                 onDeleteFromLibrary = {
-                    val savedIndex = if (prefs.viewMode == ViewMode.LIST) {
+                    val savedIndex = if (!usesGridLayout) {
                         activeListState.firstVisibleItemIndex
                     } else {
                         activeGridState.firstVisibleItemIndex
                     }
-                    val savedOffset = if (prefs.viewMode == ViewMode.LIST) {
+                    val savedOffset = if (!usesGridLayout) {
                         activeListState.firstVisibleItemScrollOffset
                     } else {
                         activeGridState.firstVisibleItemScrollOffset
@@ -2712,12 +3085,13 @@ fun MainLibraryScreen(
         }
     }
 
-    // «Де подивитись» Ukrainian Streaming Search Bottom Sheet
+    // «Де подивитись» Ukrainian Streaming & CloudStream Search Bottom Sheet
     whereToWatchFilm?.let { targetFilm ->
         WhereToWatchBottomSheet(
             film = targetFilm,
             onSearch = { uk, orig, yr -> viewModel.searchStreamingLinks(uk, orig, yr) },
-            onOpenOnTv = if (prefs.isTvSyncEnabled && prefs.pairedTvDeviceId.isNotBlank()) {
+            watchTargetMode = prefs.watchTargetMode,
+            onOpenOnTv = if (isTvPaired) {
                 { directUrl, providerName ->
                     val res = viewModel.sendFilmToTv(targetFilm, directUrl, providerName)
                     res.fold(

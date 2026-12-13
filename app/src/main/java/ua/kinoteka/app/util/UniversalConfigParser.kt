@@ -28,7 +28,6 @@ data class UniversalConfigImport(
         if (firebaseConfig != null) add("Firebase (${firebaseConfig.projectId})")
         if (tmdbKey != null) add("TMDB")
         if (omdbKey != null) add("OMDb")
-        if (geminiKey != null) add("Gemini")
         if (!email.isNullOrBlank()) add("Акаунт ($email)")
     }
 }

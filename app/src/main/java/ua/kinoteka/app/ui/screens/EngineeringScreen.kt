@@ -15,6 +15,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -166,10 +168,16 @@ fun EngineeringScreen(
             )
         }
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
+        ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 720.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -187,7 +195,14 @@ fun EngineeringScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "v1.3.9\n" +
+                    text = "v1.4.0\n" +
+                        "• Виправлено контрастність іконок та годинника системного рядка стану у світлій темі на всіх екранах, переходах і модальних шторках (включно з «Рекомендації»): додано динамічну синхронізацію isAppearanceLightStatusBars / isAppearanceLightNavigationBars для вікон активності та ModalBottomSheet.\n" +
+                        "• Відновлено атмосферні вайб-теги на картках фільмів і серіалів: виправлено JSON-схему генерації для всіх налаштованих ШІ-провайдерів, забезпечено неруйнівне злиття під час синхронізації Room/Firestore, додано відображення у швидкому перегляді й на екрані деталей, а також ручну кнопку «Підібрати вайб-теги» / оновлення без видалення стрічки.\n" +
+                        "• Спрощено файл «Швидкого входу» під хмарну модель: стандартний експорт/імпорт акаунту містить виключно конфігурацію Firebase та Email/Пароль без ШІ-ключів (застарілі поля ключів у старих файлах ігноруються без перезапису app_config/shared_keys), а резервний експорт/імпорт ШІ-конфігу залишено тільки для адміністратора.\n" +
+                        "• Кастомізація карток серіалів: додано перемикач «Тематичні серії серіалів» (вимкнено за замовчуванням) та налаштування порядку трьох акордеонів («Спеціальні епізоди», «Тематичні та святкові серії», «Схожі») кнопками ↑/↓ зі скиданням; новий блок «Тематичні та святкові серії» підбирає реальні серії зі звичайних сезонів за пресетами (Різдвяні / Новорічні, Геловінські, Інші святкові) або власною темою з відміткою перегляду оком, лічильником «X з Y» і синхронізацією у Firestore; оновлено метадані спецвипусків (S00E{N} · рік · тривалість та оригінальна назва).\n" +
+                        "• Розділено маршрутизацію «Де подивитись» між локальним CloudStream на цьому пристрої та Android TV: 3 режими в Налаштуваннях («Авто», «Завжди на ТБ», «Завжди на цьому пристрої»), виявлення com.lagradost.cloudstream3, автоматичне копіювання назви й динамічні підписи кнопок.\n" +
+                        "• Додано адаптивну підтримку планшетів і альбомної орієнтації (Compact / Medium / Expanded): багатоколонкова сітка бібліотеки на екранах від 600 dp, бокова навігація NavigationRail у широкому альбомному режимі, двоколонковий екран деталей (≥ 840 dp) та центрована максимальна ширина (720 dp) для Налаштувань, Інженерного меню, Експорту й Масового імпорту.\n\n" +
+                        "v1.3.9\n" +
                         "• Уніфікована динамічна валідація ключів і моделей для всіх ШІ-провайдерів: прибрано жорсткі клієнтські перевірки префіксів/довжини ключів (AIza, sk-, gsk_ тощо), порожнє поле ключа ніколи не показує помилку, перевіряється саме введений slug у «Основна модель» живим HTTP-запитом із точним статусом (200 із назвою моделі та мс, 429 квота, 401/403 ключ, 404 модель), а збереження в app_config/shared_keys відбувається лише після успішної перевірки або фактичної зміни конфігу.\n" +
                         "• Очищено OpenRouter slug: усунено дублювання суфікса :free:free, прибрано застарілу модель meta-llama/llama-3.3-70b-instruct:free (резерв — meta/muse-ember-1.1:free, основна — openrouter/free).\n" +
                         "• Провайдер-нейтральний інтерфейс користувача: прибрано згадки конкретних ШІ-провайдерів («Gemini») з усіх користувацьких заголовків, шторки «Рекомендації», індикаторів прогресу, підказок та діалогів зі збереженням точних provider/model у логах та Інженерному меню.\n" +
@@ -947,6 +962,7 @@ fun EngineeringScreen(
                     }
                 }
             }
+        }
         }
     }
 

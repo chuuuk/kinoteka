@@ -299,7 +299,7 @@ fun UniversalConfigDialog(
                     style = MaterialTheme.typography.titleLarge
                 )
                 Text(
-                    text = "Автоматично розпізнає API-ключі та налаштування Firebase (Base64 або google-services.json) з одного файлу або тексту.",
+                    text = "Підключає хмарну базу Firebase та облікові дані з файлу (.json / .txt) або тексту. ШІ-налаштування, списки перегляду й профіль синхронізуються автоматично з Firestore (окремий імпорт/експорт ШІ-ключів доступний у розділі «ШІ та маршрутизація»).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -327,7 +327,7 @@ fun UniversalConfigDialog(
                         errorText = null
                     },
                     label = { Text("Вміст конфігу") },
-                    placeholder = { Text("TMDB=...\nOMDB=...\nGEMINI=...\nFIREBASE=...") },
+                    placeholder = { Text("FIREBASE=...\nEMAIL=...\nPASSWORD=...") },
                     minLines = 4,
                     maxLines = 8,
                     shape = RoundedCornerShape(12.dp),
@@ -619,7 +619,7 @@ fun QuickSignInDialog(
                 )
 
                 Text(
-                    text = "Оберіть файл доступу (.json / .txt) або вставте ключ швидкого входу, щоб автоматично підключити сервіси та увійти в акаунт.",
+                    text = "Оберіть файл доступу (.json / .txt) або вставте ключ швидкого входу. Імпорт підключає хмарну базу та виконує вхід в акаунт — усі ШІ-налаштування, списки перегляду й дані профілю синхронізуються автоматично з хмари.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

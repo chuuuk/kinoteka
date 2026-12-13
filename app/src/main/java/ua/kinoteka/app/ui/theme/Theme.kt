@@ -133,7 +133,7 @@ fun KinotekaTheme(
             SideEffect {
                 val window = (view.context as? Activity)?.window
                 if (window != null) {
-                    val controller = WindowCompat.getInsetsController(window, view)
+                    val controller = WindowCompat.getInsetsController(window, window.decorView)
                     controller.isAppearanceLightStatusBars = !isDark
                     controller.isAppearanceLightNavigationBars = !isDark
                 }
