@@ -140,23 +140,19 @@ object UniversalConfigParser {
     }
 
     /**
-     * Generates a clean JSON Master Quick Sign-In Bundle ready to be imported in 1 tap via «Швидкий вхід».
+     * Generates a lightweight Quick Sign-In Bundle (.json) containing ONLY Firebase config and
+     * account credentials (never embedding secret service/AI API keys, which are centrally synced
+     * from Firebase by the Admin account).
      */
     fun buildQuickSignInBundleJson(
         firebaseConfig: FirebaseCustomConfig,
-        tmdbApiKey: String,
-        omdbApiKey: String,
-        geminiApiKey: String,
-        email: String,
-        password: String,
+        email: String = "",
+        password: String = "",
         displayName: String = ""
     ): String {
         val root = JSONObject().apply {
-            put("format", "kinoteka_quick_signin_v1")
+            put("format", "kinoteka_quick_signin_v2")
             put("firebase", firebaseConfig.toJsonObject())
-            if (tmdbApiKey.isNotBlank()) put("tmdbApiKey", tmdbApiKey.trim())
-            if (omdbApiKey.isNotBlank()) put("omdbApiKey", omdbApiKey.trim())
-            if (geminiApiKey.isNotBlank()) put("geminiApiKey", geminiApiKey.trim())
             if (email.isNotBlank()) put("email", email.trim())
             if (password.isNotBlank()) put("password", password)
             if (displayName.isNotBlank()) put("displayName", displayName.trim())

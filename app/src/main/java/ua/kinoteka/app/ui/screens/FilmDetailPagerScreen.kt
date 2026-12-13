@@ -41,6 +41,8 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
@@ -98,6 +100,9 @@ import kotlinx.coroutines.launch
 import ua.kinoteka.app.data.local.FilmEntity
 import ua.kinoteka.app.data.model.AppUser
 import ua.kinoteka.app.data.model.SharedAccountMatch
+import ua.kinoteka.app.data.model.SimilarFilmItem
+import ua.kinoteka.app.data.model.SpecialEpisodeItem
+import ua.kinoteka.app.data.model.SpecialEpisodeTheme
 import ua.kinoteka.app.data.model.TasteEvaluationResult
 import ua.kinoteka.app.data.model.TmdbCollectionDetails
 import ua.kinoteka.app.data.model.TmdbSearchResult
@@ -356,7 +361,13 @@ fun FilmDetailPagerScreen(
                     }
                 },
                 showWhereToWatchButton = prefs.showWhereToWatchButton || (prefs.isTvSyncEnabled && prefs.pairedTvDeviceId.isNotBlank()),
+                showSpecialEpisodes = prefs.showSpecialEpisodes,
+                showSimilarFilms = prefs.showSimilarFilms,
+                watchedSpecialEpisodes = prefs.watchedSpecialEpisodes,
                 isTvReady = prefs.isTvSyncEnabled && prefs.pairedTvDeviceId.isNotBlank(),
+                onLoadSpecialEpisodes = { viewModel.loadTvSpecialEpisodes(film.tmdbId) },
+                onToggleWatchedSpecialEpisode = { key -> viewModel.toggleWatchedSpecialEpisode(key) },
+                onLoadSimilarFilms = { viewModel.loadSimilarFilms(film) },
                 onSearchStreaming = { uk, orig, yr ->
                     viewModel.searchStreamingLinks(uk, orig, yr)
                 },
@@ -444,7 +455,13 @@ private fun FilmDetailPage(
     onOpenCollectionPart: (TmdbSearchResult) -> Unit,
     onAddCollectionPart: (TmdbSearchResult) -> Unit,
     showWhereToWatchButton: Boolean,
+    showSpecialEpisodes: Boolean,
+    showSimilarFilms: Boolean,
+    watchedSpecialEpisodes: Set<String>,
     isTvReady: Boolean,
+    onLoadSpecialEpisodes: suspend () -> List<SpecialEpisodeItem>,
+    onToggleWatchedSpecialEpisode: (String) -> Unit,
+    onLoadSimilarFilms: suspend () -> List<SimilarFilmItem>,
     onSearchStreaming: suspend (titleUk: String, originalTitle: String?, year: Int?) -> List<StreamingSearchResult>,
     onOpenOnTv: suspend (directUrl: String, providerName: String) -> Result<Unit>,
     onEvaluateTaste: suspend () -> Result<TasteEvaluationResult>,
@@ -467,6 +484,18 @@ private fun FilmDetailPage(
     var showWhereToWatch by remember(film.id) { mutableStateOf(false) }
     var showTasteDialog by remember(film.id) { mutableStateOf(false) }
     var showSharedAuthorPopover by remember(film.id) { mutableStateOf(false) }
+
+    // Card spoilers (all closed by default)
+    var watchOrderExpanded by remember(film.id) { mutableStateOf(false) }
+    var specialsExpanded by remember(film.id) { mutableStateOf(false) }
+    var specialEpisodes by remember(film.id) { mutableStateOf<List<SpecialEpisodeItem>>(emptyList()) }
+    var specialsLoaded by remember(film.id) { mutableStateOf(false) }
+
+    var similarExpanded by remember(film.id) { mutableStateOf(false) }
+    var similarItems by remember(film.id) { mutableStateOf<List<SimilarFilmItem>>(emptyList()) }
+    var similarLoaded by remember(film.id) { mutableStateOf(false) }
+    var isLoadingSimilar by remember(film.id) { mutableStateOf(false) }
+
     val density = LocalDensity.current
 
     val listsModified = draftLists != film.customLists.toSet()
@@ -474,6 +503,27 @@ private fun FilmDetailPage(
     LaunchedEffect(film.id) {
         if (resolvedTrailerKey.isNullOrBlank()) {
             resolvedTrailerKey = onResolveTrailer()
+        }
+    }
+
+    // Pre-check Season 0 specials for TV shows so the spoiler stays completely hidden when empty
+    LaunchedEffect(film.id, showSpecialEpisodes) {
+        if (showSpecialEpisodes && film.mediaType.equals("tv", ignoreCase = true) && film.tmdbId > 0) {
+            specialEpisodes = runCatching { onLoadSpecialEpisodes() }.getOrDefault(emptyList())
+            specialsLoaded = true
+        } else {
+            specialEpisodes = emptyList()
+            specialsLoaded = false
+        }
+    }
+
+    // Lazy fetch «Схожі» strictly on expand (cached in repository)
+    LaunchedEffect(film.id, similarExpanded, showSimilarFilms) {
+        if (showSimilarFilms && similarExpanded && !similarLoaded && !isLoadingSimilar && film.tmdbId > 0) {
+            isLoadingSimilar = true
+            similarItems = runCatching { onLoadSimilarFilms() }.getOrDefault(emptyList())
+            similarLoaded = true
+            isLoadingSimilar = false
         }
     }
 
@@ -1195,50 +1245,43 @@ private fun FilmDetailPage(
             }
         }
 
-        // 4.5. Franchise Watch Order Section: «Порядок перегляду» (strictly hidden for standalone titles)
+        // 4.5. Franchise Watch Order Spoiler: «Порядок перегляду» (collapsed by default; hidden for standalone titles)
         val collectionParts = collectionDetails?.parts.orEmpty()
         val showWatchOrderCard = film.collectionId != null && (isLoadingCollection || collectionParts.size > 1)
         if (showWatchOrderCard) {
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
             val parts = collectionParts
             val totalParts = parts.size
             val watchedParts = parts.count { part -> personalFilmsById[part.compositeId]?.isWatched == true }
+            val watchOrderShape = RoundedCornerShape(16.dp)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
+                shape = watchOrderShape,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 tonalElevation = 0.dp,
                 shadowElevation = 0.dp
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(watchOrderShape)
+                            .clickable { watchOrderExpanded = !watchOrderExpanded }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Порядок перегляду",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.onSurface
                             )
-                            val subtitleText = buildString {
-                                film.collectionName?.takeIf { it.isNotBlank() }?.let {
-                                    append(it)
-                                    if (totalParts > 0) append(" · ")
-                                }
-                                if (totalParts > 0) {
-                                    append("переглянуто $watchedParts з $totalParts")
-                                }
-                            }
-                            if (subtitleText.isNotBlank()) {
+                            film.collectionName?.takeIf { it.isNotBlank() }?.let { colName ->
                                 Text(
-                                    text = subtitleText,
+                                    text = colName,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -1246,140 +1289,527 @@ private fun FilmDetailPage(
                                 )
                             }
                         }
+                        if (totalParts > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                            ) {
+                                Text(
+                                    text = "$watchedParts з $totalParts",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = if (watchOrderExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = if (watchOrderExpanded) "Згорнути" else "Розгорнути",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
 
-                    if (isLoadingCollection && parts.isEmpty()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(vertical = 4.dp)
+                    AnimatedVisibility(
+                        visible = watchOrderExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                            Text(
-                                text = "Завантаження частин серії...",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    } else if (parts.isNotEmpty()) {
-                        parts.forEachIndexed { idx, part ->
-                            if (idx > 0) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                            }
-                            val libFilm = personalFilmsById[part.compositeId]
-                            val isCurrent = part.compositeId == film.id
-                            val isAddingPart = addingPartIds.contains(part.compositeId)
-                            val rowShape = RoundedCornerShape(10.dp)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(rowShape)
-                                    .clickable(enabled = !isCurrent) { onOpenCollectionPart(part) }
-                                    .padding(vertical = 4.dp, horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = if (isCurrent) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    tonalElevation = 0.dp,
-                                    shadowElevation = 0.dp
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            if (isLoadingCollection && parts.isEmpty()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(vertical = 4.dp)
                                 ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                                     Text(
-                                        text = "#${idx + 1}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isCurrent) MaterialTheme.colorScheme.onPrimary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        text = "Завантаження частин серії...",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                Spacer(Modifier.width(8.dp))
-                                PosterImage(
-                                    posterUrl = part.posterUrl,
-                                    title = part.title,
-                                    cornerRadius = 8.dp,
-                                    modifier = Modifier.width(38.dp)
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
+                            } else if (parts.isNotEmpty()) {
+                                parts.forEachIndexed { idx, part ->
+                                    if (idx > 0) {
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                                    }
+                                    val libFilm = personalFilmsById[part.compositeId]
+                                    val isCurrent = part.compositeId == film.id
+                                    val isAddingPart = addingPartIds.contains(part.compositeId)
+                                    val rowShape = RoundedCornerShape(10.dp)
                                     Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(rowShape)
+                                            .clickable(enabled = !isCurrent) { onOpenCollectionPart(part) }
+                                            .padding(vertical = 4.dp, horizontal = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            text = part.title,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
                                             color = if (isCurrent) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
+                                            else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            tonalElevation = 0.dp,
+                                            shadowElevation = 0.dp
+                                        ) {
+                                            Text(
+                                                text = "#${idx + 1}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isCurrent) MaterialTheme.colorScheme.onPrimary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        PosterImage(
+                                            posterUrl = part.posterUrl,
+                                            title = part.title,
+                                            cornerRadius = 8.dp,
+                                            modifier = Modifier.width(38.dp)
                                         )
-                                        if (isCurrent) {
-                                            Surface(
-                                                shape = RoundedCornerShape(6.dp),
-                                                color = MaterialTheme.colorScheme.primaryContainer,
-                                                tonalElevation = 0.dp,
-                                                shadowElevation = 0.dp
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
                                                 Text(
-                                                    text = "Поточний",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                    text = part.title,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (isCurrent) MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
                                                 )
+                                                if (isCurrent) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                                        tonalElevation = 0.dp,
+                                                        shadowElevation = 0.dp
+                                                    ) {
+                                                        Text(
+                                                            text = "Поточний",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                part.year?.let {
+                                                    Text(
+                                                        text = it.toString(),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                if (libFilm != null) {
+                                                    Text(
+                                                        text = if (libFilm.isWatched) "· Переглянуто" else "· У бібліотеці",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (libFilm.isWatched) MaterialTheme.colorScheme.primary
+                                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
                                             }
                                         }
-                                    }
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        part.year?.let {
-                                            Text(
-                                                text = it.toString(),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        if (libFilm != null) {
-                                            Text(
-                                                text = if (libFilm.isWatched) "· Переглянуто" else "· У бібліотеці",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (libFilm.isWatched) MaterialTheme.colorScheme.primary
-                                                else MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                        if (libFilm == null && !isCurrent) {
+                                            val addBtnShape = RoundedCornerShape(8.dp)
+                                            Surface(
+                                                shape = addBtnShape,
+                                                color = MaterialTheme.colorScheme.primaryContainer,
+                                                modifier = Modifier
+                                                    .size(30.dp)
+                                                    .clip(addBtnShape)
+                                                    .clickable(enabled = !isAddingPart) {
+                                                        onAddCollectionPart(part)
+                                                    }
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    if (isAddingPart) {
+                                                        CircularProgressIndicator(
+                                                            modifier = Modifier.size(14.dp),
+                                                            strokeWidth = 2.dp
+                                                        )
+                                                    } else {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Add,
+                                                            contentDescription = "Додати",
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(17.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
-                                if (libFilm == null && !isCurrent) {
-                                    val addBtnShape = RoundedCornerShape(8.dp)
-                                    Surface(
-                                        shape = addBtnShape,
-                                        color = MaterialTheme.colorScheme.primaryContainer,
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4.6. Special Episodes Spoiler («Спеціальні епізоди» for TV shows — hidden completely when empty)
+        val showSpecialsCard = showSpecialEpisodes &&
+            film.mediaType.equals("tv", ignoreCase = true) &&
+            specialsLoaded &&
+            specialEpisodes.isNotEmpty()
+        if (showSpecialsCard) {
+            Spacer(Modifier.height(12.dp))
+            val watchedSpecialCount = specialEpisodes.count { watchedSpecialEpisodes.contains(it.stableKey) }
+            val groupedSpecials = remember(specialEpisodes) {
+                SpecialEpisodeTheme.entries
+                    .sortedBy { it.sortOrder }
+                    .mapNotNull { theme ->
+                        val items = specialEpisodes.filter { it.theme == theme }
+                        if (items.isNotEmpty()) theme to items else null
+                    }
+            }
+            val specialsShape = RoundedCornerShape(16.dp)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = specialsShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(specialsShape)
+                            .clickable { specialsExpanded = !specialsExpanded }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Спеціальні епізоди",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = groupedSpecials.joinToString(" · ") { "${it.first.labelUk} (${it.second.size})" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                        ) {
+                            Text(
+                                text = "$watchedSpecialCount з ${specialEpisodes.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                        Icon(
+                            imageVector = if (specialsExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = if (specialsExpanded) "Згорнути" else "Розгорнути",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = specialsExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            groupedSpecials.forEachIndexed { groupIdx, (theme, eps) ->
+                                if (groupIdx > 0) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                                }
+                                Text(
+                                    text = theme.labelUk,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                eps.forEach { ep ->
+                                    val isWatchedEp = watchedSpecialEpisodes.contains(ep.stableKey)
+                                    val epMeta = buildString {
+                                        append(ep.seasonEpisodeLabel)
+                                        ep.airDate?.take(4)?.takeIf { it.length == 4 }?.let { append(" · $it") }
+                                        ep.runtimeMinutes?.let { append(" · $it хв") }
+                                    }
+                                    Row(
                                         modifier = Modifier
-                                            .size(30.dp)
-                                            .clip(addBtnShape)
-                                            .clickable(enabled = !isAddingPart) {
-                                                onAddCollectionPart(part)
-                                            }
+                                            .fillMaxWidth()
+                                            .padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            if (isAddingPart) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(14.dp),
-                                                    strokeWidth = 2.dp
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = ep.title,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                color = if (isWatchedEp) MaterialTheme.colorScheme.onSurfaceVariant
+                                                else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = epMeta,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            if (ep.overview.isNotBlank()) {
+                                                Text(
+                                                    text = ep.overview,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
-                                            } else {
+                                            }
+                                        }
+                                        val eyeShape = CircleShape
+                                        Surface(
+                                            shape = eyeShape,
+                                            color = if (isWatchedEp) MaterialTheme.colorScheme.primaryContainer
+                                            else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isWatchedEp) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                                                else MaterialTheme.colorScheme.outlineVariant
+                                            ),
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(eyeShape)
+                                                .clickable {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    onToggleWatchedSpecialEpisode(ep.stableKey)
+                                                }
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.Add,
-                                                    contentDescription = "Додати",
-                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    imageVector = if (isWatchedEp) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                                                    contentDescription = if (isWatchedEp) "Переглянуто" else "Позначити переглянутим",
+                                                    tint = if (isWatchedEp) MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.size(17.dp)
                                                 )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4.7. Similar Films / Series Spoiler («Схожі» — lazy-loaded on expand with caching; hidden when empty)
+        val showSimilarCard = showSimilarFilms && film.tmdbId > 0 && (!similarLoaded || similarItems.isNotEmpty())
+        if (showSimilarCard) {
+            Spacer(Modifier.height(12.dp))
+            val similarShape = RoundedCornerShape(16.dp)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = similarShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(similarShape)
+                            .clickable { similarExpanded = !similarExpanded }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Схожі",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (similarLoaded) {
+                                    "Знайдено рекомендацій: ${similarItems.size}"
+                                } else {
+                                    "Натисніть, щоб підібрати схожі стрічки"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (isLoadingSimilar) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                        }
+                        Icon(
+                            imageVector = if (similarExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = if (similarExpanded) "Згорнути" else "Розгорнути",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = similarExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            if (isLoadingSimilar && similarItems.isEmpty()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(vertical = 6.dp)
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Text(
+                                        text = "Підбираємо схожі стрічки...",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            } else {
+                                similarItems.forEachIndexed { idx, simItem ->
+                                    if (idx > 0) {
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                                    }
+                                    val cand = simItem.tmdbResult
+                                    val alreadyInLib = personalFilmsById[cand.compositeId] != null
+                                    val isAddingSim = addingPartIds.contains(cand.compositeId)
+                                    val rowShape = RoundedCornerShape(10.dp)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(rowShape)
+                                            .clickable { onOpenCollectionPart(cand) }
+                                            .padding(vertical = 4.dp, horizontal = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        PosterImage(
+                                            posterUrl = cand.posterUrl,
+                                            title = cand.title,
+                                            cornerRadius = 8.dp,
+                                            modifier = Modifier.width(42.dp)
+                                        )
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = cand.title,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                cand.year?.let { yr ->
+                                                    Text(
+                                                        text = yr.toString(),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                            if (simItem.reasonUk.isNotBlank()) {
+                                                Text(
+                                                    text = simItem.reasonUk,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        val btnShape = RoundedCornerShape(8.dp)
+                                        Surface(
+                                            shape = btnShape,
+                                            color = if (alreadyInLib) MaterialTheme.colorScheme.surfaceContainerHigh
+                                            else MaterialTheme.colorScheme.primaryContainer,
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(btnShape)
+                                                .clickable(enabled = !alreadyInLib && !isAddingSim) {
+                                                    onAddCollectionPart(cand)
+                                                }
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                when {
+                                                    isAddingSim -> CircularProgressIndicator(
+                                                        modifier = Modifier.size(14.dp),
+                                                        strokeWidth = 2.dp
+                                                    )
+                                                    alreadyInLib -> Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = "У бібліотеці",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(17.dp)
+                                                    )
+                                                    else -> Icon(
+                                                        imageVector = Icons.Rounded.Add,
+                                                        contentDescription = "Додати",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }

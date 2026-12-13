@@ -1113,6 +1113,200 @@ class TmdbApiService(private val client: OkHttpClient) {
             }.getOrNull()
         }
 
+    /**
+     * Loads TMDB Season 0 special episodes for a TV series (`uk-UA` + `en-US` fallback)
+     * and categorizes them by theme (Christmas/New Year, Halloween, Other specials).
+     */
+    suspend fun fetchTvSpecialEpisodes(
+        tmdbId: Int,
+        apiKey: String
+    ): List<ua.kinoteka.app.data.model.SpecialEpisodeItem> = withContext(Dispatchers.IO) {
+        if (tmdbId <= 0 || apiKey.isBlank()) return@withContext emptyList()
+        val path = "/tv/$tmdbId/season/0"
+        val (ukJson, enJson) = coroutineScope {
+            val ukDef = async {
+                runCatching { executeGet(path, mapOf("language" to "uk-UA"), apiKey) }.getOrNull()
+            }
+            val enDef = async {
+                runCatching { executeGet(path, mapOf("language" to "en-US"), apiKey) }.getOrNull()
+            }
+            ukDef.await() to enDef.await()
+        }
+
+        val ukArr = ukJson?.optJSONArray("episodes")
+        val enArr = enJson?.optJSONArray("episodes")
+        if ((ukArr == null || ukArr.length() == 0) && (enArr == null || enArr.length() == 0)) {
+            return@withContext emptyList()
+        }
+
+        val enByEp = linkedMapOf<Int, JSONObject>()
+        if (enArr != null) {
+            for (i in 0 until enArr.length()) {
+                val obj = enArr.optJSONObject(i) ?: continue
+                val epNum = obj.optInt("episode_number", -1)
+                if (epNum > 0) enByEp[epNum] = obj
+            }
+        }
+        val ukByEp = linkedMapOf<Int, JSONObject>()
+        if (ukArr != null) {
+            for (i in 0 until ukArr.length()) {
+                val obj = ukArr.optJSONObject(i) ?: continue
+                val epNum = obj.optInt("episode_number", -1)
+                if (epNum > 0) ukByEp[epNum] = obj
+            }
+        }
+
+        val allEpNumbers = (ukByEp.keys + enByEp.keys).distinct().sorted()
+        allEpNumbers.mapNotNull { epNum ->
+            val ukObj = ukByEp[epNum]
+            val enObj = enByEp[epNum]
+            val ukTitle = ukObj?.optString("name", "")?.trim().orEmpty()
+            val enTitle = enObj?.optString("name", "")?.trim().orEmpty()
+            val resolvedTitle = TitleLocalizationHelper.pickValidDisplayTitle(
+                ukTitle = ukTitle.takeIf { it.isNotBlank() },
+                enTitle = enTitle.takeIf { it.isNotBlank() },
+                originalTitle = enTitle.ifBlank { ukTitle }
+            ).ifBlank { "Спецвипуск #$epNum" }
+
+            val rawUkOverview = ukObj?.optString("overview", "")?.trim().orEmpty()
+            val rawEnOverview = enObj?.optString("overview", "")?.trim().orEmpty()
+            val overview = when {
+                Formatters.hasUkrainianOverview(rawUkOverview) -> rawUkOverview
+                rawEnOverview.isNotBlank() -> rawEnOverview
+                else -> rawUkOverview
+            }
+
+            val airDate = (ukObj?.optString("air_date", "")?.takeIf { it.isNotBlank() && it != "null" }
+                ?: enObj?.optString("air_date", "")?.takeIf { it.isNotBlank() && it != "null" })
+            val runtime = (ukObj?.optInt("runtime", 0)?.takeIf { it > 0 }
+                ?: enObj?.optInt("runtime", 0)?.takeIf { it > 0 })
+
+            val theme = classifySpecialEpisodeTheme(
+                ukTitle = ukTitle,
+                enTitle = enTitle,
+                ukOverview = rawUkOverview,
+                enOverview = rawEnOverview,
+                airDate = airDate
+            )
+
+            ua.kinoteka.app.data.model.SpecialEpisodeItem(
+                tvTmdbId = tmdbId,
+                seasonNumber = 0,
+                episodeNumber = epNum,
+                title = resolvedTitle,
+                overview = overview,
+                airDate = airDate,
+                runtimeMinutes = runtime,
+                theme = theme
+            )
+        }
+    }
+
+    private fun classifySpecialEpisodeTheme(
+        ukTitle: String,
+        enTitle: String,
+        ukOverview: String,
+        enOverview: String,
+        airDate: String?
+    ): ua.kinoteka.app.data.model.SpecialEpisodeTheme {
+        val text = "$ukTitle $enTitle $ukOverview $enOverview".lowercase()
+        val christmasKeywords = listOf(
+            "christmas", "xmas", "x-mas", "santa", "new year", "holiday special", "winter special",
+            "різдв", "новоріч", "новий рік", "санта", "святого миколая", "святковий випуск", "зимовий спец"
+        )
+        if (christmasKeywords.any { text.contains(it) }) {
+            return ua.kinoteka.app.data.model.SpecialEpisodeTheme.CHRISTMAS_NEW_YEAR
+        }
+        val halloweenKeywords = listOf(
+            "halloween", "spooky", "treehouse of horror", "all hallows", "haunted", "pumpkin", "trick or treat",
+            "геловін", "хелловін", "хеловін", "гарбуз", "страшн"
+        )
+        if (halloweenKeywords.any { text.contains(it) }) {
+            return ua.kinoteka.app.data.model.SpecialEpisodeTheme.HALLOWEEN
+        }
+        // Subtle date hint ONLY when title/overview mentions holiday/special keywords
+        if (!airDate.isNullOrBlank() && (text.contains("holiday") || text.contains("свят"))) {
+            val month = airDate.substringAfter("-", "").substringBefore("-").toIntOrNull()
+            if (month == 12 || month == 1) {
+                return ua.kinoteka.app.data.model.SpecialEpisodeTheme.CHRISTMAS_NEW_YEAR
+            }
+            if (month == 10) {
+                return ua.kinoteka.app.data.model.SpecialEpisodeTheme.HALLOWEEN
+            }
+        }
+        return ua.kinoteka.app.data.model.SpecialEpisodeTheme.OTHER
+    }
+
+    /**
+     * Fetches similar / recommended titles from TMDB (`/recommendations` + `/similar`, `uk-UA` + `en-US` fallback).
+     */
+    suspend fun fetchSimilarItems(
+        tmdbId: Int,
+        mediaType: String,
+        apiKey: String,
+        limit: Int = 8
+    ): List<TmdbSearchResult> = withContext(Dispatchers.IO) {
+        if (tmdbId <= 0 || apiKey.isBlank()) return@withContext emptyList()
+        val normalizedType = if (mediaType.equals("tv", ignoreCase = true)) "tv" else "movie"
+
+        val (ukRec, enRec, ukSim, enSim) = coroutineScope {
+            val ukRecDef = async {
+                runCatching {
+                    val json = executeGet("/$normalizedType/$tmdbId/recommendations", mapOf("language" to "uk-UA", "page" to "1"), apiKey)
+                    parseSearchResults(json.optJSONArray("results"), forcedMediaType = normalizedType)
+                }.getOrDefault(emptyList())
+            }
+            val enRecDef = async {
+                runCatching {
+                    val json = executeGet("/$normalizedType/$tmdbId/recommendations", mapOf("language" to "en-US", "page" to "1"), apiKey)
+                    parseSearchResults(json.optJSONArray("results"), forcedMediaType = normalizedType)
+                }.getOrDefault(emptyList())
+            }
+            val ukSimDef = async {
+                runCatching {
+                    val json = executeGet("/$normalizedType/$tmdbId/similar", mapOf("language" to "uk-UA", "page" to "1"), apiKey)
+                    parseSearchResults(json.optJSONArray("results"), forcedMediaType = normalizedType)
+                }.getOrDefault(emptyList())
+            }
+            val enSimDef = async {
+                runCatching {
+                    val json = executeGet("/$normalizedType/$tmdbId/similar", mapOf("language" to "en-US", "page" to "1"), apiKey)
+                    parseSearchResults(json.optJSONArray("results"), forcedMediaType = normalizedType)
+                }.getOrDefault(emptyList())
+            }
+            listOf(ukRecDef.await(), enRecDef.await(), ukSimDef.await(), enSimDef.await())
+        }
+
+        val enById = (enRec + enSim).associateBy { it.compositeId }
+        val merged = linkedMapOf<String, TmdbSearchResult>()
+
+        fun addAll(items: List<TmdbSearchResult>, isEn: Boolean) {
+            items.forEach { item ->
+                if (item.tmdbId == tmdbId) return@forEach
+                if (merged.containsKey(item.compositeId)) return@forEach
+                val en = enById[item.compositeId]
+                val cleanTitle = TitleLocalizationHelper.pickValidDisplayTitle(
+                    ukTitle = if (isEn) null else item.title,
+                    enTitle = en?.title ?: if (isEn) item.title else null,
+                    originalTitle = item.originalTitle.ifBlank { en?.originalTitle }
+                )
+                merged[item.compositeId] = item.copy(
+                    title = cleanTitle,
+                    englishTitle = en?.title ?: item.englishTitle,
+                    originalTitle = item.originalTitle.ifBlank { en?.originalTitle.orEmpty() },
+                    posterPath = item.posterPath ?: en?.posterPath
+                )
+            }
+        }
+
+        addAll(ukRec, isEn = false)
+        addAll(enRec, isEn = true)
+        addAll(ukSim, isEn = false)
+        addAll(enSim, isEn = true)
+
+        merged.values.take(limit)
+    }
+
     private fun parseSearchResults(arr: JSONArray?, forcedMediaType: String?): List<TmdbSearchResult> {
         if (arr == null) return emptyList()
         val list = mutableListOf<TmdbSearchResult>()

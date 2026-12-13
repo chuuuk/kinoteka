@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Key
@@ -75,18 +75,22 @@ import java.security.SecureRandom
 private enum class QuickExportTargetMode {
     ADMIN_SELF,
     EXISTING_USER,
-    NEW_USER
+    NEW_USER,
+    BASE_FIREBASE_ONLY
 }
 
+/**
+ * Lightweight Quick Sign-In Bundle exporter:
+ * Writes ONLY Firebase config + credentials (or clean base Firebase config for first-time setup).
+ * Secret service/AI API keys are NEVER embedded here — they are centrally managed by Admin in Firebase.
+ */
 @Composable
 fun QuickSignInExportDialog(
     currentAdminEmail: String,
     currentAdminDisplayName: String,
     managedUsers: List<AppUser>,
     activeFirebaseConfig: FirebaseCustomConfig?,
-    tmdbApiKey: String,
-    omdbApiKey: String,
-    geminiApiKey: String,
+    preselectedUser: AppUser? = null,
     onDismiss: () -> Unit,
     onProvisionNewUser: suspend (email: String, password: String, displayName: String) -> Result<AppUser>,
     onNotify: (String) -> Unit
@@ -100,8 +104,18 @@ fun QuickSignInExportDialog(
         managedUsers.filter { it.email.trim().lowercase() != adminLower }
     }
 
-    var targetMode by remember { mutableStateOf(QuickExportTargetMode.ADMIN_SELF) }
-    var selectedExistingUid by remember { mutableStateOf(existingPeerUsers.firstOrNull()?.uid) }
+    var targetMode by remember(preselectedUser?.uid) {
+        mutableStateOf(
+            if (preselectedUser != null && existingPeerUsers.any { it.uid == preselectedUser.uid }) {
+                QuickExportTargetMode.EXISTING_USER
+            } else {
+                QuickExportTargetMode.ADMIN_SELF
+            }
+        )
+    }
+    var selectedExistingUid by remember(preselectedUser?.uid) {
+        mutableStateOf(preselectedUser?.uid ?: existingPeerUsers.firstOrNull()?.uid)
+    }
     var newEmail by remember { mutableStateOf("") }
     var newDisplayName by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -123,7 +137,7 @@ fun QuickSignInExportDialog(
     ) { uri ->
         val jsonToSave = pendingExportJson ?: return@rememberLauncherForActivityResult
         if (uri == null) {
-            statusBanner = "Збереження файлу скасовано — ви можете зберегти або скопіювати ключ ще раз."
+            statusBanner = "Збереження скасовано — можна зберегти або скопіювати JSON ще раз."
             return@rememberLauncherForActivityResult
         }
         scope.launch {
@@ -154,14 +168,19 @@ fun QuickSignInExportDialog(
         QuickExportTargetMode.ADMIN_SELF -> currentAdminEmail.trim()
         QuickExportTargetMode.EXISTING_USER -> selectedExistingUser?.email?.trim().orEmpty()
         QuickExportTargetMode.NEW_USER -> newEmail.trim()
+        QuickExportTargetMode.BASE_FIREBASE_ONLY -> ""
     }
     val resolvedDisplayName = when (targetMode) {
         QuickExportTargetMode.ADMIN_SELF -> currentAdminDisplayName.trim()
         QuickExportTargetMode.EXISTING_USER -> selectedExistingUser?.displayName?.trim().orEmpty()
         QuickExportTargetMode.NEW_USER -> newDisplayName.trim()
+        QuickExportTargetMode.BASE_FIREBASE_ONLY -> ""
     }
 
     fun buildSuggestedFileName(email: String, name: String): String {
+        if (targetMode == QuickExportTargetMode.BASE_FIREBASE_ONLY) {
+            return "kinoteka-firebase-setup.json"
+        }
         val rawSlug = name.ifBlank { email.substringBefore("@") }
             .lowercase()
             .replace(Regex("[^a-z0-9._-]+"), "-")
@@ -176,15 +195,6 @@ fun QuickSignInExportDialog(
         return buildString(length) {
             repeat(length) { append(chars[rnd.nextInt(chars.length)]) }
         }
-    }
-
-    val includedServices = buildList {
-        if (activeFirebaseConfig != null && activeFirebaseConfig.isValid()) {
-            add("Firebase (${activeFirebaseConfig.projectId})")
-        }
-        if (tmdbApiKey.isNotBlank()) add("TMDB")
-        if (omdbApiKey.isNotBlank()) add("OMDb")
-        if (geminiApiKey.isNotBlank()) add("Gemini")
     }
 
     Dialog(
@@ -229,14 +239,14 @@ fun QuickSignInExportDialog(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Готовий .json із Firebase, API-ключами та даними входу",
+                            text = "Легкий .json: Firebase + дані входу (без секретних API-ключів)",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
-                // Active config summary
+                // Active config note
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -255,10 +265,10 @@ fun QuickSignInExportDialog(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = if (includedServices.isNotEmpty()) {
-                                "Буде включено: ${includedServices.joinToString(" · ")}"
+                            text = if (activeFirebaseConfig != null && activeFirebaseConfig.isValid()) {
+                                "Firebase (${activeFirebaseConfig.projectId}). API-ключі й ШІ синхронізуються автоматично з хмари після входу."
                             } else {
-                                "Увага: конфіг Firebase не знайдено"
+                                "Увага: конфігурацію Firebase не знайдено"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
@@ -305,7 +315,7 @@ fun QuickSignInExportDialog(
                     ExportTargetOptionCard(
                         icon = Icons.Rounded.PersonAdd,
                         title = "Новий користувач",
-                        subtitle = "Створити в Firebase та експортувати .json",
+                        subtitle = "Створити в Firebase Auth та експортувати .json",
                         selected = targetMode == QuickExportTargetMode.NEW_USER,
                         onClick = {
                             targetMode = QuickExportTargetMode.NEW_USER
@@ -314,9 +324,23 @@ fun QuickSignInExportDialog(
                             pendingExportJson = null
                         }
                     )
+                    ExportTargetOptionCard(
+                        icon = Icons.Rounded.CloudDone,
+                        title = "Лише базовий Firebase",
+                        subtitle = "Без email і пароля (для чистого першого налаштування)",
+                        selected = targetMode == QuickExportTargetMode.BASE_FIREBASE_ONLY,
+                        onClick = {
+                            targetMode = QuickExportTargetMode.BASE_FIREBASE_ONLY
+                            errorMessage = null
+                            statusBanner = null
+                            pendingExportJson = null
+                        }
+                    )
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                if (targetMode != QuickExportTargetMode.BASE_FIREBASE_ONLY) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                }
 
                 // Mode-specific fields
                 when (targetMode) {
@@ -426,65 +450,69 @@ fun QuickSignInExportDialog(
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
+
+                    QuickExportTargetMode.BASE_FIREBASE_ONLY -> Unit
                 }
 
-                // Password field (with generator for New User)
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = {
-                        password = it
-                        errorMessage = null
-                    },
-                    label = {
-                        Text(
-                            if (targetMode == QuickExportTargetMode.NEW_USER) {
-                                "Пароль для нового акаунту (мін. 6 символів)"
-                            } else {
-                                "Пароль акаунту (для автовходу)"
+                // Password field (hidden for base-Firebase-only mode)
+                if (targetMode != QuickExportTargetMode.BASE_FIREBASE_ONLY) {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = {
+                            password = it
+                            errorMessage = null
+                        },
+                        label = {
+                            Text(
+                                if (targetMode == QuickExportTargetMode.NEW_USER) {
+                                    "Пароль для нового акаунту (мін. 6 символів)"
+                                } else {
+                                    "Пароль акаунту (для автовходу)"
+                                }
+                            )
+                        },
+                        singleLine = true,
+                        enabled = !isWorking,
+                        visualTransformation = if (passwordVisible) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        trailingIcon = {
+                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                Icon(
+                                    imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff
+                                    else Icons.Rounded.Visibility,
+                                    contentDescription = if (passwordVisible) "Сховати пароль" else "Показати пароль"
+                                )
                             }
-                        )
-                    },
-                    singleLine = true,
-                    enabled = !isWorking,
-                    visualTransformation = if (passwordVisible) {
-                        VisualTransformation.None
-                    } else {
-                        PasswordVisualTransformation()
-                    },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    trailingIcon = {
-                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                            Icon(
-                                imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff
-                                else Icons.Rounded.Visibility,
-                                contentDescription = if (passwordVisible) "Сховати пароль" else "Показати пароль"
-                            )
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
-                if (targetMode == QuickExportTargetMode.NEW_USER) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        TextButton(
-                            onClick = {
-                                password = generateSecurePassword()
-                                passwordVisible = true
-                                errorMessage = null
-                            },
-                            enabled = !isWorking
+                    if (targetMode == QuickExportTargetMode.NEW_USER) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("Згенерувати пароль")
+                            TextButton(
+                                onClick = {
+                                    password = generateSecurePassword()
+                                    passwordVisible = true
+                                    errorMessage = null
+                                },
+                                enabled = !isWorking
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Згенерувати пароль")
+                            }
                         }
                     }
                 }
@@ -505,7 +533,6 @@ fun QuickSignInExportDialog(
                     )
                 }
 
-                // If JSON is already prepared (e.g. user provisioned & cancelled picker), allow copying or re-saving
                 if (pendingExportJson != null) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -565,13 +592,15 @@ fun QuickSignInExportDialog(
                                 errorMessage = "Активна конфігурація Firebase недоступна"
                                 return@Button
                             }
-                            if (resolvedEmail.isBlank() || !resolvedEmail.contains("@")) {
-                                errorMessage = "Введіть коректний email"
-                                return@Button
-                            }
-                            if (password.length < 6) {
-                                errorMessage = "Пароль має містити щонайменше 6 символів"
-                                return@Button
+                            if (targetMode != QuickExportTargetMode.BASE_FIREBASE_ONLY) {
+                                if (resolvedEmail.isBlank() || !resolvedEmail.contains("@")) {
+                                    errorMessage = "Введіть коректний email"
+                                    return@Button
+                                }
+                                if (password.length < 6) {
+                                    errorMessage = "Пароль має містити щонайменше 6 символів"
+                                    return@Button
+                                }
                             }
 
                             scope.launch {
@@ -596,11 +625,8 @@ fun QuickSignInExportDialog(
 
                                 val bundleJson = UniversalConfigParser.buildQuickSignInBundleJson(
                                     firebaseConfig = activeFirebaseConfig,
-                                    tmdbApiKey = tmdbApiKey,
-                                    omdbApiKey = omdbApiKey,
-                                    geminiApiKey = geminiApiKey,
                                     email = resolvedEmail,
-                                    password = password,
+                                    password = if (targetMode == QuickExportTargetMode.BASE_FIREBASE_ONLY) "" else password,
                                     displayName = resolvedDisplayName
                                 )
                                 pendingExportJson = bundleJson

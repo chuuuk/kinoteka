@@ -41,10 +41,14 @@ data class FirebaseAuthSnapshot(
 data class SharedApiKeys(
     val tmdbKey: String = "",
     val omdbKey: String = "",
-    val geminiKey: String = ""
+    val geminiKey: String = "",
+    val aiRoutingConfigJson: String = ""
 ) {
     val hasAny: Boolean
-        get() = tmdbKey.isNotBlank() || omdbKey.isNotBlank() || geminiKey.isNotBlank()
+        get() = tmdbKey.isNotBlank() ||
+            omdbKey.isNotBlank() ||
+            geminiKey.isNotBlank() ||
+            aiRoutingConfigJson.isNotBlank()
 }
 
 data class SharedSyncStats(
@@ -857,7 +861,7 @@ class FirebaseManager(private val context: Context) {
                 }
         }
 
-        // 5. Shared API keys listener
+        // 5. Shared API keys & unified AI routing config listener (single source of truth managed by Admin)
         sharedKeysListener = db.collection(COLLECTION_APP_CONFIG)
             .document(DOC_SHARED_KEYS)
             .addSnapshotListener { doc, error ->
@@ -865,7 +869,8 @@ class FirebaseManager(private val context: Context) {
                 val keys = SharedApiKeys(
                     tmdbKey = doc.getString("tmdbKey").orEmpty().trim(),
                     omdbKey = doc.getString("omdbKey").orEmpty().trim(),
-                    geminiKey = doc.getString("geminiKey").orEmpty().trim()
+                    geminiKey = doc.getString("geminiKey").orEmpty().trim(),
+                    aiRoutingConfigJson = doc.getString("aiRoutingConfigJson").orEmpty().trim()
                 )
                 if (keys.hasAny) {
                     onSharedKeys(keys)
@@ -1552,7 +1557,8 @@ class FirebaseManager(private val context: Context) {
             SharedApiKeys(
                 tmdbKey = doc.getString("tmdbKey").orEmpty().trim(),
                 omdbKey = doc.getString("omdbKey").orEmpty().trim(),
-                geminiKey = doc.getString("geminiKey").orEmpty().trim()
+                geminiKey = doc.getString("geminiKey").orEmpty().trim(),
+                aiRoutingConfigJson = doc.getString("aiRoutingConfigJson").orEmpty().trim()
             )
         } catch (e: Exception) {
             AppLogger.warn(LogSource.FIREBASE, "Помилка читання $COLLECTION_APP_CONFIG/$DOC_SHARED_KEYS: ${e.message}")
@@ -1560,15 +1566,30 @@ class FirebaseManager(private val context: Context) {
         }
     }
 
-    suspend fun pushSharedApiKeys(tmdbKey: String, omdbKey: String, geminiKey: String) {
+    /**
+     * Admin-only write to `app_config/shared_keys`. Non-admin accounts are strictly ignored
+     * both here and in `firestore.rules` so regular users can never overwrite shared config.
+     */
+    suspend fun pushSharedApiKeys(
+        tmdbKey: String = "",
+        omdbKey: String = "",
+        geminiKey: String = "",
+        aiRoutingConfigJson: String = ""
+    ) {
         val db = activeFirestore ?: return
         if (!isSignedIn) return
+        val currentEmail = activeAuth?.currentUser?.email
+        if (!isAdminEmail(currentEmail)) {
+            AppLogger.warn(LogSource.FIREBASE, "Ігноровано спробу запису $COLLECTION_APP_CONFIG/$DOC_SHARED_KEYS не-адміном")
+            return
+        }
         val payload = hashMapOf<String, Any>(
             "updatedAt" to System.currentTimeMillis()
         )
         if (tmdbKey.isNotBlank()) payload["tmdbKey"] = tmdbKey.trim()
         if (omdbKey.isNotBlank()) payload["omdbKey"] = omdbKey.trim()
         if (geminiKey.isNotBlank()) payload["geminiKey"] = geminiKey.trim()
+        if (aiRoutingConfigJson.isNotBlank()) payload["aiRoutingConfigJson"] = aiRoutingConfigJson.trim()
         if (payload.size <= 1) return
 
         try {
@@ -1576,7 +1597,7 @@ class FirebaseManager(private val context: Context) {
                 .document(DOC_SHARED_KEYS)
                 .set(payload, SetOptions.merge())
                 .await()
-            AppLogger.info(LogSource.FIREBASE, "Спільні API-ключі збережено в $COLLECTION_APP_CONFIG/$DOC_SHARED_KEYS")
+            AppLogger.info(LogSource.FIREBASE, "Спільні API-ключі та ШІ-конфіг збережено в $COLLECTION_APP_CONFIG/$DOC_SHARED_KEYS")
         } catch (e: Exception) {
             AppLogger.error(LogSource.FIREBASE, "Помилка збереження $COLLECTION_APP_CONFIG/$DOC_SHARED_KEYS", e)
         }
@@ -1909,6 +1930,234 @@ class FirebaseManager(private val context: Context) {
         } catch (e: Exception) {
             AppLogger.error(LogSource.FIREBASE, "Помилка оновлення allowedContacts для $targetUid", e)
             Result.failure(IllegalStateException(e.message ?: "Не вдалося зберегти доступ", e))
+        }
+    }
+
+    /**
+     * Admin-only: Updates a managed user's display name, email, and/or password without logging out the admin.
+     * - For pending users (`isPending == true`): updates Firestore doc directly (or upgrades to a real Auth account
+     *   if [newPassword] is supplied).
+     * - For active Auth users: if [newEmail] or [newPassword] is supplied, signs into a temporary secondary
+     *   `FirebaseApp("admin-user-editor")` using [currentPassword], updates credentials, updates Firestore,
+     *   and immediately deletes the secondary app.
+     */
+    suspend fun adminUpdateUserProfileAndCredentials(
+        targetUser: AppUser,
+        newDisplayName: String,
+        newEmail: String,
+        currentPassword: String,
+        newPassword: String
+    ): Result<String> {
+        val db = activeFirestore ?: return Result.failure(IllegalStateException("Firebase не підключено"))
+        val adminEmail = activeAuth?.currentUser?.email
+        if (!isAdminEmail(adminEmail)) {
+            return Result.failure(IllegalStateException("Доступ лише для адміністратора"))
+        }
+
+        val cleanName = newDisplayName.trim().ifBlank { targetUser.displayName }
+        val cleanNewEmail = newEmail.trim().lowercase().ifBlank { targetUser.normalizedEmail }
+        val emailChanged = cleanNewEmail.isNotBlank() && cleanNewEmail != targetUser.normalizedEmail
+        val passwordChangeRequested = newPassword.isNotBlank()
+
+        if (emailChanged && (!cleanNewEmail.contains("@") || !cleanNewEmail.substringAfter("@").contains("."))) {
+            return Result.failure(IllegalArgumentException("Введіть коректний новий email"))
+        }
+        if (passwordChangeRequested && newPassword.length < 6) {
+            return Result.failure(IllegalArgumentException("Новий пароль має містити щонайменше 6 символів"))
+        }
+
+        // Case A: Pending user (no Firebase Auth record yet)
+        if (targetUser.isPending) {
+            if (passwordChangeRequested) {
+                // Upgrade pending user into a full Firebase Auth account with password
+                val res = adminProvisionNewUser(
+                    email = cleanNewEmail,
+                    password = newPassword,
+                    displayName = cleanName
+                )
+                return res.fold(
+                    onSuccess = {
+                        if (emailChanged && targetUser.uid != pendingDocId(cleanNewEmail)) {
+                            runCatching { db.collection(COLLECTION_USERS).document(targetUser.uid).delete().await() }
+                        }
+                        Result.success("Створено активний акаунт Firebase для $cleanNewEmail")
+                    },
+                    onFailure = { Result.failure(it) }
+                )
+            }
+            return try {
+                val now = System.currentTimeMillis()
+                if (emailChanged) {
+                    val newDocId = pendingDocId(cleanNewEmail)
+                    val payload = hashMapOf<String, Any>(
+                        "uid" to newDocId,
+                        "email" to cleanNewEmail,
+                        "displayName" to cleanName,
+                        "isAdmin" to isAdminEmail(cleanNewEmail),
+                        "isPending" to true,
+                        "updatedAt" to now
+                    )
+                    targetUser.allowedContacts?.let { payload["allowedContacts"] = it }
+                    db.collection(COLLECTION_USERS).document(newDocId).set(payload, SetOptions.merge()).await()
+                    if (newDocId != targetUser.uid) {
+                        runCatching { db.collection(COLLECTION_USERS).document(targetUser.uid).delete().await() }
+                    }
+                } else {
+                    db.collection(COLLECTION_USERS).document(targetUser.uid)
+                        .set(mapOf("displayName" to cleanName, "updatedAt" to now), SetOptions.merge())
+                        .await()
+                }
+                Result.success("Дані користувача оновлено")
+            } catch (e: Exception) {
+                Result.failure(IllegalStateException(e.message ?: "Помилка оновлення профілю", e))
+            }
+        }
+
+        // Case B: Active Firebase Auth user
+        var authStatusNote = ""
+        if (emailChanged || passwordChangeRequested) {
+            if (currentPassword.isBlank()) {
+                return Result.failure(
+                    IllegalArgumentException("Вкажіть поточний пароль користувача для зміни Email/пароля або скористайтесь скиданням пароля.")
+                )
+            }
+            val baseOptions = activeApp?.options ?: activeConfig?.takeIf { it.isValid() }?.let { cfg ->
+                val b = FirebaseOptions.Builder()
+                    .setProjectId(cfg.projectId)
+                    .setApiKey(cfg.apiKey)
+                    .setApplicationId(cfg.appId)
+                if (cfg.storageBucket.isNotBlank()) b.setStorageBucket(cfg.storageBucket)
+                b.build()
+            } ?: return Result.failure(IllegalStateException("Конфігурація Firebase недоступна"))
+
+            val editorAppName = "admin-user-editor"
+            FirebaseApp.getApps(context)
+                .firstOrNull { it.name == editorAppName }
+                ?.let { runCatching { it.delete() } }
+
+            var secApp: FirebaseApp? = null
+            var secAuth: FirebaseAuth? = null
+            try {
+                secApp = FirebaseApp.initializeApp(context, baseOptions, editorAppName)
+                secAuth = FirebaseAuth.getInstance(secApp)
+                val signInRes = secAuth.signInWithEmailAndPassword(targetUser.email.trim(), currentPassword).await()
+                val secUser = signInRes.user
+                    ?: return Result.failure(IllegalStateException("Не вдалося автентифікувати користувача"))
+                if (passwordChangeRequested) {
+                    secUser.updatePassword(newPassword).await()
+                    authStatusNote = "пароль змінено"
+                }
+                if (emailChanged) {
+                    secUser.verifyBeforeUpdateEmail(cleanNewEmail).await()
+                    authStatusNote = if (authStatusNote.isBlank()) {
+                        "надіслано лист підтвердження на $cleanNewEmail"
+                    } else {
+                        "$authStatusNote, лист підтвердження надіслано на $cleanNewEmail"
+                    }
+                }
+            } catch (e: Exception) {
+                AppLogger.error(LogSource.FIREBASE, "Помилка зміни облікових даних ${targetUser.email}", e)
+                val friendly = when {
+                    e.message?.contains("INVALID_LOGIN_CREDENTIALS", ignoreCase = true) == true ||
+                        e.message?.contains("password is invalid", ignoreCase = true) == true ->
+                        "Невірний поточний пароль користувача"
+                    e.message?.contains("already in use", ignoreCase = true) == true ->
+                        "Email $cleanNewEmail вже використовується іншим акаунтом"
+                    else -> e.message ?: "Не вдалося оновити облікові дані у Firebase Auth"
+                }
+                return Result.failure(IllegalStateException(friendly, e))
+            } finally {
+                runCatching { secAuth?.signOut() }
+                runCatching { secApp?.delete() }
+            }
+        }
+
+        return try {
+            val updates = hashMapOf<String, Any>(
+                "displayName" to cleanName,
+                "updatedAt" to System.currentTimeMillis()
+            )
+            if (emailChanged) {
+                updates["email"] = cleanNewEmail
+            }
+            db.collection(COLLECTION_USERS)
+                .document(targetUser.uid)
+                .set(updates, SetOptions.merge())
+                .await()
+            val msg = if (authStatusNote.isNotBlank()) {
+                "Оновлено: $authStatusNote"
+            } else {
+                "Профіль «$cleanName» оновлено"
+            }
+            AppLogger.info(LogSource.FIREBASE, "Адмін оновив користувача ${targetUser.uid}: $msg")
+            Result.success(msg)
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(e.message ?: "Не вдалося оновити профіль Firestore", e))
+        }
+    }
+
+    /**
+     * Admin-only: Triggers a standard Firebase Auth password reset email for an existing user.
+     */
+    suspend fun adminSendPasswordReset(email: String): Result<Unit> {
+        val auth = activeAuth ?: return Result.failure(IllegalStateException("Firebase не підключено"))
+        if (!isAdminEmail(auth.currentUser?.email)) {
+            return Result.failure(IllegalStateException("Доступ лише для адміністратора"))
+        }
+        val clean = email.trim()
+        if (clean.isBlank() || !clean.contains("@")) {
+            return Result.failure(IllegalArgumentException("Некоректний email"))
+        }
+        return try {
+            auth.sendPasswordResetEmail(clean).await()
+            AppLogger.info(LogSource.FIREBASE, "Надіслано лист скидання пароля на $clean")
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(e.message ?: "Не вдалося надіслати лист скидання пароля", e))
+        }
+    }
+
+    /**
+     * Admin-only: Deletes a user's directory profile and removes them from other users' `allowedContacts`
+     * while EXPLICITLY PRESERVING their `"addedBy"` / `"addedByName"` attribution on all shared lists
+     * and intersection watch history so nothing is lost for remaining members.
+     */
+    suspend fun adminDeleteUserPreservingHistory(targetUser: AppUser): Result<Unit> {
+        val db = activeFirestore ?: return Result.failure(IllegalStateException("Firebase не підключено"))
+        val currentEmail = activeAuth?.currentUser?.email
+        if (!isAdminEmail(currentEmail)) {
+            return Result.failure(IllegalStateException("Доступ лише для адміністратора"))
+        }
+        if (targetUser.isAdmin || isAdminEmail(targetUser.email) || targetUser.uid == currentUid) {
+            return Result.failure(IllegalStateException("Неможливо видалити акаунт адміністратора"))
+        }
+
+        return try {
+            // 1. Remove from other users' allowedContacts (does NOT touch shared_lists films or addedBy!)
+            runCatching {
+                val allUsersSnap = db.collection(COLLECTION_USERS).get(Source.SERVER).await()
+                allUsersSnap.documents.forEach { doc ->
+                    if (doc.id == targetUser.uid) return@forEach
+                    val contacts = (doc.get("allowedContacts") as? List<*>)
+                        ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotBlank() } }
+                        ?: return@forEach
+                    val filtered = contacts.filterNot { targetUser.matchesIdentifier(it) }
+                    if (filtered.size != contacts.size) {
+                        doc.reference.set(mapOf("allowedContacts" to filtered), SetOptions.merge()).await()
+                    }
+                }
+            }
+
+            // 2. Delete the user directory document (preserving shared_lists/*/films addedBy attribution intact)
+            db.collection(COLLECTION_USERS).document(targetUser.uid).delete().await()
+            AppLogger.info(
+                LogSource.FIREBASE,
+                "Адмін видалив користувача ${targetUser.label} (${targetUser.uid}); підписи «Додав:» у спільних списках збережено"
+            )
+            Result.success(Unit)
+        } catch (e: Exception) {
+            AppLogger.error(LogSource.FIREBASE, "Помилка видалення користувача ${targetUser.uid}", e)
+            Result.failure(IllegalStateException(e.message ?: "Не вдалося видалити користувача", e))
         }
     }
 

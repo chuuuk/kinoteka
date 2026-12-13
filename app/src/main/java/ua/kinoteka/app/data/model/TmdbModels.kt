@@ -222,3 +222,30 @@ data class TasteEvaluationResult(
     val verdictLabel: String,
     val reasons: List<String>
 )
+
+enum class SpecialEpisodeTheme(val labelUk: String, val sortOrder: Int) {
+    CHRISTMAS_NEW_YEAR("Різдвяні / новорічні", 0),
+    HALLOWEEN("Геловін", 1),
+    OTHER("Інші спецвипуски", 2)
+}
+
+data class SpecialEpisodeItem(
+    val tvTmdbId: Int,
+    val seasonNumber: Int,
+    val episodeNumber: Int,
+    val title: String,
+    val overview: String,
+    val airDate: String? = null,
+    val runtimeMinutes: Int? = null,
+    val theme: SpecialEpisodeTheme = SpecialEpisodeTheme.OTHER
+) {
+    val stableKey: String get() = "${tvTmdbId}_S${seasonNumber}E${episodeNumber}"
+    val seasonEpisodeLabel: String get() = "Сезон $seasonNumber • Серія $episodeNumber"
+}
+
+data class SimilarFilmItem(
+    val tmdbResult: TmdbSearchResult,
+    val reasonUk: String
+) {
+    val compositeId: String get() = tmdbResult.compositeId
+}

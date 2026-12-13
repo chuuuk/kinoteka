@@ -1,5 +1,6 @@
 package ua.kinoteka.app.data.preferences
 
+import ua.kinoteka.app.data.model.AiRoutingConfig
 import ua.kinoteka.app.data.model.BuiltInTabs
 import ua.kinoteka.app.data.model.ColorPalette
 import ua.kinoteka.app.data.model.FirebaseCustomConfig
@@ -19,6 +20,7 @@ data class UserPreferences(
     val tmdbApiKeyOverride: String = "",
     val omdbApiKeyOverride: String = "",
     val geminiApiKeyOverride: String = "",
+    val aiRoutingConfig: AiRoutingConfig = AiRoutingConfig(),
     val customFirebaseConfig: FirebaseCustomConfig? = null,
     val tabOrder: List<String> = BuiltInTabs.defaultOrder,
     val mainTabId: String = BuiltInTabs.WATCHLIST_ID,
@@ -27,6 +29,9 @@ data class UserPreferences(
     val showWhereToWatchButton: Boolean = false,
     val isTvSyncEnabled: Boolean = false,
     val pairedTvDeviceId: String = "",
+    val showSpecialEpisodes: Boolean = true,
+    val showSimilarFilms: Boolean = true,
+    val watchedSpecialEpisodes: Set<String> = emptySet(),
     val dndEnabled: Boolean = false,
     val dndStartHour: Int = DEFAULT_DND_START_HOUR,
     val dndStartMinute: Int = DEFAULT_DND_START_MINUTE,
@@ -49,6 +54,8 @@ data class UserPreferences(
             showWhereToWatchButton ||
             isTvSyncEnabled ||
             pairedTvDeviceId.isNotBlank() ||
+            !showSpecialEpisodes ||
+            !showSimilarFilms ||
             mainTabId != BuiltInTabs.WATCHLIST_ID ||
             hiddenBuiltInTabs.isNotEmpty() ||
             builtInTabTitles.isNotEmpty() ||

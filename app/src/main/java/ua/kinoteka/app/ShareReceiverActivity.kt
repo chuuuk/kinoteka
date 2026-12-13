@@ -249,6 +249,34 @@ private fun ShareReceiverBottomSheet(
 
     fun friendlyShareError(raw: String?, isImage: Boolean): String {
         val msg = raw?.trim().orEmpty()
+        if (msg.contains("HTTP 401", ignoreCase = true) || msg.contains("HTTP 403", ignoreCase = true) ||
+            msg.contains("API-ключ", ignoreCase = true)
+        ) {
+            return msg
+        }
+        if (msg.contains("HTTP 429", ignoreCase = true) || msg.contains("ліміт", ignoreCase = true)) {
+            return msg
+        }
+        if (msg.contains("HTTP 502", ignoreCase = true) || msg.contains("HTTP 503", ignoreCase = true) ||
+            msg.contains("перевантаж", ignoreCase = true)
+        ) {
+            return msg
+        }
+        if (msg.contains("HTTP 400", ignoreCase = true) || msg.contains("HTTP 404", ignoreCase = true) ||
+            msg.contains("модель", ignoreCase = true)
+        ) {
+            return msg
+        }
+        if (msg.contains("таймаут", ignoreCase = true) || msg.contains("timeout", ignoreCase = true) ||
+            msg.contains("timed out", ignoreCase = true)
+        ) {
+            return "Час очікування відповіді ШІ вичерпано. Спробуйте ще раз або знайдіть назву вручну."
+        }
+        if (msg.contains("мереж", ignoreCase = true) || msg.contains("UnknownHost", ignoreCase = true) ||
+            msg.contains("ConnectException", ignoreCase = true)
+        ) {
+            return "Немає підключення до мережі або сервіс ШІ недоступний."
+        }
         val looksTechnical = msg.isBlank() ||
             msg.contains("JSON", ignoreCase = true) ||
             msg.contains("java.", ignoreCase = true) ||

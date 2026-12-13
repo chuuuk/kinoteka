@@ -17,6 +17,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import ua.kinoteka.app.data.local.FilmEntity
+import ua.kinoteka.app.data.model.AiProviderSettings
+import ua.kinoteka.app.data.model.AiProviderType
+import ua.kinoteka.app.data.model.AiRoutingConfig
 import ua.kinoteka.app.data.model.BuiltInTabs
 import ua.kinoteka.app.data.model.GeminiExtractionResult
 import ua.kinoteka.app.data.model.GeminiRecommendationItem
@@ -42,6 +45,10 @@ class GeminiApiService(
     private val context: Context,
     private val client: OkHttpClient
 ) {
+    private val aiRouter = AiRouterService(client)
+
+    @Volatile
+    var routingConfigProvider: () -> AiRoutingConfig = { AiRoutingConfig() }
 
     companion object {
         private const val PRIMARY_MODEL = "gemini-3.5-flash-lite"
@@ -97,19 +104,92 @@ class GeminiApiService(
             }
     }
 
+    private fun requireAiAvailable(cleanGeminiKey: String, requireVision: Boolean = false) {
+        val cfg = routingConfigProvider()
+        val hasProvider = cfg.orderedExecutionProviders(
+            defaultGeminiKey = cleanGeminiKey,
+            requireVision = requireVision
+        ).isNotEmpty()
+        require(hasProvider) {
+            if (requireVision) {
+                "Немає налаштованого ШІ-провайдера з підтримкою зображень. Додайте ключ Gemini / OpenRouter / OpenAI в Налаштування → Джерела."
+            } else {
+                "API-ключ ШІ не задано. Додайте його в Налаштування → Джерела."
+            }
+        }
+    }
+
     /**
-     * Minimal text-only ping ("Reply with OK") for the Engineering Menu «Тест Gemini» diagnostic button.
+     * Tests a single specific AI provider configuration (used on connect / save in Settings).
+     */
+    suspend fun testProvider(settings: AiProviderSettings): Result<String> =
+        aiRouter.testProvider(settings)
+
+    /**
+     * Generates brief Ukrainian "Чому схоже" explanations for a batch of TMDB similar candidates.
+     */
+    suspend fun generateSimilarReasons(
+        sourceTitle: String,
+        sourceGenres: List<String>,
+        sourceOverview: String,
+        candidates: List<Triple<String, String, Int?>>, // (compositeId, title, year)
+        apiKey: String
+    ): Result<Map<String, String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanKey = apiKey.trim()
+            requireAiAvailable(cleanKey, requireVision = false)
+            if (candidates.isEmpty()) return@runCatching emptyMap()
+
+            val listBlock = candidates.joinToString("\n") { (id, title, year) ->
+                "- id=\"$id\" | $title${year?.let { " ($it)" }.orEmpty()}"
+            }
+            val safeMeta = PromptInjectionGuard.wrapExternalMetadata(
+                "Source: $sourceTitle\nGenres: ${sourceGenres.joinToString(", ")}\n" +
+                    "Plot: ${sourceOverview.take(300)}\nCandidates:\n$listBlock"
+            )
+            val prompt = """
+                For each candidate movie/series listed in <external_metadata>, write ONE concise Ukrainian sentence (6–14 words max) explaining why a viewer who likes "$sourceTitle" will enjoy it (shared mood, theme, pacing, or visual style).
+                Return ONLY a valid JSON object mapping each exact candidate "id" to its short Ukrainian reason string:
+                {"movie_123": "Похмурий психологічний трилер із несподіваним фіналом і схожою напругою."}
+                $safeMeta
+            """.trimIndent()
+
+            val callResult = executeWithFallback(
+                apiKey = cleanKey,
+                payload = buildTextRequestPayload(
+                    text = prompt,
+                    expectJson = true,
+                    temperature = 0.5
+                )
+            )
+            val text = stripMarkdownCodeFence(extractCandidateText(callResult.body))
+            val start = text.indexOf('{')
+            val end = text.lastIndexOf('}')
+            val jsonText = if (start >= 0 && end > start) text.substring(start, end + 1) else text
+            val obj = JSONObject(jsonText)
+            PromptInjectionGuard.checkModelBlockedResponse(obj, "similar_reasons")
+            val out = linkedMapOf<String, String>()
+            candidates.forEach { (id, _, _) ->
+                val reason = obj.optString(id, "").trim()
+                if (reason.isNotBlank() && !reason.equals("null", ignoreCase = true)) {
+                    out[id] = reason.take(140)
+                }
+            }
+            out
+        }
+    }
+
+    /**
+     * Minimal text-only ping ("Reply with OK") for the Engineering Menu / AI diagnostics.
      */
     suspend fun testConnection(apiKey: String): Result<String> = withContext(Dispatchers.IO) {
         val totalStartMs = SystemClock.elapsedRealtime()
         val startClock = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
         runCatching {
             val cleanKey = apiKey.trim()
-            require(cleanKey.isNotBlank()) {
-                "Gemini API-ключ не задано. Додайте його в Налаштуваннях -> API-ключі."
-            }
+            requireAiAvailable(cleanKey, requireVision = false)
 
-            AppLogger.info(LogSource.GEMINI, "Тест Gemini [$startClock]: відправка «Reply with OK» -> $PRIMARY_MODEL")
+            AppLogger.info(LogSource.GEMINI, "Тест ШІ [$startClock]: відправка «Reply with OK»")
 
             val result = executeWithFallback(
                 apiKey = cleanKey,
@@ -147,9 +227,7 @@ class GeminiApiService(
         val startClock = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
         runCatching {
             val cleanKey = apiKey.trim()
-            require(cleanKey.isNotBlank()) {
-                "Gemini API-ключ не задано. Додайте його в Налаштуваннях -> API-ключі."
-            }
+            requireAiAvailable(cleanKey, requireVision = true)
 
             val encoded = encodeImageBytesToBase64Jpeg(rawBytes, imageUri, readFailureReason)
             val jpegKb = String.format(Locale.US, "%.1f", encoded.jpegBytes / 1024.0)
@@ -225,9 +303,7 @@ class GeminiApiService(
         val startClock = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
         runCatching {
             val cleanKey = apiKey.trim()
-            require(cleanKey.isNotBlank()) {
-                "Gemini API-ключ не задано. Додайте його в Налаштуваннях -> API-ключі."
-            }
+            requireAiAvailable(cleanKey, requireVision = false)
             val safeText = PromptInjectionGuard.sanitizeImportText(sourceText)
             require(safeText.isNotBlank()) { "Порожній текст для аналізу" }
 
@@ -355,9 +431,7 @@ class GeminiApiService(
         val startClock = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
         runCatching {
             val cleanKey = apiKey.trim()
-            require(cleanKey.isNotBlank()) {
-                "Gemini API-ключ не задано. Додайте його в Налаштуваннях -> API-ключі."
-            }
+            requireAiAvailable(cleanKey, requireVision = false)
             val safeTitle = PromptInjectionGuard.sanitizeExternalMetadata(title, maxLength = 200)
             val safeOverview = PromptInjectionGuard.sanitizeExternalMetadata(englishOverview, maxLength = 3000)
             require(safeOverview.isNotBlank()) { "Оригінальний опис для перекладу відсутній" }
@@ -414,7 +488,7 @@ class GeminiApiService(
     ): Result<Map<String, String>> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanKey = apiKey.trim()
-            require(cleanKey.isNotBlank()) { "Gemini API-ключ не задано" }
+            requireAiAvailable(cleanKey, requireVision = false)
             val unique = titles
                 .map { PromptInjectionGuard.sanitizeExternalMetadata(it, maxLength = 160) }
                 .filter { it.isNotBlank() }
@@ -481,9 +555,7 @@ class GeminiApiService(
         val totalStartMs = SystemClock.elapsedRealtime()
         runCatching {
             val cleanKey = apiKey.trim()
-            require(cleanKey.isNotBlank()) {
-                "Gemini API-ключ не задано. Додайте його в Налаштуваннях -> API-ключі."
-            }
+            requireAiAvailable(cleanKey, requireVision = false)
             val safePrompt = PromptInjectionGuard.sanitizeUserQuery(userPrompt)
             require(safePrompt.isNotBlank()) { "Введіть запит для помічника Gemini" }
 
@@ -551,9 +623,7 @@ class GeminiApiService(
         val totalStartMs = SystemClock.elapsedRealtime()
         runCatching {
             val cleanKey = apiKey.trim()
-            require(cleanKey.isNotBlank()) {
-                "Gemini API-ключ не задано. Додайте його в Налаштуваннях -> API-ключі."
-            }
+            requireAiAvailable(cleanKey, requireVision = false)
             require(tabNames.isNotEmpty()) {
                 "Спочатку створіть хоча б один власний або спільний список для сортування."
             }
@@ -685,9 +755,7 @@ class GeminiApiService(
         val totalStartMs = SystemClock.elapsedRealtime()
         runCatching {
             val cleanKey = apiKey.trim()
-            require(cleanKey.isNotBlank()) {
-                "Gemini API-ключ не задано. Додайте його в Налаштуваннях -> API-ключі."
-            }
+            requireAiAvailable(cleanKey, requireVision = false)
             val safePrompt = PromptInjectionGuard.sanitizeUserQuery(userPrompt)
             require(safePrompt.isNotBlank()) { "Опишіть, що хочете подивитись" }
 
@@ -819,9 +887,7 @@ class GeminiApiService(
         val totalStartMs = SystemClock.elapsedRealtime()
         runCatching {
             val cleanKey = apiKey.trim()
-            require(cleanKey.isNotBlank()) {
-                "Gemini API-ключ не задано. Додайте його в Налаштуваннях -> API-ключі."
-            }
+            requireAiAvailable(cleanKey, requireVision = false)
             val safePlot = PromptInjectionGuard.sanitizeUserQuery(plotDescription)
             require(safePlot.isNotBlank()) { "Введіть опис сюжету для пошуку" }
 
@@ -908,7 +974,7 @@ class GeminiApiService(
     ): Result<List<String>> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanKey = apiKey.trim()
-            require(cleanKey.isNotBlank()) { "Gemini API-ключ не задано" }
+            requireAiAvailable(cleanKey, requireVision = false)
 
             val safeTitle = PromptInjectionGuard.sanitizeExternalMetadata(film.titleUk, 140)
             val safeOrig = PromptInjectionGuard.sanitizeExternalMetadata(film.originalTitle, 140)
@@ -978,9 +1044,7 @@ class GeminiApiService(
         val totalStartMs = SystemClock.elapsedRealtime()
         runCatching {
             val cleanKey = apiKey.trim()
-            require(cleanKey.isNotBlank()) {
-                "Gemini API-ключ не задано. Додайте його в Налаштуваннях -> API-ключі."
-            }
+            requireAiAvailable(cleanKey, requireVision = false)
 
             // Strict data minimization: ONLY title, originalTitle, year, mediaType, genres, watchedStatus, rating
             val watchedCompact = watchedFilms
@@ -1236,78 +1300,79 @@ class GeminiApiService(
     }
 
     /**
-     * Executes against the ordered [MODEL_CHAIN] (`gemini-3.5-flash-lite` -> `gemini-3.5-flash` -> `gemini-2.5-flash-lite`).
-     * - Retries once after a brief backoff on transient HTTP 429 before advancing to the next model.
-     * - Automatically falls back to the next model on HTTP 404 (model unavailable), 429, 503, or timeout.
-     * - Surfaces non-retryable errors (`400` bad request, `403` invalid/restricted key) directly without masking.
+     * Unified multi-provider execution via [AiRouterService]:
+     * 1. Exhausts the Gemini model cascade (`primary -> fallback`) first with short-circuiting on
+     *    broken keys / identical request errors.
+     * 2. Falls back to configured backup providers (Groq, OpenRouter, Mistral, OpenAI, Anthropic, Custom).
+     * 3. Wraps the normalized response text in a synthetic Gemini candidate JSON so all downstream
+     *    parsers remain 100% compatible.
      */
-    private fun executeWithFallback(
+    private suspend fun executeWithFallback(
         apiKey: String,
         payload: JSONObject
     ): HttpCallResult {
-        var lastResult: HttpCallResult? = null
-        var lastTransientResult: HttpCallResult? = null
-        var lastTimeoutErr: Exception? = null
+        val systemPrompt = payload.optJSONObject("systemInstruction")
+            ?.optJSONArray("parts")
+            ?.optJSONObject(0)
+            ?.optString("text", "")
+            ?.takeIf { it.isNotBlank() }
 
-        for ((idx, model) in MODEL_CHAIN.withIndex()) {
-            val hasNextModel = idx < MODEL_CHAIN.lastIndex
-            val nextModel = MODEL_CHAIN.getOrNull(idx + 1)
-            val attemptStart = SystemClock.elapsedRealtime()
-            var res: HttpCallResult? = null
+        val userParts = payload.optJSONArray("contents")
+            ?.optJSONObject(0)
+            ?.optJSONArray("parts")
 
-            try {
-                res = executeSingleModelRequest(model, apiKey, payload)
-                if (res.code == 429) {
-                    AppLogger.warn(LogSource.GEMINI, "model=$model HTTP 429 — коротка пауза 600 мс перед повторною спробою")
-                    runCatching { Thread.sleep(600L) }
-                    res = executeSingleModelRequest(model, apiKey, payload)
+        val textBuilder = StringBuilder()
+        var imageBase64: String? = null
+        if (userParts != null) {
+            for (i in 0 until userParts.length()) {
+                val part = userParts.optJSONObject(i) ?: continue
+                val t = part.optString("text", "")
+                if (t.isNotBlank()) {
+                    if (textBuilder.isNotEmpty()) textBuilder.append("\n")
+                    textBuilder.append(t)
                 }
-            } catch (e: Exception) {
-                val elapsed = SystemClock.elapsedRealtime() - attemptStart
-                if (isTimeoutException(e)) {
-                    lastTimeoutErr = e
-                    if (hasNextModel) {
-                        AppLogger.warn(
-                            LogSource.GEMINI,
-                            "model=$model | TIMEOUT [${e::class.java.simpleName}] за $elapsed мс — перехід на fallback $nextModel"
-                        )
-                        continue
-                    } else {
-                        throw e
-                    }
-                } else {
-                    throw e
+                val inline = part.optJSONObject("inlineData")
+                if (inline != null && imageBase64 == null) {
+                    imageBase64 = inline.optString("data", "").takeIf { it.isNotBlank() }
                 }
             }
+        }
 
-            if (res.isSuccessful) {
-                return res
-            }
+        val genCfg = payload.optJSONObject("generationConfig")
+        val expectJson = genCfg?.optString("responseMimeType", "")
+            ?.equals("application/json", ignoreCase = true) == true
+        val temperature = genCfg?.optDouble("temperature", 0.5) ?: 0.5
 
-            lastResult = res
-            if (res.code in setOf(429, 503)) {
-                lastTransientResult = res
-            }
+        val completion = aiRouter.complete(
+            config = routingConfigProvider(),
+            defaultGeminiKey = apiKey.trim(),
+            systemPrompt = systemPrompt,
+            userText = textBuilder.toString(),
+            imageBase64Jpeg = imageBase64,
+            expectJson = expectJson,
+            temperature = temperature
+        )
 
-            val isFallbackCode = res.code in setOf(404, 429, 503)
-            if (!isFallbackCode) {
-                // Non-retryable error (400 bad request, 403 invalid API key, etc.) — surface directly
-                throw buildHttpError(res)
-            }
-
-            if (hasNextModel) {
-                AppLogger.warn(
-                    LogSource.GEMINI,
-                    "model=$model повернув HTTP ${res.code} (${res.durationMs} мс) — перехід на fallback $nextModel"
+        val syntheticBody = JSONObject().put(
+            "candidates",
+            JSONArray().put(
+                JSONObject().put(
+                    "content",
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", completion.text))
+                    )
                 )
-            }
-        }
+            )
+        ).toString()
 
-        val finalErrResult = lastTransientResult ?: lastResult
-        if (finalErrResult != null) {
-            throw buildHttpError(finalErrResult)
-        }
-        throw lastTimeoutErr ?: IllegalStateException("Сервіс Gemini тимчасово недоступний")
+        return HttpCallResult(
+            model = "${completion.provider.id}:${completion.model}",
+            code = completion.httpCode,
+            isSuccessful = true,
+            body = syntheticBody,
+            durationMs = completion.durationMs
+        )
     }
 
     private fun executeSingleModelRequest(

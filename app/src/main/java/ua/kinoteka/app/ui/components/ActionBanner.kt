@@ -10,7 +10,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import kotlin.math.abs
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -103,6 +105,7 @@ fun KinotekaSnackbarHost(
     hostState: SnackbarHostState,
     modifier: Modifier = Modifier
 ) {
+    val swipeThresholdPx = with(LocalDensity.current) { 80.dp.toPx() }
     SnackbarHost(
         hostState = hostState,
         modifier = modifier
@@ -110,6 +113,14 @@ fun KinotekaSnackbarHost(
             .navigationBarsPadding()
             .padding(horizontal = 14.dp, vertical = 10.dp)
     ) { snackbarData ->
+        var dragOffsetX by remember(snackbarData) { mutableFloatStateOf(0f) }
+        val animatedX by animateFloatAsState(
+            targetValue = dragOffsetX,
+            animationSpec = tween(120, easing = FastOutSlowInEasing),
+            label = "snackbarDragX"
+        )
+        val swipeAlpha = (1f - (abs(animatedX) / (swipeThresholdPx * 2.2f))).coerceIn(0.25f, 1f)
+
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -119,7 +130,29 @@ fun KinotekaSnackbarHost(
             ),
             tonalElevation = 0.dp,
             shadowElevation = 0.dp,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    translationX = animatedX
+                    alpha = swipeAlpha
+                }
+                .pointerInput(snackbarData) {
+                    detectHorizontalDragGestures(
+                        onHorizontalDrag = { _, dragAmount ->
+                            dragOffsetX += dragAmount
+                        },
+                        onDragEnd = {
+                            if (abs(dragOffsetX) >= swipeThresholdPx) {
+                                snackbarData.dismiss()
+                            } else {
+                                dragOffsetX = 0f
+                            }
+                        },
+                        onDragCancel = {
+                            dragOffsetX = 0f
+                        }
+                    )
+                }
         ) {
             Row(
                 modifier = Modifier
@@ -190,14 +223,22 @@ fun KinotekaActionBannerHost(
         renderedBanner = banner
     }
 
+    var dragOffsetX by remember(banner?.id) { mutableFloatStateOf(0f) }
     var dragOffsetY by remember(banner?.id) { mutableFloatStateOf(0f) }
     var dismissTimerVersion by remember(banner?.id) { mutableIntStateOf(0) }
+    val animatedOffsetX by animateFloatAsState(
+        targetValue = dragOffsetX,
+        animationSpec = tween(120, easing = FastOutSlowInEasing),
+        label = "bannerDragX"
+    )
     val animatedOffsetY by animateFloatAsState(
         targetValue = dragOffsetY,
         animationSpec = tween(140, easing = FastOutSlowInEasing),
         label = "bannerDragY"
     )
-    val dismissThresholdPx = with(LocalDensity.current) { 36.dp.toPx() }
+    val dismissThresholdYPx = with(LocalDensity.current) { 36.dp.toPx() }
+    val dismissThresholdXPx = with(LocalDensity.current) { 80.dp.toPx() }
+    val horizontalAlpha = (1f - (abs(animatedOffsetX) / (dismissThresholdXPx * 2.2f))).coerceIn(0.25f, 1f)
 
     LaunchedEffect(banner?.id, dismissTimerVersion) {
         if (banner != null) {
@@ -237,22 +278,26 @@ fun KinotekaActionBannerHost(
                 modifier = Modifier
                     .fillMaxWidth()
                     .graphicsLayer {
+                        translationX = animatedOffsetX
                         translationY = animatedOffsetY.coerceAtLeast(0f)
+                        alpha = horizontalAlpha
                     }
                     .pointerInput(active.id) {
-                        detectVerticalDragGestures(
-                            onVerticalDrag = { _, dragAmount ->
-                                val next = (dragOffsetY + dragAmount).coerceAtLeast(0f)
-                                dragOffsetY = next
+                        detectDragGestures(
+                            onDrag = { _, dragAmount ->
+                                dragOffsetX += dragAmount.x
+                                dragOffsetY = (dragOffsetY + dragAmount.y).coerceAtLeast(0f)
                             },
                             onDragEnd = {
-                                if (dragOffsetY >= dismissThresholdPx) {
+                                if (abs(dragOffsetX) >= dismissThresholdXPx || dragOffsetY >= dismissThresholdYPx) {
                                     onDismiss()
                                 } else {
+                                    dragOffsetX = 0f
                                     dragOffsetY = 0f
                                 }
                             },
                             onDragCancel = {
+                                dragOffsetX = 0f
                                 dragOffsetY = 0f
                             }
                         )

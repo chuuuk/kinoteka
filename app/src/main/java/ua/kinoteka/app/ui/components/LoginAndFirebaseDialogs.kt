@@ -660,7 +660,7 @@ fun QuickSignInDialog(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Обрати файл (.json / .txt)",
+                            text = "Обрати файл швидкого входу",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold
                         )

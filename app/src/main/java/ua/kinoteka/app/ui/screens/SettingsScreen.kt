@@ -47,6 +47,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
@@ -158,12 +159,14 @@ import ua.kinoteka.app.ui.components.KinotekaDynamicLogo
 import ua.kinoteka.app.ui.components.KinotekaSnackbarHost
 import ua.kinoteka.app.ui.components.QuickSignInExportDialog
 import ua.kinoteka.app.ui.components.TabDeleteConfirmDialog
+import ua.kinoteka.app.ui.components.UnifiedAiSettingsSpoiler
 import ua.kinoteka.app.ui.components.UniversalConfigDialog
 import ua.kinoteka.app.ui.viewmodel.LibraryTab
 import ua.kinoteka.app.ui.viewmodel.MainViewModel
 import ua.kinoteka.app.util.BackupManager
 import ua.kinoteka.app.util.Formatters
 import ua.kinoteka.app.util.NotificationHelper
+import ua.kinoteka.app.util.SecureKeyStore
 import ua.kinoteka.app.worker.NotificationAlarmScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -255,14 +258,16 @@ fun SettingsScreen(
 
     // Collapsible accordions
     var adminExpanded by remember { mutableStateOf(false) }
+    var sourcesExpanded by remember { mutableStateOf(false) }
     var appearanceExpanded by remember { mutableStateOf(true) }
     var notificationsExpanded by remember { mutableStateOf(false) }
-    var libraryExpanded by remember { mutableStateOf(false) }
+    var cardFeaturesExpanded by remember { mutableStateOf(false) }
+    var dataExpanded by remember { mutableStateOf(false) }
     var aboutExpanded by remember { mutableStateOf(false) }
 
     var showAccountModal by remember { mutableStateOf(false) }
     var showQuickExportDialog by remember { mutableStateOf(false) }
-    var effectiveExportKeys by remember { mutableStateOf(Triple("", "", "")) }
+    var quickExportPreselectedUser by remember { mutableStateOf<AppUser?>(null) }
 
     var editingDndTimeTarget by remember { mutableStateOf<String?>(null) } // "start" or "end"
     var isBackupBusy by remember { mutableStateOf(false) }
@@ -654,30 +659,17 @@ fun SettingsScreen(
                 }
             }
 
-            // 1.5. Unified Admin-only «Адміністрування» section (users, visibility, API keys & quick sign-in export)
+            // 1.5. Admin-only «Адміністрування» & «Джерела» (APIs, Unified AI & external services)
             if (auth.isSignedIn && isCurrentUserAdmin) {
                 val activeCount = adminManagedUsers.count { !it.isPending }
                 val pendingCount = adminManagedUsers.count { it.isPending }
-                val configuredKeysCount = listOf(
-                    prefs.tmdbApiKeyOverride,
-                    prefs.omdbApiKeyOverride,
-                    prefs.geminiApiKeyOverride
-                ).count { it.isNotBlank() }
 
                 SettingsAccordionCard(
                     title = "Адміністрування",
-                    subtitle = "Користувачів: ${adminManagedUsers.size} · API-ключі (${configuredKeysCount}/3) та швидкий вхід",
+                    subtitle = "Користувачів: ${adminManagedUsers.size} · Акаунти, видимість та швидкий вхід",
                     expanded = adminExpanded,
                     onToggle = { adminExpanded = !adminExpanded }
                 ) {
-                    // Subsection 1: Користувачі та видимість
-                    Text(
-                        text = "Користувачі та видимість",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-
                     val usersRowShape = RoundedCornerShape(12.dp)
                     Surface(
                         shape = usersRowShape,
@@ -709,7 +701,7 @@ fun SettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Активних: $activeCount · Очікують входу: $pendingCount · Видимість контактів",
+                                    text = "Активних: $activeCount · Очікують: $pendingCount · Паролі, видимість, видалення",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -723,117 +715,11 @@ fun SettingsScreen(
                         }
                     }
 
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                        modifier = Modifier.padding(vertical = 2.dp)
-                    )
-
-                    // Subsection 2: API-ключі та швидкий вхід
-                    Text(
-                        text = "API-ключі та швидкий вхід",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-
-                    Text(
-                        text = "Ключі автоматично синхронізуються між підключеними акаунтами Firebase після збереження.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    ApiKeyOverrideField(
-                        label = "TMDB API Key / Token",
-                        value = prefs.tmdbApiKeyOverride,
-                        onValueChange = { v -> viewModel.updateSettingsPreview { it.copy(tmdbApiKeyOverride = v) } },
-                        onWhereToGetClick = {
-                            apiKeyGuideInfo = ApiKeyGuideInfo(
-                                title = "Де взяти TMDB API Key",
-                                instructions = "Увійдіть на themoviedb.org і відкрийте Налаштування → API.\nСкопіюйте API Key (v3 auth) або API Read Access Token і вставте у поле.",
-                                url = "https://www.themoviedb.org/settings/api"
-                            )
-                        },
-                        onHelpClick = {
-                            helpTooltipInfo = "TMDB API" to
-                                "Використовується для пошуку фільмів, серіалів, постерів, описів українською та трейлерів. Ключ можна отримати на themoviedb.org/settings/api."
-                        }
-                    )
-
-                    ApiKeyOverrideField(
-                        label = "OMDb API Key",
-                        value = prefs.omdbApiKeyOverride,
-                        onValueChange = { v -> viewModel.updateSettingsPreview { it.copy(omdbApiKeyOverride = v) } },
-                        onWhereToGetClick = {
-                            apiKeyGuideInfo = ApiKeyGuideInfo(
-                                title = "Де взяти OMDb API Key",
-                                instructions = "Відкрийте omdbapi.com, оберіть безкоштовний тариф FREE та вкажіть свій email.\nПідтвердіть лист на пошті й скопіюйте надісланий ключ у це поле.",
-                                url = "https://www.omdbapi.com/apikey.aspx"
-                            )
-                        },
-                        onHelpClick = {
-                            helpTooltipInfo = "OMDb API" to
-                                "Використовується для одноразового отримання офіційного рейтингу IMDb під час додавання фільму. Ключ можна отримати на omdbapi.com/apikey.aspx."
-                        }
-                    )
-
-                    ApiKeyOverrideField(
-                        label = "Gemini API Key",
-                        value = prefs.geminiApiKeyOverride,
-                        onValueChange = { v -> viewModel.updateSettingsPreview { it.copy(geminiApiKeyOverride = v) } },
-                        onWhereToGetClick = {
-                            apiKeyGuideInfo = ApiKeyGuideInfo(
-                                title = "Де взяти Gemini API Key",
-                                instructions = "Увійдіть у Google AI Studio зі своїм Google-акаунтом та натисніть «Create API key».\nСкопіюйте створений ключ для розпізнавання скриншотів і перекладу описів.",
-                                url = "https://aistudio.google.com/apikey"
-                            )
-                        },
-                        onHelpClick = {
-                            helpTooltipInfo = "Gemini API" to
-                                "Використовується для розпізнавання скриншотів, тексту/посилань та автоматичного перекладу описів (модель gemini-flash-lite-latest)."
-                        }
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text(
-                                text = "Кнопка Gemini у вкладках",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Показувати кнопку ✨ поруч із «+» у верхній панелі вкладок",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = savedPrefs.showGeminiTabButton,
-                            onCheckedChange = { viewModel.setShowGeminiTabButton(it) }
-                        )
-                    }
-
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                        modifier = Modifier.padding(vertical = 2.dp)
-                    )
-
-                    // Prominent Quick Sign-In Bundle Export button (supports admin, existing user, and new Firebase user provisioning)
+                    // Prominent lightweight Quick Sign-In Bundle Export button (Firebase + credentials only)
                     Button(
                         onClick = {
-                            scope.launch {
-                                val (effTmdb, effOmdb, effGemini) = viewModel.getEffectiveApiKeys()
-                                effectiveExportKeys = Triple(
-                                    prefs.tmdbApiKeyOverride.trim().ifBlank { effTmdb },
-                                    prefs.omdbApiKeyOverride.trim().ifBlank { effOmdb },
-                                    prefs.geminiApiKeyOverride.trim().ifBlank { effGemini }
-                                )
-                                showQuickExportDialog = true
-                            }
+                            quickExportPreselectedUser = null
+                            showQuickExportDialog = true
                         },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
@@ -851,6 +737,89 @@ fun SettingsScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                     }
+                }
+
+                // 1.6. Admin-only «Джерела» spoiler — EXCLUSIVELY APIs, AI & external services
+                val activeAiCount = savedPrefs.aiRoutingConfig.providers.values.count { it.isActiveForRouting }
+                val sourcesSubtitle = buildString {
+                    val serviceKeys = listOf(savedPrefs.tmdbApiKeyOverride, savedPrefs.omdbApiKeyOverride).count { it.isNotBlank() }
+                    append("API-ключі ($serviceKeys/2)")
+                    append(" · ШІ-провайдери: $activeAiCount")
+                    auth.projectId?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
+                }
+                SettingsAccordionCard(
+                    title = "Джерела",
+                    subtitle = sourcesSubtitle,
+                    expanded = sourcesExpanded,
+                    onToggle = { sourcesExpanded = !sourcesExpanded }
+                ) {
+                    Text(
+                        text = "Єдине джерело правди для всіх користувачів: збережені ключі та маршрутизація ШІ автоматично синхронізуються через Firebase (запис доступний лише адміністратору).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    val savedTmdbMask = remember(savedPrefs.tmdbApiKeyOverride) {
+                        SecureKeyStore.maskKey(savedPrefs.tmdbApiKeyOverride)
+                    }
+                    val savedOmdbMask = remember(savedPrefs.omdbApiKeyOverride) {
+                        SecureKeyStore.maskKey(savedPrefs.omdbApiKeyOverride)
+                    }
+
+                    ApiKeyOverrideField(
+                        label = if (savedTmdbMask.isNotBlank()) "TMDB API Key ($savedTmdbMask)" else "TMDB API Key / Token",
+                        value = prefs.tmdbApiKeyOverride,
+                        onValueChange = { v -> viewModel.updateSettingsPreview { it.copy(tmdbApiKeyOverride = v) } },
+                        onWhereToGetClick = {
+                            apiKeyGuideInfo = ApiKeyGuideInfo(
+                                title = "Де взяти TMDB API Key",
+                                instructions = "Увійдіть на themoviedb.org і відкрийте Налаштування → API.\nСкопіюйте API Key (v3 auth) або API Read Access Token і вставте у поле.",
+                                url = "https://www.themoviedb.org/settings/api"
+                            )
+                        },
+                        onHelpClick = {
+                            helpTooltipInfo = "TMDB API" to
+                                "Використовується для пошуку фільмів, серіалів, постерів, описів українською, спецвипусків та трейлерів. Ключ шифрується локально та синхронізується через Firebase."
+                        }
+                    )
+
+                    ApiKeyOverrideField(
+                        label = if (savedOmdbMask.isNotBlank()) "OMDb API Key ($savedOmdbMask)" else "OMDb API Key",
+                        value = prefs.omdbApiKeyOverride,
+                        onValueChange = { v -> viewModel.updateSettingsPreview { it.copy(omdbApiKeyOverride = v) } },
+                        onWhereToGetClick = {
+                            apiKeyGuideInfo = ApiKeyGuideInfo(
+                                title = "Де взяти OMDb API Key",
+                                instructions = "Відкрийте omdbapi.com, оберіть безкоштовний тариф FREE та вкажіть свій email.\nПідтвердіть лист на пошті й скопіюйте надісланий ключ у це поле.",
+                                url = "https://www.omdbapi.com/apikey.aspx"
+                            )
+                        },
+                        onHelpClick = {
+                            helpTooltipInfo = "OMDb API" to
+                                "Використовується для одноразового отримання офіційного рейтингу IMDb під час додавання фільму."
+                        }
+                    )
+
+                    // Single unified collapsible AI spoiler inside «Джерела»
+                    UnifiedAiSettingsSpoiler(
+                        aiConfig = savedPrefs.aiRoutingConfig,
+                        showGeminiTabButton = savedPrefs.showGeminiTabButton,
+                        onToggleGeminiTabButton = { viewModel.setShowGeminiTabButton(it) },
+                        onSaveAiConfig = { nextCfg, allowClear ->
+                            viewModel.saveAiRoutingConfig(nextCfg, allowClearKey = allowClear)
+                        },
+                        onTestProvider = { providerSettings ->
+                            viewModel.testAiProvider(providerSettings)
+                        },
+                        onNotify = { msg ->
+                            scope.launch { snackbarHostState.showSnackbar(msg) }
+                        }
+                    )
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.padding(vertical = 2.dp)
+                    )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1123,12 +1092,18 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. Джерела (колишня «Бібліотека та списки»)
+            // 4. Функції карток (Де подивитись, Відкрити на TV, Спеціальні епізоди, Схожі)
+            val activeCardFeaturesCount = listOf(
+                savedPrefs.showWhereToWatchButton,
+                savedPrefs.isTvSyncEnabled,
+                savedPrefs.showSpecialEpisodes,
+                savedPrefs.showSimilarFilms
+            ).count { it }
             SettingsAccordionCard(
-                title = "Джерела",
-                subtitle = "Пошук · Вкладки (${allTabs.size}) · Імпорт та бекап",
-                expanded = libraryExpanded,
-                onToggle = { libraryExpanded = !libraryExpanded }
+                title = "Функції карток",
+                subtitle = "Увімкнено: $activeCardFeaturesCount з 4 · Де подивитись, TV, спецвипуски, схожі",
+                expanded = cardFeaturesExpanded,
+                onToggle = { cardFeaturesExpanded = !cardFeaturesExpanded }
             ) {
                 // Persisted «Кнопка «Де подивитись»» toggle (OFF by default)
                 Row(
@@ -1369,10 +1344,73 @@ fun SettingsScreen(
                 }
 
                 HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
                     modifier = Modifier.padding(vertical = 2.dp)
                 )
 
+                // «Спеціальні епізоди» toggle (TV Season 0 specials grouped by holiday/theme)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Спеціальні епізоди",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Святкові та додаткові спецвипуски (Сезон 0) на картках серіалів",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = savedPrefs.showSpecialEpisodes,
+                        onCheckedChange = { viewModel.setShowSpecialEpisodes(it) }
+                    )
+                }
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(vertical = 2.dp)
+                )
+
+                // «Схожі» toggle (lazy TMDB + AI recommendations spoiler on movie & TV cards)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Схожі",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Підбірка схожих фільмів і серіалів із коротким поясненням на картках",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = savedPrefs.showSimilarFilms,
+                        onCheckedChange = { viewModel.setShowSimilarFilms(it) }
+                    )
+                }
+            }
+
+            // 5. Дані та бібліотека (масовий імпорт, вкладки/списки, бекапи, очищення)
+            SettingsAccordionCard(
+                title = "Дані та бібліотека",
+                subtitle = "Вкладки (${allTabs.size}) · Імпорт, бекап та очищення",
+                expanded = dataExpanded,
+                onToggle = { dataExpanded = !dataExpanded }
+            ) {
                 OutlinedButton(
                     onClick = onOpenBulkImport,
                     shape = RoundedCornerShape(12.dp),
@@ -1651,8 +1689,25 @@ fun SettingsScreen(
             onAddPendingUser = { email, displayName ->
                 viewModel.adminAddPendingUser(email, displayName)
             },
+            onProvisionNewUser = { email, password, displayName ->
+                viewModel.adminProvisionNewUser(email, password, displayName)
+            },
             onUpdateAllowedContacts = { targetUid, allowedContacts ->
                 viewModel.adminUpdateAllowedContacts(targetUid, allowedContacts)
+            },
+            onUpdateUserCredentials = { targetUser, newName, newEmail, curPass, newPass ->
+                viewModel.adminUpdateUserProfileAndCredentials(targetUser, newName, newEmail, curPass, newPass)
+            },
+            onSendPasswordReset = { email ->
+                viewModel.adminSendPasswordReset(email)
+            },
+            onDeleteUser = { targetUser ->
+                viewModel.adminDeleteUserPreservingHistory(targetUser)
+            },
+            onExportQuickSignInForUser = { user ->
+                showAdminUsersSheet = false
+                quickExportPreselectedUser = user
+                showQuickExportDialog = true
             },
             onNotify = { msg ->
                 scope.launch { snackbarHostState.showSnackbar(msg) }
@@ -1902,10 +1957,11 @@ fun SettingsScreen(
             currentAdminDisplayName = savedPrefs.displayName,
             managedUsers = adminManagedUsers,
             activeFirebaseConfig = viewModel.getActiveFirebaseConfig(),
-            tmdbApiKey = effectiveExportKeys.first,
-            omdbApiKey = effectiveExportKeys.second,
-            geminiApiKey = effectiveExportKeys.third,
-            onDismiss = { showQuickExportDialog = false },
+            preselectedUser = quickExportPreselectedUser,
+            onDismiss = {
+                showQuickExportDialog = false
+                quickExportPreselectedUser = null
+            },
             onProvisionNewUser = { email, pass, name ->
                 viewModel.adminProvisionNewUser(email, pass, name)
             },
@@ -2120,7 +2176,7 @@ private fun AccountProfileDialog(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Logout,
+                            imageVector = Icons.AutoMirrored.Rounded.Logout,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.error,
                             modifier = Modifier.size(17.dp)

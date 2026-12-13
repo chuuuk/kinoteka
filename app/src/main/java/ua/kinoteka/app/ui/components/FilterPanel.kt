@@ -32,8 +32,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -229,7 +230,8 @@ fun InlineFilterPanel(
                 ) {
                     DropdownFilterPill(
                         baseLabel = "Жанр",
-                        selectedLabel = filterState.selectedGenre,
+                        selectedOptions = filterState.selectedGenres,
+                        multiSelect = true,
                         excludedOptions = filterState.excludedGenres,
                         options = facets.genres,
                         onSelect = {
@@ -261,7 +263,8 @@ fun InlineFilterPanel(
 
                     DropdownFilterPill(
                         baseLabel = "Рік",
-                        selectedLabel = filterState.selectedYear?.toString(),
+                        selectedOptions = filterState.selectedYears.map { it.toString() }.toSet(),
+                        multiSelect = true,
                         excludedOptions = filterState.excludedYears.map { it.toString() }.toSet(),
                         options = facets.years.map { it.toString() },
                         onSelect = { selected ->
@@ -503,7 +506,9 @@ private fun FlatFilterChip(
 @Composable
 private fun DropdownFilterPill(
     baseLabel: String,
-    selectedLabel: String?,
+    selectedLabel: String? = null,
+    selectedOptions: Set<String> = emptySet(),
+    multiSelect: Boolean = false,
     options: List<String>,
     onSelect: (String?) -> Unit,
     excludedOptions: Set<String> = emptySet(),
@@ -519,7 +524,8 @@ private fun DropdownFilterPill(
         }
     }
 
-    val hasInclude = selectedLabel != null
+    val effectiveSelectedSet = if (multiSelect) selectedOptions else setOfNotNull(selectedLabel)
+    val hasInclude = effectiveSelectedSet.isNotEmpty()
     val excludedCount = excludedOptions.size
     val hasExclude = excludedCount > 0
     val colorSpec = remember { tween<Color>(durationMillis = 200, easing = FastOutSlowInEasing) }
@@ -553,9 +559,16 @@ private fun DropdownFilterPill(
         label = "pillContent"
     )
 
+    val includeLabel = when {
+        !hasInclude -> null
+        multiSelect && effectiveSelectedSet.size > 1 -> "$baseLabel • ${effectiveSelectedSet.size}"
+        multiSelect -> effectiveSelectedSet.first()
+        else -> selectedLabel
+    }
+
     val chipLabel = when {
-        hasInclude && hasExclude -> "$selectedLabel · −$excludedCount"
-        hasInclude -> selectedLabel!!
+        includeLabel != null && hasExclude -> "$includeLabel · −$excludedCount"
+        includeLabel != null -> includeLabel
         hasExclude -> "$baseLabel −$excludedCount"
         else -> baseLabel
     }
@@ -594,7 +607,7 @@ private fun DropdownFilterPill(
             expanded = expanded,
             onDismissRequest = { setExpanded(false) },
             modifier = Modifier
-                .widthIn(min = 196.dp)
+                .widthIn(min = 204.dp)
                 .heightIn(max = 320.dp),
             shape = RoundedCornerShape(12.dp),
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -603,7 +616,8 @@ private fun DropdownFilterPill(
                 text = {
                     Text(
                         text = "Усі ($baseLabel)",
-                        fontWeight = if (!hasInclude && !hasExclude) FontWeight.SemiBold else FontWeight.Normal
+                        fontWeight = if (!hasInclude && !hasExclude) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (!hasInclude && !hasExclude) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                     )
                 },
                 onClick = {
@@ -625,7 +639,7 @@ private fun DropdownFilterPill(
             } else {
                 options.forEach { option ->
                     val isExcluded = excludedOptions.any { it.equals(option, ignoreCase = true) }
-                    val isSelected = selectedLabel?.equals(option, ignoreCase = true) == true
+                    val isSelected = effectiveSelectedSet.any { it.equals(option, ignoreCase = true) }
                     val rowBg = when {
                         isExcluded -> MaterialTheme.colorScheme.error.copy(alpha = 0.18f)
                         isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
@@ -643,21 +657,37 @@ private fun DropdownFilterPill(
                             .background(rowBg)
                             .clickable {
                                 onSelect(option)
-                                setExpanded(false)
+                                if (!multiSelect) {
+                                    setExpanded(false)
+                                }
                             }
-                            .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                            .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = option,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (isExcluded || isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = rowTextColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.weight(1f)
-                        )
+                        ) {
+                            if (multiSelect) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Text(
+                                text = option,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isExcluded || isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = rowTextColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
 
                         if (onToggleExclude != null) {
                             Spacer(Modifier.width(8.dp))

@@ -26,6 +26,8 @@ import ua.kinoteka.app.data.local.CustomListEntity
 import ua.kinoteka.app.data.local.FilmDao
 import ua.kinoteka.app.data.local.FilmEntity
 import ua.kinoteka.app.data.local.LocalNotificationDao
+import ua.kinoteka.app.data.model.AiProviderSettings
+import ua.kinoteka.app.data.model.AiRoutingConfig
 import ua.kinoteka.app.data.model.AppUser
 import ua.kinoteka.app.data.model.BuiltInTabs
 import ua.kinoteka.app.data.model.BulkImportItem
@@ -41,6 +43,8 @@ import ua.kinoteka.app.data.model.PeerFilmRecord
 import ua.kinoteka.app.data.model.ResolvedExternalRecommendation
 import ua.kinoteka.app.data.model.ResolvedPlotMatch
 import ua.kinoteka.app.data.model.SearchQueryParser
+import ua.kinoteka.app.data.model.SimilarFilmItem
+import ua.kinoteka.app.data.model.SpecialEpisodeItem
 import ua.kinoteka.app.data.model.TasteEvaluationResult
 import ua.kinoteka.app.data.model.TmdbCollectionDetails
 import ua.kinoteka.app.data.model.TmdbCollectionSearchResult
@@ -110,6 +114,12 @@ class KinotekaRepository(
     @Volatile
     private var lastLocalTabOrderSaveAtMs: Long = 0L
 
+    @Volatile
+    private var latestAiRoutingConfig: AiRoutingConfig = AiRoutingConfig()
+
+    private val specialEpisodesCache = ConcurrentHashMap<Int, List<SpecialEpisodeItem>>()
+    private val similarFilmsCache = ConcurrentHashMap<String, List<SimilarFilmItem>>()
+
     val allFilms: Flow<List<FilmEntity>> = filmDao.observeAllFilms()
     val allFilmIds: Flow<List<String>> = filmDao.observeAllFilmIds()
     val customLists: Flow<List<CustomListEntity>> = customListDao.observeAllLists()
@@ -121,6 +131,9 @@ class KinotekaRepository(
     val peerFilmsSnapshot: StateFlow<Map<String, List<PeerFilmRecord>>> = firebaseManager.peerFilmsSnapshot
     private val _sharedListFilmIds = MutableStateFlow<Set<String>>(emptySet())
     val sharedListFilmIds: StateFlow<Set<String>> = _sharedListFilmIds.asStateFlow()
+
+    private val isCurrentUserAdminNow: Boolean
+        get() = FirebaseManager.isAdminEmail(firebaseManager.authState.value.email)
 
     fun syncVisiblePeerLibraries(visiblePeers: List<AppUser>) {
         firebaseManager.syncVisiblePeerLibraries(visiblePeers)
@@ -136,8 +149,18 @@ class KinotekaRepository(
 
     init {
         TitleLocalizationHelper.ensureInitialized(appContext)
+        geminiApi.routingConfigProvider = { latestAiRoutingConfig }
+
+        // Keep live AI routing configuration synchronized with GeminiApiService/AiRouterService
+        repoScope.launch {
+            preferencesRepository.preferencesFlow.collect { prefs ->
+                latestAiRoutingConfig = prefs.aiRoutingConfig
+            }
+        }
+
         repoScope.launch {
             val prefs = preferencesRepository.getPreferencesOnce()
+            latestAiRoutingConfig = prefs.aiRoutingConfig
             NotificationHelper.saveDndConfig(appContext, prefs)
             firebaseManager.initialize(prefs.customFirebaseConfig)
             if (firebaseManager.isSignedIn) {
@@ -183,7 +206,16 @@ class KinotekaRepository(
 
     suspend fun effectiveGeminiKey(): String {
         val prefs = preferencesRepository.getPreferencesOnce()
-        return prefs.geminiApiKeyOverride.ifBlank { BuildConfig.DEFAULT_GEMINI_API_KEY }
+        return prefs.aiRoutingConfig.geminiSettings.apiKey
+            .ifBlank { prefs.geminiApiKeyOverride }
+            .ifBlank { BuildConfig.DEFAULT_GEMINI_API_KEY }
+    }
+
+    suspend fun hasAnyAiConfigured(): Boolean {
+        val prefs = preferencesRepository.getPreferencesOnce()
+        return prefs.aiRoutingConfig.hasAnyConfiguredProvider(
+            defaultGeminiKey = prefs.geminiApiKeyOverride.ifBlank { BuildConfig.DEFAULT_GEMINI_API_KEY }
+        )
     }
 
     suspend fun effectiveAddedBy(): String {
@@ -197,14 +229,27 @@ class KinotekaRepository(
 
     private suspend fun applySharedKeysLocally(shared: SharedApiKeys) {
         val current = preferencesRepository.getPreferencesOnce()
-        if (shared.tmdbKey.isNotBlank() && current.tmdbApiKeyOverride.isBlank()) {
+        val isAdmin = isCurrentUserAdminNow
+        // Admin's Firebase config is the single source of truth for regular users;
+        // for Admin, preserve non-blank local overrides.
+        if (shared.tmdbKey.isNotBlank() && (!isAdmin || current.tmdbApiKeyOverride.isBlank())) {
             preferencesRepository.setTmdbApiKey(shared.tmdbKey)
         }
-        if (shared.omdbKey.isNotBlank() && current.omdbApiKeyOverride.isBlank()) {
+        if (shared.omdbKey.isNotBlank() && (!isAdmin || current.omdbApiKeyOverride.isBlank())) {
             preferencesRepository.setOmdbApiKey(shared.omdbKey)
         }
-        if (shared.geminiKey.isNotBlank() && current.geminiApiKeyOverride.isBlank()) {
+        if (shared.geminiKey.isNotBlank() && (!isAdmin || current.geminiApiKeyOverride.isBlank())) {
             preferencesRepository.setGeminiApiKey(shared.geminiKey)
+        }
+        if (shared.aiRoutingConfigJson.isNotBlank()) {
+            val remoteAi = AiRoutingConfig.fromJson(shared.aiRoutingConfigJson, decryptKeys = false)
+            val merged = if (!isAdmin) {
+                current.aiRoutingConfig.mergePreservingExistingKeys(remoteAi, allowOverwriteWithRemote = true)
+            } else {
+                current.aiRoutingConfig.mergePreservingExistingKeys(remoteAi, allowOverwriteWithRemote = false)
+            }
+            preferencesRepository.setAiRoutingConfig(merged, allowClearKey = false)
+            latestAiRoutingConfig = merged
         }
     }
 
@@ -542,11 +587,15 @@ class KinotekaRepository(
         preferencesRepository.commitEditableSettings(draft)
         if (firebaseManager.isSignedIn) {
             firebaseManager.upsertCurrentUser(newName)
-            firebaseManager.pushSharedApiKeys(
-                tmdbKey = draft.tmdbApiKeyOverride,
-                omdbKey = draft.omdbApiKeyOverride,
-                geminiKey = draft.geminiApiKeyOverride
-            )
+            if (isCurrentUserAdminNow) {
+                val savedNow = preferencesRepository.getPreferencesOnce()
+                firebaseManager.pushSharedApiKeys(
+                    tmdbKey = savedNow.tmdbApiKeyOverride,
+                    omdbKey = savedNow.omdbApiKeyOverride,
+                    geminiKey = savedNow.geminiApiKeyOverride,
+                    aiRoutingConfigJson = savedNow.aiRoutingConfig.toJson(encryptKeys = false)
+                )
+            }
             if (newName.isNotBlank() && newName != previousName) {
                 val uid = firebaseManager.currentUid.orEmpty()
                 // Update local Room entries authored by this user right away
@@ -563,6 +612,136 @@ class KinotekaRepository(
                     firebaseManager.batchUpdateAuthorNickname(newName)
                 }
             }
+        }
+    }
+
+    suspend fun saveAiRoutingConfig(config: AiRoutingConfig, allowClearKey: Boolean = false) {
+        if (!isCurrentUserAdminNow) {
+            AppLogger.warn(LogSource.APP, "Зміна ШІ-конфігурації дозволена лише адміністратору")
+            return
+        }
+        preferencesRepository.setAiRoutingConfig(config, allowClearKey = allowClearKey)
+        val updated = preferencesRepository.getPreferencesOnce()
+        latestAiRoutingConfig = updated.aiRoutingConfig
+        if (firebaseManager.isSignedIn) {
+            firebaseManager.pushSharedApiKeys(
+                tmdbKey = updated.tmdbApiKeyOverride,
+                omdbKey = updated.omdbApiKeyOverride,
+                geminiKey = updated.geminiApiKeyOverride,
+                aiRoutingConfigJson = updated.aiRoutingConfig.toJson(encryptKeys = false)
+            )
+        }
+    }
+
+    suspend fun testAiProvider(settings: AiProviderSettings): Result<String> =
+        geminiApi.testProvider(settings)
+
+    suspend fun adminUpdateUserProfileAndCredentials(
+        targetUser: AppUser,
+        newDisplayName: String,
+        newEmail: String,
+        currentPassword: String,
+        newPassword: String
+    ): Result<String> = firebaseManager.adminUpdateUserProfileAndCredentials(
+        targetUser = targetUser,
+        newDisplayName = newDisplayName,
+        newEmail = newEmail,
+        currentPassword = currentPassword,
+        newPassword = newPassword
+    )
+
+    suspend fun adminSendPasswordReset(email: String): Result<Unit> =
+        firebaseManager.adminSendPasswordReset(email)
+
+    suspend fun adminDeleteUserPreservingHistory(targetUser: AppUser): Result<Unit> =
+        firebaseManager.adminDeleteUserPreservingHistory(targetUser)
+
+    /**
+     * Loads TMDB Season 0 special episodes for a TV series (cached in memory per tmdbId).
+     */
+    suspend fun getTvSpecialEpisodes(tmdbId: Int): List<SpecialEpisodeItem> {
+        if (tmdbId <= 0) return emptyList()
+        specialEpisodesCache[tmdbId]?.let { return it }
+        val apiKey = effectiveTmdbKey()
+        if (apiKey.isBlank()) return emptyList()
+        val raw = tmdbApi.fetchTvSpecialEpisodes(tmdbId, apiKey)
+        if (raw.isEmpty()) {
+            specialEpisodesCache[tmdbId] = emptyList()
+            return emptyList()
+        }
+        // Normalize any non-UA/Latin titles via cached translator if needed
+        val invalidTitles = raw.map { it.title }.filter { !TitleLocalizationHelper.isValidDisplayTitle(it) }.distinct()
+        val translated = if (invalidTitles.isNotEmpty()) translateTitlesWithCache(invalidTitles) else emptyMap()
+        val finalList = raw.map { ep ->
+            val cleanTitle = translated[ep.title] ?: ep.title
+            ep.copy(title = cleanTitle)
+        }
+        specialEpisodesCache[tmdbId] = finalList
+        return finalList
+    }
+
+    suspend fun toggleWatchedSpecialEpisode(episodeKey: String): Boolean =
+        preferencesRepository.toggleWatchedSpecialEpisode(episodeKey)
+
+    /**
+     * Lazily loads similar movies/TV shows for [film] (cached in memory per film.id).
+     * Uses TMDB recommendations/similar and enriches with brief Ukrainian «Чому схоже» notes
+     * via the unified AI router (with automatic TMDB genre/theme fallback when AI is unavailable).
+     */
+    suspend fun getSimilarFilms(film: FilmEntity): List<SimilarFilmItem> {
+        if (film.tmdbId <= 0) return emptyList()
+        similarFilmsCache[film.id]?.let { return it }
+        val tmdbKey = effectiveTmdbKey()
+        if (tmdbKey.isBlank()) return emptyList()
+
+        val rawCandidates = tmdbApi.fetchSimilarItems(
+            tmdbId = film.tmdbId,
+            mediaType = film.mediaType,
+            apiKey = tmdbKey,
+            limit = 8
+        )
+        if (rawCandidates.isEmpty()) {
+            similarFilmsCache[film.id] = emptyList()
+            return emptyList()
+        }
+        val normalized = normalizeSearchResultsTitles(rawCandidates)
+
+        val aiReasons: Map<String, String> = if (hasAnyAiConfigured()) {
+            geminiApi.generateSimilarReasons(
+                sourceTitle = film.titleUk,
+                sourceGenres = film.genres,
+                sourceOverview = film.overview,
+                candidates = normalized.map { Triple(it.compositeId, it.title, it.year) },
+                apiKey = effectiveGeminiKey()
+            ).getOrDefault(emptyMap())
+        } else {
+            emptyMap()
+        }
+
+        val resolved = normalized.map { cand ->
+            val reason = aiReasons[cand.compositeId]?.takeIf { it.isNotBlank() }
+                ?: buildFallbackSimilarReason(film, cand)
+            SimilarFilmItem(tmdbResult = cand, reasonUk = reason)
+        }
+        similarFilmsCache[film.id] = resolved
+        return resolved
+    }
+
+    private fun buildFallbackSimilarReason(source: FilmEntity, candidate: TmdbSearchResult): String {
+        val genreMap = mapOf(
+            28 to "Бойовик", 12 to "Пригоди", 16 to "Мультфільм", 35 to "Комедія",
+            80 to "Кримінал", 99 to "Документальний", 18 to "Драма", 10751 to "Сімейний",
+            14 to "Фентезі", 36 to "Історія", 27 to "Жахи", 10402 to "Музика",
+            9648 to "Детектив", 10749 to "Мелодрама", 878 to "Фантастика", 53 to "Трилер",
+            10752 to "Військовий", 37 to "Вестерн", 10759 to "Екшн і пригоди", 10765 to "Фантастика та фентезі"
+        )
+        val candGenres = candidate.genreIds.mapNotNull { genreMap[it] }
+        val shared = candGenres.filter { g -> source.genres.any { it.equals(g, ignoreCase = true) } }
+        return when {
+            shared.size >= 2 -> "Спільна атмосфера та жанри: ${shared.take(2).joinToString(", ")}"
+            shared.size == 1 -> "Схожий настрій у жанрі «${shared.first()}»"
+            candGenres.isNotEmpty() -> "Рекомендація IMDb • ${candGenres.take(2).joinToString(", ")}"
+            else -> "Рекомендація IMDb для шанувальників «${source.titleUk}»"
         }
     }
 
@@ -615,12 +794,15 @@ class KinotekaRepository(
                     throw signInRes.exceptionOrNull()
                         ?: IllegalStateException("Не вдалося виконати вхід із даними файлу")
                 }
-                val updated = preferencesRepository.getPreferencesOnce()
-                firebaseManager.pushSharedApiKeys(
-                    tmdbKey = updated.tmdbApiKeyOverride,
-                    omdbKey = updated.omdbApiKeyOverride,
-                    geminiKey = updated.geminiApiKeyOverride
-                )
+                if (isCurrentUserAdminNow) {
+                    val updated = preferencesRepository.getPreferencesOnce()
+                    firebaseManager.pushSharedApiKeys(
+                        tmdbKey = updated.tmdbApiKeyOverride,
+                        omdbKey = updated.omdbApiKeyOverride,
+                        geminiKey = updated.geminiApiKeyOverride,
+                        aiRoutingConfigJson = updated.aiRoutingConfig.toJson(encryptKeys = false)
+                    )
+                }
                 AppLogger.info(
                     LogSource.APP,
                     "Швидкий вхід виконано: ${config.summaryLabels().joinToString(", ")}"
@@ -641,11 +823,14 @@ class KinotekaRepository(
                     NotificationPollWorker.schedule(appContext)
                     NotificationAlarmScheduler.scheduleNext(appContext)
                 }
-                firebaseManager.pushSharedApiKeys(
-                    tmdbKey = updated.tmdbApiKeyOverride,
-                    omdbKey = updated.omdbApiKeyOverride,
-                    geminiKey = updated.geminiApiKeyOverride
-                )
+                if (isCurrentUserAdminNow) {
+                    firebaseManager.pushSharedApiKeys(
+                        tmdbKey = updated.tmdbApiKeyOverride,
+                        omdbKey = updated.omdbApiKeyOverride,
+                        geminiKey = updated.geminiApiKeyOverride,
+                        aiRoutingConfigJson = updated.aiRoutingConfig.toJson(encryptKeys = false)
+                    )
+                }
             }
 
             val message = if (!firebaseManager.isSignedIn && config.firebaseConfig != null) {
@@ -723,7 +908,7 @@ class KinotekaRepository(
         }
         if (missing.isNotEmpty()) {
             val geminiKey = effectiveGeminiKey()
-            if (geminiKey.isNotBlank()) {
+            if (geminiKey.isNotBlank() || hasAnyAiConfigured()) {
                 val batch = geminiApi.translateTitlesBatchToUkrainian(missing, geminiKey).getOrDefault(emptyMap())
                 if (batch.isNotEmpty()) {
                     TitleLocalizationHelper.cacheTranslations(batch)

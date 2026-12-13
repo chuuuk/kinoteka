@@ -23,6 +23,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import ua.kinoteka.app.BuildConfig
 import ua.kinoteka.app.data.local.CustomListEntity
 import ua.kinoteka.app.data.local.FilmEntity
+import ua.kinoteka.app.data.model.AiProviderSettings
+import ua.kinoteka.app.data.model.AiRoutingConfig
 import ua.kinoteka.app.data.model.AppUser
 import ua.kinoteka.app.data.model.BuiltInTabs
 import ua.kinoteka.app.data.model.BulkImportProgress
@@ -37,8 +39,10 @@ import ua.kinoteka.app.data.model.ResolvedExternalRecommendation
 import ua.kinoteka.app.data.model.ResolvedPlotMatch
 import ua.kinoteka.app.data.model.SearchQueryParser
 import ua.kinoteka.app.data.model.SharedAccountMatch
+import ua.kinoteka.app.data.model.SimilarFilmItem
 import ua.kinoteka.app.data.model.SortDirection
 import ua.kinoteka.app.data.model.SortField
+import ua.kinoteka.app.data.model.SpecialEpisodeItem
 import ua.kinoteka.app.data.model.TasteEvaluationResult
 import ua.kinoteka.app.data.model.TmdbCollectionDetails
 import ua.kinoteka.app.data.model.TmdbCollectionSearchResult
@@ -78,11 +82,11 @@ data class FilterState(
     val sortDirection: SortDirection = SortDirection.DESC,
     val onlyFavorites: Boolean = false,
     val selectedCategories: Set<MediaCategory> = emptySet(),
-    val selectedGenre: String? = null,
+    val selectedGenres: Set<String> = emptySet(),
     val excludedGenres: Set<String> = emptySet(),
     val selectedCountry: String? = null,
     val excludedCountries: Set<String> = emptySet(),
-    val selectedYear: Int? = null,
+    val selectedYears: Set<Int> = emptySet(),
     val excludedYears: Set<Int> = emptySet(),
     val minImdb: Double? = null,
     val notInLibraryMode: Boolean = false
@@ -90,11 +94,11 @@ data class FilterState(
     val activeFilterCount: Int
         get() = (if (onlyFavorites) 1 else 0) +
             selectedCategories.size +
-            (if (selectedGenre != null) 1 else 0) +
+            selectedGenres.size +
             excludedGenres.size +
             (if (selectedCountry != null) 1 else 0) +
             excludedCountries.size +
-            (if (selectedYear != null) 1 else 0) +
+            selectedYears.size +
             excludedYears.size +
             (if (minImdb != null) 1 else 0) +
             (if (notInLibraryMode) 1 else 0)
@@ -291,7 +295,11 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     val hasGeminiKey: StateFlow<Boolean> = preferences
-        .map { it.geminiApiKeyOverride.isNotBlank() || BuildConfig.DEFAULT_GEMINI_API_KEY.isNotBlank() }
+        .map { p ->
+            p.aiRoutingConfig.hasAnyConfiguredProvider(
+                defaultGeminiKey = p.geminiApiKeyOverride.ifBlank { BuildConfig.DEFAULT_GEMINI_API_KEY }
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.Eagerly, BuildConfig.DEFAULT_GEMINI_API_KEY.isNotBlank())
 
     val allFilms: StateFlow<List<FilmEntity>> = repository.allFilms
@@ -669,7 +677,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         viewModelScope.launch {
             combine(
                 _searchQuery.map { it.trim() },
-                _filterState.map { it.selectedYear }
+                _filterState.map { it.selectedYears.singleOrNull() }
             ) { q, yearFilter -> q to yearFilter }
                 .debounce(450L)
                 .distinctUntilChanged()
@@ -732,14 +740,14 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                     _discoverState.update { it.copy(isLoading = true, error = null) }
                     val res = if (q.length >= 2) {
                         val parsed = SearchQueryParser.parse(q)
-                        repository.searchTmdb(q, yearHint = parsed.extractedYear ?: filter.selectedYear)
+                        repository.searchTmdb(q, yearHint = parsed.extractedYear ?: filter.selectedYears.singleOrNull())
                     } else {
-                        val genreId = resolveTmdbGenreId(filter.selectedGenre, allFilms.value)
+                        val genreId = filter.selectedGenres.firstOrNull()?.let { resolveTmdbGenreId(it, allFilms.value) }
                         val countryIso = resolveCountryIso(filter.selectedCountry)
                         val query = TmdbDiscoverQuery(
                             categories = filter.selectedCategories,
                             genreId = genreId,
-                            year = filter.selectedYear,
+                            year = filter.selectedYears.singleOrNull(),
                             minRating = filter.minImdb,
                             originCountryIso = countryIso,
                             sortField = filter.sortField,
@@ -813,7 +821,9 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     ): List<TmdbSearchResult> {
         if (candidates.isEmpty()) return emptyList()
         val personalFilms = allLibraryFilms.filter { it.isPersonal }
-        val selectedGenreId = resolveTmdbGenreId(filter.selectedGenre, allLibraryFilms)
+        val selectedGenreIds = filter.selectedGenres
+            .mapNotNull { resolveTmdbGenreId(it, allLibraryFilms) }
+            .toSet()
         val excludedGenreIds = filter.excludedGenres
             .mapNotNull { resolveTmdbGenreId(it, allLibraryFilms) }
             .toSet()
@@ -827,7 +837,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                 !filter.selectedCategories.contains(item.category)
             ) return@filter false
 
-            if (selectedGenreId != null && !item.genreIds.contains(selectedGenreId)) {
+            if (selectedGenreIds.isNotEmpty() && item.genreIds.none { selectedGenreIds.contains(it) }) {
                 return@filter false
             }
 
@@ -850,7 +860,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                 if (isExcluded) return@filter false
             }
 
-            if (filter.selectedYear != null && item.year != filter.selectedYear) {
+            if (filter.selectedYears.isNotEmpty() && (item.year == null || !filter.selectedYears.contains(item.year))) {
                 return@filter false
             }
 
@@ -866,7 +876,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
             true
         }
 
-        return if (extractedYear != null && filter.selectedYear == null) {
+        return if (extractedYear != null && filter.selectedYears.isEmpty()) {
             val (exactYear, others) = filtered.partition { it.year == extractedYear }
             exactYear + others
         } else {
@@ -937,8 +947,8 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                 !filter.selectedCategories.contains(film.mediaCategory)
             ) return@filter false
 
-            if (filter.selectedGenre != null &&
-                film.genres.none { it.equals(filter.selectedGenre, ignoreCase = true) }
+            if (filter.selectedGenres.isNotEmpty() &&
+                film.genres.none { g -> filter.selectedGenres.any { sel -> g.equals(sel, ignoreCase = true) } }
             ) return@filter false
 
             if (filter.excludedGenres.isNotEmpty() &&
@@ -958,7 +968,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                 }
             ) return@filter false
 
-            if (filter.selectedYear != null && film.year != filter.selectedYear) {
+            if (filter.selectedYears.isNotEmpty() && (film.year == null || !filter.selectedYears.contains(film.year))) {
                 return@filter false
             }
 
@@ -1058,12 +1068,20 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
 
     fun setGenreFilter(genre: String?) {
         _filterState.update { current ->
-            val nextExcluded = if (genre != null) {
-                current.excludedGenres.filterNot { it.equals(genre, ignoreCase = true) }.toSet()
+            if (genre == null) {
+                current.copy(selectedGenres = emptySet(), excludedGenres = emptySet())
             } else {
-                current.excludedGenres
+                val existing = current.selectedGenres.firstOrNull { it.equals(genre, ignoreCase = true) }
+                if (existing != null) {
+                    current.copy(selectedGenres = current.selectedGenres - existing)
+                } else {
+                    val nextExcluded = current.excludedGenres.filterNot { it.equals(genre, ignoreCase = true) }.toSet()
+                    current.copy(
+                        selectedGenres = current.selectedGenres + genre,
+                        excludedGenres = nextExcluded
+                    )
+                }
             }
-            current.copy(selectedGenre = genre, excludedGenres = nextExcluded)
         }
     }
 
@@ -1073,9 +1091,9 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
             if (existing != null) {
                 current.copy(excludedGenres = current.excludedGenres - existing)
             } else {
-                val clearIncluded = current.selectedGenre?.equals(genre, ignoreCase = true) == true
+                val nextSelected = current.selectedGenres.filterNot { it.equals(genre, ignoreCase = true) }.toSet()
                 current.copy(
-                    selectedGenre = if (clearIncluded) null else current.selectedGenre,
+                    selectedGenres = nextSelected,
                     excludedGenres = current.excludedGenres + genre
                 )
             }
@@ -1087,7 +1105,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
             val nextExcluded = if (country != null) {
                 current.excludedCountries.filterNot { it.equals(country, ignoreCase = true) }.toSet()
             } else {
-                current.excludedCountries
+                emptySet()
             }
             current.copy(selectedCountry = country, excludedCountries = nextExcluded)
         }
@@ -1110,12 +1128,16 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
 
     fun setYearFilter(year: Int?) {
         _filterState.update { current ->
-            val nextExcluded = if (year != null) {
-                current.excludedYears - year
+            if (year == null) {
+                current.copy(selectedYears = emptySet(), excludedYears = emptySet())
+            } else if (current.selectedYears.contains(year)) {
+                current.copy(selectedYears = current.selectedYears - year)
             } else {
-                current.excludedYears
+                current.copy(
+                    selectedYears = current.selectedYears + year,
+                    excludedYears = current.excludedYears - year
+                )
             }
-            current.copy(selectedYear = year, excludedYears = nextExcluded)
         }
     }
 
@@ -1125,7 +1147,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                 current.copy(excludedYears = current.excludedYears - year)
             } else {
                 current.copy(
-                    selectedYear = if (current.selectedYear == year) null else current.selectedYear,
+                    selectedYears = current.selectedYears - year,
                     excludedYears = current.excludedYears + year
                 )
             }
@@ -1149,11 +1171,11 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
             it.copy(
                 onlyFavorites = false,
                 selectedCategories = emptySet(),
-                selectedGenre = null,
+                selectedGenres = emptySet(),
                 excludedGenres = emptySet(),
                 selectedCountry = null,
                 excludedCountries = emptySet(),
-                selectedYear = null,
+                selectedYears = emptySet(),
                 excludedYears = emptySet(),
                 minImdb = null,
                 notInLibraryMode = false
@@ -2311,13 +2333,69 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         }
     }
 
-    // --- Admin User Management ---
+    // --- Admin User Management & Unified AI Routing ---
 
     suspend fun adminAddPendingUser(email: String, displayName: String): Result<AppUser> =
         repository.adminAddPendingUser(email, displayName)
 
     suspend fun adminUpdateAllowedContacts(targetUid: String, allowedContacts: List<String>): Result<Unit> =
         repository.adminUpdateAllowedContacts(targetUid, allowedContacts)
+
+    suspend fun adminUpdateUserProfileAndCredentials(
+        targetUser: AppUser,
+        newDisplayName: String,
+        newEmail: String,
+        currentPassword: String,
+        newPassword: String
+    ): Result<String> = repository.adminUpdateUserProfileAndCredentials(
+        targetUser = targetUser,
+        newDisplayName = newDisplayName,
+        newEmail = newEmail,
+        currentPassword = currentPassword,
+        newPassword = newPassword
+    )
+
+    suspend fun adminSendPasswordReset(email: String): Result<Unit> =
+        repository.adminSendPasswordReset(email)
+
+    suspend fun adminDeleteUserPreservingHistory(targetUser: AppUser): Result<Unit> =
+        repository.adminDeleteUserPreservingHistory(targetUser)
+
+    fun saveAiRoutingConfig(config: AiRoutingConfig, allowClearKey: Boolean = false, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.saveAiRoutingConfig(config, allowClearKey = allowClearKey)
+            onDone()
+        }
+    }
+
+    suspend fun testAiProvider(settings: AiProviderSettings): Result<String> =
+        repository.testAiProvider(settings)
+
+    // --- Card Features: Special Episodes & Similar Films ---
+
+    fun setShowSpecialEpisodes(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.preferencesRepository.setShowSpecialEpisodes(enabled)
+        }
+    }
+
+    fun setShowSimilarFilms(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.preferencesRepository.setShowSimilarFilms(enabled)
+        }
+    }
+
+    suspend fun loadTvSpecialEpisodes(tmdbId: Int): List<SpecialEpisodeItem> =
+        repository.getTvSpecialEpisodes(tmdbId)
+
+    fun toggleWatchedSpecialEpisode(episodeKey: String) {
+        viewModelScope.launch {
+            repository.toggleWatchedSpecialEpisode(episodeKey)
+        }
+    }
+
+    suspend fun loadSimilarFilms(film: FilmEntity): List<SimilarFilmItem> =
+        repository.getSimilarFilms(film)
 
     // --- Bulk Import ---
 

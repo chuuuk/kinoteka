@@ -15,13 +15,17 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
+import ua.kinoteka.app.data.model.AiProviderType
+import ua.kinoteka.app.data.model.AiRoutingConfig
 import ua.kinoteka.app.data.model.BuiltInTabs
 import ua.kinoteka.app.data.model.ColorPalette
 import ua.kinoteka.app.data.model.FirebaseCustomConfig
 import ua.kinoteka.app.data.model.ListDensity
 import ua.kinoteka.app.data.model.ThemeMode
 import ua.kinoteka.app.data.model.ViewMode
+import ua.kinoteka.app.util.AiKeyValidator
 import ua.kinoteka.app.util.NotificationHelper
+import ua.kinoteka.app.util.SecureKeyStore
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "kinoteka_prefs")
 
@@ -38,6 +42,7 @@ class PreferencesRepository(private val context: Context) {
         val TMDB_API_KEY = stringPreferencesKey("tmdb_api_key_override")
         val OMDB_API_KEY = stringPreferencesKey("omdb_api_key_override")
         val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key_override")
+        val AI_ROUTING_CONFIG_JSON = stringPreferencesKey("ai_routing_config_json")
         val FIREBASE_CONFIG_B64 = stringPreferencesKey("custom_firebase_config_b64")
         val TAB_ORDER = stringPreferencesKey("tab_order_json")
         val MAIN_TAB_ID = stringPreferencesKey("main_tab_id")
@@ -46,6 +51,9 @@ class PreferencesRepository(private val context: Context) {
         val SHOW_WHERE_TO_WATCH = booleanPreferencesKey("show_where_to_watch_button")
         val IS_TV_SYNC_ENABLED = booleanPreferencesKey("is_tv_sync_enabled")
         val PAIRED_TV_DEVICE_ID = stringPreferencesKey("paired_tv_device_id")
+        val SHOW_SPECIAL_EPISODES = booleanPreferencesKey("show_special_episodes")
+        val SHOW_SIMILAR_FILMS = booleanPreferencesKey("show_similar_films")
+        val WATCHED_SPECIAL_EPISODES = stringSetPreferencesKey("watched_special_episodes")
         val DND_ENABLED = booleanPreferencesKey("dnd_enabled")
         val DND_START_HOUR = intPreferencesKey("dnd_start_hour")
         val DND_START_MINUTE = intPreferencesKey("dnd_start_minute")
@@ -105,6 +113,19 @@ class PreferencesRepository(private val context: Context) {
             emptyMap()
         }
 
+        val decTmdb = SecureKeyStore.decrypt(prefs[Keys.TMDB_API_KEY])
+        val decOmdb = SecureKeyStore.decrypt(prefs[Keys.OMDB_API_KEY])
+        val decGemini = SecureKeyStore.decrypt(prefs[Keys.GEMINI_API_KEY])
+        val parsedAiCfg = AiRoutingConfig.fromJson(prefs[Keys.AI_ROUTING_CONFIG_JSON], decryptKeys = true).let { cfg ->
+            val g = cfg.geminiSettings
+            if (g.apiKey.isBlank() && decGemini.isNotBlank()) {
+                cfg.copy(providers = cfg.providers + (AiProviderType.GEMINI to g.copy(apiKey = decGemini, enabled = true)))
+            } else {
+                cfg
+            }
+        }
+        val effectiveGemini = parsedAiCfg.geminiSettings.apiKey.ifBlank { decGemini }
+
         val resolved = UserPreferences(
             displayName = prefs[Keys.DISPLAY_NAME] ?: "",
             themeMode = ThemeMode.fromKey(prefs[Keys.THEME_MODE]),
@@ -113,9 +134,10 @@ class PreferencesRepository(private val context: Context) {
             viewMode = ViewMode.fromKey(prefs[Keys.VIEW_MODE]),
             shelfColumns = (prefs[Keys.SHELF_COLUMNS] ?: UserPreferences.DEFAULT_SHELF_COLUMNS).coerceIn(2, 4),
             listDensity = ListDensity.fromKey(prefs[Keys.LIST_DENSITY]),
-            tmdbApiKeyOverride = prefs[Keys.TMDB_API_KEY] ?: "",
-            omdbApiKeyOverride = prefs[Keys.OMDB_API_KEY] ?: "",
-            geminiApiKeyOverride = prefs[Keys.GEMINI_API_KEY] ?: "",
+            tmdbApiKeyOverride = decTmdb,
+            omdbApiKeyOverride = decOmdb,
+            geminiApiKeyOverride = effectiveGemini,
+            aiRoutingConfig = parsedAiCfg,
             customFirebaseConfig = fbConfig,
             tabOrder = tabOrder,
             mainTabId = prefs[Keys.MAIN_TAB_ID]?.takeIf { it.isNotBlank() } ?: BuiltInTabs.WATCHLIST_ID,
@@ -124,6 +146,9 @@ class PreferencesRepository(private val context: Context) {
             showWhereToWatchButton = prefs[Keys.SHOW_WHERE_TO_WATCH] ?: false,
             isTvSyncEnabled = prefs[Keys.IS_TV_SYNC_ENABLED] ?: false,
             pairedTvDeviceId = prefs[Keys.PAIRED_TV_DEVICE_ID] ?: "",
+            showSpecialEpisodes = prefs[Keys.SHOW_SPECIAL_EPISODES] ?: true,
+            showSimilarFilms = prefs[Keys.SHOW_SIMILAR_FILMS] ?: true,
+            watchedSpecialEpisodes = prefs[Keys.WATCHED_SPECIAL_EPISODES] ?: emptySet(),
             dndEnabled = prefs[Keys.DND_ENABLED] ?: false,
             dndStartHour = (prefs[Keys.DND_START_HOUR] ?: UserPreferences.DEFAULT_DND_START_HOUR).coerceIn(0, 23),
             dndStartMinute = (prefs[Keys.DND_START_MINUTE] ?: UserPreferences.DEFAULT_DND_START_MINUTE).coerceIn(0, 59),
@@ -147,16 +172,74 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.VIEW_MODE] = mode.key }
     }
 
+    /**
+     * Protected key write: validates format and NEVER overwrites an existing saved encrypted key
+     * with an empty or invalid string.
+     */
     suspend fun setTmdbApiKey(key: String) {
-        context.dataStore.edit { it[Keys.TMDB_API_KEY] = key.trim() }
+        val check = AiKeyValidator.validateServiceKey(key, "TMDB")
+        if (!check.isValid) return
+        context.dataStore.edit { it[Keys.TMDB_API_KEY] = SecureKeyStore.encrypt(check.cleanValue) }
     }
 
     suspend fun setOmdbApiKey(key: String) {
-        context.dataStore.edit { it[Keys.OMDB_API_KEY] = key.trim() }
+        val check = AiKeyValidator.validateServiceKey(key, "OMDb")
+        if (!check.isValid) return
+        context.dataStore.edit { it[Keys.OMDB_API_KEY] = SecureKeyStore.encrypt(check.cleanValue) }
     }
 
     suspend fun setGeminiApiKey(key: String) {
-        context.dataStore.edit { it[Keys.GEMINI_API_KEY] = key.trim() }
+        val clean = key.trim()
+        val check = AiKeyValidator.validateProviderKey(AiProviderType.GEMINI, clean)
+        if (!check.isValid) return
+        context.dataStore.edit { prefs ->
+            prefs[Keys.GEMINI_API_KEY] = SecureKeyStore.encrypt(check.cleanValue)
+            val currentCfg = AiRoutingConfig.fromJson(prefs[Keys.AI_ROUTING_CONFIG_JSON], decryptKeys = true)
+            val updated = currentCfg.withUpdatedProvider(
+                currentCfg.geminiSettings.copy(apiKey = check.cleanValue, enabled = true)
+            )
+            prefs[Keys.AI_ROUTING_CONFIG_JSON] = updated.toJson(encryptKeys = true)
+        }
+    }
+
+    suspend fun setAiRoutingConfig(config: AiRoutingConfig, allowClearKey: Boolean = false) {
+        context.dataStore.edit { prefs ->
+            val existing = AiRoutingConfig.fromJson(prefs[Keys.AI_ROUTING_CONFIG_JSON], decryptKeys = true)
+            val safeConfig = if (allowClearKey) config else existing.mergePreservingExistingKeys(config)
+            prefs[Keys.AI_ROUTING_CONFIG_JSON] = safeConfig.toJson(encryptKeys = true)
+            val gemKey = safeConfig.geminiSettings.apiKey.trim()
+            if (gemKey.isNotBlank()) {
+                prefs[Keys.GEMINI_API_KEY] = SecureKeyStore.encrypt(gemKey)
+            } else if (allowClearKey) {
+                prefs.remove(Keys.GEMINI_API_KEY)
+            }
+        }
+    }
+
+    suspend fun setShowSpecialEpisodes(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_SPECIAL_EPISODES] = enabled }
+    }
+
+    suspend fun setShowSimilarFilms(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_SIMILAR_FILMS] = enabled }
+    }
+
+    suspend fun toggleWatchedSpecialEpisode(episodeKey: String): Boolean {
+        val clean = episodeKey.trim()
+        if (clean.isBlank()) return false
+        var nowWatched = false
+        context.dataStore.edit { prefs ->
+            val current = (prefs[Keys.WATCHED_SPECIAL_EPISODES] ?: emptySet()).toMutableSet()
+            nowWatched = if (current.contains(clean)) {
+                current.remove(clean)
+                false
+            } else {
+                current.add(clean)
+                true
+            }
+            prefs[Keys.WATCHED_SPECIAL_EPISODES] = current
+        }
+        return nowWatched
     }
 
     suspend fun setCustomFirebaseConfig(config: FirebaseCustomConfig?) {
@@ -270,16 +353,32 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun commitEditableSettings(draft: UserPreferences) {
-        context.dataStore.edit {
-            it[Keys.DISPLAY_NAME] = draft.displayName.trim()
-            it[Keys.THEME_MODE] = draft.themeMode.key
-            it[Keys.COLOR_PALETTE] = draft.colorPalette.key
-            it[Keys.CUSTOM_ACCENT_COLOR] = draft.customAccentColorArgb
-            it[Keys.SHELF_COLUMNS] = draft.shelfColumns.coerceIn(2, 4)
-            it[Keys.LIST_DENSITY] = draft.listDensity.key
-            it[Keys.TMDB_API_KEY] = draft.tmdbApiKeyOverride.trim()
-            it[Keys.OMDB_API_KEY] = draft.omdbApiKeyOverride.trim()
-            it[Keys.GEMINI_API_KEY] = draft.geminiApiKeyOverride.trim()
+        context.dataStore.edit { prefs ->
+            prefs[Keys.DISPLAY_NAME] = draft.displayName.trim()
+            prefs[Keys.THEME_MODE] = draft.themeMode.key
+            prefs[Keys.COLOR_PALETTE] = draft.colorPalette.key
+            prefs[Keys.CUSTOM_ACCENT_COLOR] = draft.customAccentColorArgb
+            prefs[Keys.SHELF_COLUMNS] = draft.shelfColumns.coerceIn(2, 4)
+            prefs[Keys.LIST_DENSITY] = draft.listDensity.key
+
+            // Protect encrypted keys: only persist when non-empty and valid; never clobber existing keys
+            val tmdbVal = AiKeyValidator.validateServiceKey(draft.tmdbApiKeyOverride, "TMDB")
+            if (tmdbVal.isValid) {
+                prefs[Keys.TMDB_API_KEY] = SecureKeyStore.encrypt(tmdbVal.cleanValue)
+            }
+            val omdbVal = AiKeyValidator.validateServiceKey(draft.omdbApiKeyOverride, "OMDb")
+            if (omdbVal.isValid) {
+                prefs[Keys.OMDB_API_KEY] = SecureKeyStore.encrypt(omdbVal.cleanValue)
+            }
+            val gemVal = AiKeyValidator.validateProviderKey(AiProviderType.GEMINI, draft.geminiApiKeyOverride)
+            if (gemVal.isValid) {
+                prefs[Keys.GEMINI_API_KEY] = SecureKeyStore.encrypt(gemVal.cleanValue)
+                val existingAi = AiRoutingConfig.fromJson(prefs[Keys.AI_ROUTING_CONFIG_JSON], decryptKeys = true)
+                val syncedAi = existingAi.withUpdatedProvider(
+                    existingAi.geminiSettings.copy(apiKey = gemVal.cleanValue, enabled = true)
+                )
+                prefs[Keys.AI_ROUTING_CONFIG_JSON] = syncedAi.toJson(encryptKeys = true)
+            }
         }
     }
 
@@ -300,6 +399,8 @@ class PreferencesRepository(private val context: Context) {
             it[Keys.SHOW_WHERE_TO_WATCH] = false
             it[Keys.IS_TV_SYNC_ENABLED] = false
             it[Keys.PAIRED_TV_DEVICE_ID] = ""
+            it[Keys.SHOW_SPECIAL_EPISODES] = true
+            it[Keys.SHOW_SIMILAR_FILMS] = true
             it[Keys.DND_ENABLED] = false
             it[Keys.DND_START_HOUR] = UserPreferences.DEFAULT_DND_START_HOUR
             it[Keys.DND_START_MINUTE] = UserPreferences.DEFAULT_DND_START_MINUTE
