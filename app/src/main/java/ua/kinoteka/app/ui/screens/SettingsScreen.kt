@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -136,6 +137,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -1421,6 +1423,62 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
+                    if (localCloudStreamPkg != null || savedPrefs.watchTargetMode == ua.kinoteka.app.data.model.WatchTargetMode.ALWAYS_LOCAL) {
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(
+                                    text = "Локальний ADB автопошук (127.0.0.1)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Необов'язково: автоматичне введення назви в локальний CloudStream через локальний ADB-порт",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = savedPrefs.localAdbEnabled,
+                                onCheckedChange = { viewModel.setLocalAdbEnabled(it) }
+                            )
+                        }
+                        AnimatedVisibility(visible = savedPrefs.localAdbEnabled) {
+                            var portDraft by remember(savedPrefs.localAdbPort) {
+                                mutableStateOf(savedPrefs.localAdbPort.toString())
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = portDraft,
+                                    onValueChange = { raw ->
+                                        val digits = raw.filter { it.isDigit() }.take(5)
+                                        portDraft = digits
+                                        digits.toIntOrNull()?.takeIf { it in 1..65535 }?.let { validPort ->
+                                            viewModel.setLocalAdbPort(validPort)
+                                        }
+                                    },
+                                    label = { Text("Порт 127.0.0.1") },
+                                    prefix = { Text("127.0.0.1:") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 HorizontalDivider(

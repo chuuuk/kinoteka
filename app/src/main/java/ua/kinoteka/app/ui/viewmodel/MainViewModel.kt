@@ -2423,6 +2423,18 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         }
     }
 
+    fun setLocalAdbEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.preferencesRepository.setLocalAdbEnabled(enabled)
+        }
+    }
+
+    fun setLocalAdbPort(port: Int) {
+        viewModelScope.launch {
+            repository.preferencesRepository.setLocalAdbPort(port)
+        }
+    }
+
     suspend fun loadTvSpecialEpisodes(tmdbId: Int): List<SpecialEpisodeItem> =
         repository.getTvSpecialEpisodes(tmdbId)
 

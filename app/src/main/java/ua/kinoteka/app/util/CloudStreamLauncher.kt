@@ -1,11 +1,22 @@
 package ua.kinoteka.app.util
 
-import android.app.SearchManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import ua.kinoteka.app.data.model.WatchTargetMode
+import java.io.OutputStream
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 sealed class ResolvedWatchTarget {
     data class Local(val installedPackage: String) : ResolvedWatchTarget()
@@ -14,10 +25,13 @@ sealed class ResolvedWatchTarget {
 }
 
 /**
- * Handles local CloudStream detection and routing between on-device CloudStream playback
- * (tablets / phones with CloudStream installed) and remote Android TV CloudStream bridge.
+ * Handles local CloudStream detection, PackageManager diagnostic inspection, clean MainActivity
+ * launch (avoiding ACTION_SEND which triggers DownloadedPlayerActivity), clipboard title handoff,
+ * and optional opt-in local ADB (127.0.0.1:<port>) search injection.
  */
 object CloudStreamLauncher {
+
+    private val adbScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val KNOWN_PACKAGES: List<String> = listOf(
         "com.lagradost.cloudstream3",
@@ -30,7 +44,7 @@ object CloudStreamLauncher {
         val pm = context.packageManager
         for (pkg in KNOWN_PACKAGES) {
             val installed = runCatching {
-                pm.getLaunchIntentForPackage(pkg) != null || pm.getPackageInfo(pkg, 0) != null
+                pm.getLaunchIntentForPackage(pkg) != null || getPackageInfoCompat(pm, pkg, 0) != null
             }.getOrDefault(false)
             if (installed) return pkg
         }
@@ -55,15 +69,45 @@ object CloudStreamLauncher {
     }
 
     /**
-     * Copies the title to Android ClipboardManager and attempts direct search/title handoff
-     * into the installed CloudStream package (ACTION_SEARCH -> ACTION_SEND text/plain -> launcher
-     * fallback), logging exact intent resolution and execution paths in English diagnostics.
+     * Lightweight PackageManager inspection for engineering diagnostics: logs exported activities
+     * and the resolved launcher component for the installed CloudStream package without invoking
+     * any player activity.
+     */
+    fun logPackageDiagnostics(context: Context, pkg: String) {
+        runCatching {
+            val pm = context.packageManager
+            val pkgInfo = getPackageInfoCompat(pm, pkg, PackageManager.GET_ACTIVITIES)
+            val exportedActivities = pkgInfo?.activities
+                ?.filter { it.exported }
+                ?.map { it.name.substringAfterLast('.') }
+                ?.distinct()
+                ?.take(8)
+                .orEmpty()
+            val launchComponent = pm.getLaunchIntentForPackage(pkg)?.component?.flattenToShortString() ?: "null"
+            AppLogger.info(
+                LogSource.APP,
+                "CloudStream PackageManager diagnostics: pkg=$pkg launcher=$launchComponent exportedActivities=[${exportedActivities.joinToString(", ")}]"
+            )
+        }.onFailure { err ->
+            AppLogger.warn(
+                LogSource.APP,
+                "CloudStream PackageManager diagnostics failed for pkg=$pkg: ${err.message}"
+            )
+        }
+    }
+
+    /**
+     * Copies the title to Android ClipboardManager, launches CloudStream's MainActivity cleanly
+     * via PackageManager.getLaunchIntentForPackage (never using ACTION_SEND), and optionally
+     * triggers local ADB (127.0.0.1:<port>) search injection when enabled in Settings.
      */
     fun launchLocal(
         context: Context,
         titleUk: String,
         originalTitle: String? = null,
-        providerName: String? = null
+        providerName: String? = null,
+        localAdbEnabled: Boolean = false,
+        localAdbPort: Int = 5555
     ): Result<String> {
         val query = titleUk.trim().ifBlank { originalTitle?.trim().orEmpty() }
         val clipboardCopied = if (query.isNotBlank()) {
@@ -93,75 +137,10 @@ object CloudStreamLauncher {
             )
         }
 
-        val pm = context.packageManager
         val sourceTag = providerName?.takeIf { it.isNotBlank() }?.let { " source=$it" }.orEmpty()
-        AppLogger.info(
-            LogSource.APP,
-            "CloudStream local launch start: pkg=$pkg$sourceTag queryLen=${query.length} clipboardCopied=$clipboardCopied"
-        )
+        logPackageDiagnostics(context, pkg)
 
-        // Attempt 1: ACTION_SEARCH with SearchManager.QUERY
-        if (query.isNotBlank()) {
-            val searchIntent = Intent(Intent.ACTION_SEARCH).apply {
-                setPackage(pkg)
-                putExtra(SearchManager.QUERY, query)
-                putExtra("query", query)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            val searchResolved = runCatching { pm.resolveActivity(searchIntent, 0) }.getOrNull()
-            if (searchResolved != null) {
-                val started = runCatching {
-                    context.startActivity(searchIntent)
-                    true
-                }.onFailure { err ->
-                    AppLogger.warn(
-                        LogSource.APP,
-                        "CloudStream ACTION_SEARCH failed for component=${searchResolved.activityInfo?.name}: ${err.message}"
-                    )
-                }.getOrDefault(false)
-                if (started) {
-                    AppLogger.info(
-                        LogSource.APP,
-                        "CloudStream local launch succeeded via ACTION_SEARCH component=${searchResolved.activityInfo?.name}"
-                    )
-                    return Result.success("Відкрито в CloudStream • Назву скопійовано")
-                }
-            } else {
-                AppLogger.info(LogSource.APP, "CloudStream ACTION_SEARCH resolved=null for pkg=$pkg; trying ACTION_SEND")
-            }
-
-            // Attempt 2: ACTION_SEND text/plain title handoff
-            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                setPackage(pkg)
-                putExtra(Intent.EXTRA_TEXT, query)
-                putExtra(Intent.EXTRA_SUBJECT, query)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            val sendResolved = runCatching { pm.resolveActivity(sendIntent, 0) }.getOrNull()
-            if (sendResolved != null) {
-                val started = runCatching {
-                    context.startActivity(sendIntent)
-                    true
-                }.onFailure { err ->
-                    AppLogger.warn(
-                        LogSource.APP,
-                        "CloudStream ACTION_SEND failed for component=${sendResolved.activityInfo?.name}: ${err.message}"
-                    )
-                }.getOrDefault(false)
-                if (started) {
-                    AppLogger.info(
-                        LogSource.APP,
-                        "CloudStream local launch succeeded via ACTION_SEND text/plain component=${sendResolved.activityInfo?.name}"
-                    )
-                    return Result.success("Відкрито в CloudStream • Назву скопійовано")
-                }
-            } else {
-                AppLogger.info(LogSource.APP, "CloudStream ACTION_SEND text/plain resolved=null for pkg=$pkg; falling back to launcher")
-            }
-        }
-
-        // Attempt 3: Package launcher fallback (title already copied to clipboard)
+        val pm = context.packageManager
         return runCatching {
             val launchIntent = pm.getLaunchIntentForPackage(pkg)
                 ?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
@@ -170,15 +149,91 @@ object CloudStreamLauncher {
             context.startActivity(launchIntent)
             AppLogger.info(
                 LogSource.APP,
-                "CloudStream local launch succeeded via launcher fallback component=$component"
+                "CloudStream local launch path: MainActivity+clipboard pkg=$pkg component=$component$sourceTag queryLen=${query.length} clipboardCopied=$clipboardCopied localAdb=$localAdbEnabled:$localAdbPort"
             )
+
+            if (localAdbEnabled && localAdbPort in 1..65535 && query.isNotBlank()) {
+                scheduleLocalAdbSearchInjection(port = localAdbPort, query = query)
+            }
+
             if (query.isNotBlank()) {
                 "Відкрито CloudStream • Назву «$query» скопійовано у буфер"
             } else {
                 "Відкрито CloudStream"
             }
         }.onFailure { err ->
-            AppLogger.error(LogSource.APP, "CloudStream local launch failed for pkg=$pkg: ${err.message}")
+            AppLogger.error(LogSource.APP, "CloudStream local MainActivity launch failed for pkg=$pkg: ${err.message}")
         }
     }
+
+    /**
+     * Optional opt-in local ADB (127.0.0.1:<port>) search query injection after MainActivity launches.
+     * Runs asynchronously with short timeouts and logs exact outcome in English diagnostics without
+     * surfacing errors when the local ADB daemon is unavailable or requires pairing.
+     */
+    private fun scheduleLocalAdbSearchInjection(port: Int, query: String) {
+        adbScope.launch {
+            runCatching {
+                // Wait briefly for CloudStream MainActivity to finish foregrounding
+                delay(1400L)
+                Socket().use { socket ->
+                    socket.connect(InetSocketAddress("127.0.0.1", port), 600)
+                    socket.soTimeout = 1200
+                    val out = socket.getOutputStream()
+                    val inp = socket.getInputStream()
+
+                    // ADB CNXN handshake (host::kinoteka)
+                    sendAdbPacket(out, cmd = 0x4E584E43, arg0 = 0x01000000, arg1 = 4096, payload = "host::kinoteka\u0000".toByteArray())
+                    val header = ByteArray(24)
+                    val read = inp.read(header)
+                    if (read < 24) {
+                        AppLogger.info(LogSource.APP, "Local ADB 127.0.0.1:$port closed before CNXN reply (read=$read)")
+                        return@runCatching
+                    }
+                    val respCmd = ByteBuffer.wrap(header, 0, 4).order(ByteOrder.LITTLE_ENDIAN).int
+                    if (respCmd != 0x4E584E43) {
+                        AppLogger.info(
+                            LogSource.APP,
+                            "Local ADB 127.0.0.1:$port requires authentication/pairing (respCmd=0x${respCmd.toUInt().toString(16)}); clipboard fallback active"
+                        )
+                        return@runCatching
+                    }
+
+                    // Send search keyevent + input text via ADB shell channel
+                    val escaped = query.replace("'", "'\\''").replace(" ", "%s")
+                    val shellCmd = "shell:input keyevent KEYCODE_SEARCH && sleep 0.5 && input text '$escaped' && input keyevent KEYCODE_ENTER\u0000"
+                    sendAdbPacket(out, cmd = 0x4E45504F, arg0 = 1, arg1 = 0, payload = shellCmd.toByteArray())
+                    AppLogger.info(LogSource.APP, "Local ADB 127.0.0.1:$port search injection dispatched (queryLen=${query.length})")
+                }
+            }.onFailure { err ->
+                AppLogger.info(
+                    LogSource.APP,
+                    "Local ADB 127.0.0.1:$port not reachable (${err::class.java.simpleName}: ${err.message}); MainActivity + clipboard completed cleanly"
+                )
+            }
+        }
+    }
+
+    private fun sendAdbPacket(out: OutputStream, cmd: Int, arg0: Int, arg1: Int, payload: ByteArray) {
+        var checksum = 0
+        for (b in payload) checksum += (b.toInt() and 0xFF)
+        val buf = ByteBuffer.allocate(24 + payload.size).order(ByteOrder.LITTLE_ENDIAN)
+        buf.putInt(cmd)
+        buf.putInt(arg0)
+        buf.putInt(arg1)
+        buf.putInt(payload.size)
+        buf.putInt(checksum)
+        buf.putInt(cmd xor -1)
+        buf.put(payload)
+        out.write(buf.array())
+        out.flush()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getPackageInfoCompat(pm: PackageManager, pkg: String, flags: Int) =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(flags.toLong()))
+        } else {
+            pm.getPackageInfo(pkg, flags)
+        }
 }

@@ -209,7 +209,8 @@ class AiRouterService(
         userText: String,
         imageBase64Jpeg: String? = null,
         expectJson: Boolean = true,
-        temperature: Double = 0.5
+        temperature: Double = 0.5,
+        responseValidator: ((String) -> String?)? = null
     ): AiCompletionResponse = withContext(Dispatchers.IO) {
         val requireVision = !imageBase64Jpeg.isNullOrBlank()
         val providers = config.orderedExecutionProviders(
@@ -239,7 +240,8 @@ class AiRouterService(
                     userText = userText,
                     imageBase64Jpeg = imageBase64Jpeg,
                     expectJson = expectJson,
-                    temperature = temperature
+                    temperature = temperature,
+                    responseValidator = responseValidator
                 )
             } catch (e: Throwable) {
                 val classified = AiErrorClassifier.classifyThrowable(providerSettings.type, e)
@@ -248,7 +250,7 @@ class AiRouterService(
                 if (next != null) {
                     AppLogger.warn(
                         LogSource.GEMINI,
-                        "Провайдер ${providerSettings.type.id} не впорався (${classified.localizedReasonUk}) — перехід на резервний ${next.type.id}"
+                        "Provider ${providerSettings.type.id} failed (${classified.localizedReasonUk}); falling back to ${next.type.id}"
                     )
                 }
             }
@@ -257,8 +259,8 @@ class AiRouterService(
         // Surface the primary / most informative error reason cleanly
         val primaryErr = errors.firstOrNull { !it.isAuthOrRequestError } ?: errors.first()
         if (errors.size > 1) {
-            val combined = errors.joinToString(" → ") { it.localizedReasonUk }
-            AppLogger.error(LogSource.GEMINI, "Усі ШІ-провайдери недоступні: $combined")
+            val combined = errors.joinToString(" -> ") { it.localizedReasonUk }
+            AppLogger.error(LogSource.GEMINI, "All AI providers failed: $combined")
         }
         throw primaryErr
     }
@@ -269,7 +271,8 @@ class AiRouterService(
         userText: String,
         imageBase64Jpeg: String?,
         expectJson: Boolean,
-        temperature: Double
+        temperature: Double,
+        responseValidator: ((String) -> String?)? = null
     ): AiCompletionResponse {
         val models = settings.orderedModels
         if (models.isEmpty()) {
@@ -297,6 +300,20 @@ class AiRouterService(
                     expectJson = expectJson,
                     temperature = temperature
                 )
+                val validationError = responseValidator?.invoke(res.text)
+                if (!validationError.isNullOrBlank()) {
+                    AppLogger.warn(
+                        LogSource.GEMINI,
+                        "Invalid payload from ${settings.type.id}/$model (HTTP ${res.httpCode}): $validationError"
+                    )
+                    throw AiProviderException(
+                        provider = settings.type,
+                        httpCode = res.httpCode,
+                        isAuthOrRequestError = false,
+                        isRetryableAcrossModels = true,
+                        localizedReasonUk = "Некоректна або порожня відповідь моделі ($validationError)"
+                    )
+                }
                 return res
             } catch (e: Throwable) {
                 val classified = AiErrorClassifier.classifyThrowable(settings.type, e)

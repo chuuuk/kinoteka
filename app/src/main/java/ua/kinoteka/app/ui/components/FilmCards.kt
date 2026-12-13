@@ -735,6 +735,7 @@ fun FilmQuickPreviewSheet(
     onToggleWatched: () -> Unit,
     onToggleCustomList: (String) -> Unit,
     onGenreClick: (String) -> Unit,
+    onVibeTagClick: ((String) -> Unit)? = null,
     onOpenFullCard: () -> Unit,
     otherUsers: List<AppUser> = emptyList(),
     onSendInAppRecommendation: ((AppUser) -> Unit)? = null,
@@ -1002,15 +1003,25 @@ fun FilmQuickPreviewSheet(
                             modifier = Modifier.padding(top = 2.dp)
                         ) {
                             film.vibeTags.forEach { vibeTag ->
+                                val tagShape = RoundedCornerShape(50)
                                 Surface(
-                                    shape = RoundedCornerShape(50),
+                                    shape = tagShape,
                                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                                     border = BorderStroke(
                                         1.dp,
                                         MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
                                     ),
                                     tonalElevation = 0.dp,
-                                    shadowElevation = 0.dp
+                                    shadowElevation = 0.dp,
+                                    modifier = if (onVibeTagClick != null) {
+                                        Modifier
+                                            .clip(tagShape)
+                                            .clickable {
+                                                dismissAndThen { onVibeTagClick(vibeTag) }
+                                            }
+                                    } else {
+                                        Modifier
+                                    }
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,

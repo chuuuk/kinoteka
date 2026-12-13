@@ -70,6 +70,8 @@ fun WhereToWatchBottomSheet(
     onSearch: suspend (titleUk: String, originalTitle: String?, year: Int?) -> List<StreamingSearchResult>,
     onDismiss: () -> Unit,
     watchTargetMode: WatchTargetMode = WatchTargetMode.AUTO,
+    localAdbEnabled: Boolean = false,
+    localAdbPort: Int = 5555,
     onOpenOnTv: (suspend (directUrl: String, providerName: String) -> Result<Unit>)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -291,7 +293,9 @@ fun WhereToWatchBottomSheet(
                                                             context = context,
                                                             titleUk = film.titleUk,
                                                             originalTitle = film.originalTitle,
-                                                            providerName = item.serviceName
+                                                            providerName = item.serviceName,
+                                                            localAdbEnabled = localAdbEnabled,
+                                                            localAdbPort = localAdbPort
                                                         )
                                                         launchRes.fold(
                                                             onSuccess = { msg ->

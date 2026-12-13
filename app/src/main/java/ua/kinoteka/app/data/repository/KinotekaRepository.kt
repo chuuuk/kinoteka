@@ -2578,6 +2578,11 @@ class KinotekaRepository(
             }
             val res = geminiApi.generateVibeTags(latest, effectiveGeminiKey())
             val generated = res.getOrElse { err ->
+                AppLogger.error(
+                    LogSource.GEMINI,
+                    "ensureVibeTagsForFilm failed for filmId=${film.id} title='${film.titleUk}' (${err::class.java.simpleName}): ${err.message}",
+                    err
+                )
                 return@runOnAppScope Result.failure(err)
             }
             if (generated.isNotEmpty()) {
@@ -2589,7 +2594,20 @@ class KinotekaRepository(
                     personalFilmsCache = personalFilmsCache + (updated.id to updated)
                 }
                 filmDao.upsert(updated)
-                syncFilmToCloudDestinations(updated)
+                runCatching {
+                    syncFilmToCloudDestinations(updated)
+                }.onFailure { syncErr ->
+                    AppLogger.error(
+                        LogSource.FIREBASE,
+                        "Failed to sync generated vibeTags to Firestore for filmId=${updated.id}: ${syncErr.message}",
+                        syncErr
+                    )
+                }
+            } else {
+                AppLogger.warn(
+                    LogSource.GEMINI,
+                    "ensureVibeTagsForFilm received empty vibeTags list for filmId=${film.id} title='${film.titleUk}'"
+                )
             }
             Result.success(generated)
         } finally {

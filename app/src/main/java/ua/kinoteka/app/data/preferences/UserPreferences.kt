@@ -30,6 +30,8 @@ data class UserPreferences(
     val builtInTabTitles: Map<String, String> = emptyMap(),
     val showWhereToWatchButton: Boolean = false,
     val watchTargetMode: WatchTargetMode = WatchTargetMode.AUTO,
+    val localAdbEnabled: Boolean = false,
+    val localAdbPort: Int = DEFAULT_LOCAL_ADB_PORT,
     val isTvSyncEnabled: Boolean = false,
     val pairedTvDeviceId: String = "",
     val showSpecialEpisodes: Boolean = true,
@@ -58,6 +60,8 @@ data class UserPreferences(
             viewMode != ViewMode.LIST ||
             showWhereToWatchButton ||
             watchTargetMode != WatchTargetMode.AUTO ||
+            localAdbEnabled ||
+            localAdbPort != DEFAULT_LOCAL_ADB_PORT ||
             isTvSyncEnabled ||
             pairedTvDeviceId.isNotBlank() ||
             !showSpecialEpisodes ||
@@ -85,5 +89,6 @@ data class UserPreferences(
         const val DEFAULT_DND_START_MINUTE = 0
         const val DEFAULT_DND_END_HOUR = 7
         const val DEFAULT_DND_END_MINUTE = 0
+        const val DEFAULT_LOCAL_ADB_PORT = 5555
     }
 }

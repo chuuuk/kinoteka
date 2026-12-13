@@ -59,6 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -667,10 +668,11 @@ fun GeminiRecommendationsBottomSheet(
     onToggleLibraryFavorite: (FilmEntity) -> Unit,
     onToggleLibraryWatched: (FilmEntity) -> Unit,
     onOpenExternalFilm: (tmdbId: Int, mediaType: String) -> Unit,
-    onAddExternalRecommendation: (ResolvedExternalRecommendation, isFavorite: Boolean) -> Unit
+    onAddExternalRecommendation: (ResolvedExternalRecommendation, isFavorite: Boolean) -> Unit,
+    autoRunQuery: String? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var promptText by remember { mutableStateOf(state.query) }
+    var promptText by remember { mutableStateOf(autoRunQuery?.takeIf { it.isNotBlank() } ?: state.query) }
     var chips by remember { mutableStateOf(RecommendationChipProvider.generateChips()) }
     val filmsById = remember(personalFilms) { personalFilms.associateBy { it.id } }
 
@@ -679,6 +681,16 @@ fun GeminiRecommendationsBottomSheet(
         if (clean.isBlank() || state.isLoading) return
         promptText = clean
         onRunQuery(clean)
+    }
+
+    LaunchedEffect(autoRunQuery) {
+        val cleanAuto = autoRunQuery?.trim().orEmpty()
+        if (cleanAuto.isNotBlank()) {
+            promptText = cleanAuto
+            if (!state.isLoading && state.query != cleanAuto) {
+                onRunQuery(cleanAuto)
+            }
+        }
     }
 
     ModalBottomSheet(

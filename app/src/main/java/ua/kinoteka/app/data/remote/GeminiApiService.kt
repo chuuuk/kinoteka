@@ -1069,11 +1069,13 @@ class GeminiApiService(
                 "Title: $safeTitle ($safeOrig, ${film.year ?: "—"})\nMediaType: ${film.mediaType}\nGenres: $genresText\nSynopsis: $shortSynopsis"
             )
             val prompt = """
-                Generate 2 to 3 ultra-short Ukrainian atmospheric vibe tags (2 to 3 words each, NO hashtags, NO emojis) describing the mood, pacing, or signature feel of the title in the external metadata block below.
-                Examples: "Непередбачуваний фінал", "Затишна осінь", "Напружений трилер", "Сімейне тепло", "Стильний нуар".
-                Do NOT repeat generic genre names alone.
+                Generate 3 to 4 concise, practical Ukrainian tags (2 to 3 words each, NO hashtags, NO emojis) describing this title so a viewer can discover similar movies/series.
+                Balance BOTH categories when applicable:
+                1. Explicit thematic / contextual labels (e.g., "Різдвяний фільм", "Геловін", "Сімейний перегляд", "Зимова атмосфера", "Подорожі в часі", "Антиутопія", "Космічна пригода", "Засновано на реальних подіях").
+                2. Clear mood / pacing tags (e.g., "Затишна комедія", "Напружений трилер", "Психологічний саспенс", "Стильний нуар", "Непередбачуваний фінал").
+                Avoid overly abstract poetic phrases and do NOT repeat single bare genre words alone.
                 Return ONLY a valid raw JSON object (no markdown fences or extra text) with key "tags":
-                {"tags": ["Непередбачуваний фінал", "Стильний нуар"]}
+                {"tags": ["Різдвяний фільм", "Сімейний перегляд", "Затишна комедія"]}
 
                 $wrappedMeta
             """.trimIndent()
@@ -1083,64 +1085,90 @@ class GeminiApiService(
                 payload = buildTextRequestPayload(
                     text = prompt,
                     expectJson = true,
-                    temperature = 0.6
-                )
+                    temperature = 0.55
+                ),
+                responseValidator = { rawText ->
+                    val parsed = parseVibeTagsFromRawText(rawText)
+                    if (parsed.isEmpty()) {
+                        val snippet = rawText.trim().replace("\n", " ").take(120)
+                        "empty or unparseable vibe tags JSON (snippet='$snippet')"
+                    } else null
+                }
             )
 
-            val cleaned = sanitizeMalformedJson(stripMarkdownCodeFence(extractCandidateText(callResult.body)))
-            PromptInjectionGuard.checkRawModelBlocked(cleaned, "vibe_tags")
-
-            // Parse either JSON object {"tags": [...]} / {"vibeTags": [...]} or raw JSON array [...]
-            var arr: JSONArray? = null
-            val objStart = cleaned.indexOf('{')
-            val objEnd = cleaned.lastIndexOf('}')
-            if (objStart >= 0 && objEnd > objStart) {
-                val parsedObj = runCatching { JSONObject(cleaned.substring(objStart, objEnd + 1)) }.getOrNull()
-                if (parsedObj != null) {
-                    PromptInjectionGuard.checkModelBlockedResponse(parsedObj, "vibe_tags")
-                    arr = parsedObj.optJSONArray("tags")
-                        ?: parsedObj.optJSONArray("vibeTags")
-                        ?: parsedObj.optJSONArray("vibes")
-                        ?: run {
-                            val keys = parsedObj.keys()
-                            var found: JSONArray? = null
-                            while (keys.hasNext()) {
-                                val candidate = parsedObj.optJSONArray(keys.next())
-                                if (candidate != null) {
-                                    found = candidate
-                                    break
-                                }
-                            }
-                            found
-                        }
-                }
-            }
-            if (arr == null) {
-                val arrStart = cleaned.indexOf('[')
-                val arrEnd = cleaned.lastIndexOf(']')
-                if (arrStart >= 0 && arrEnd > arrStart) {
-                    arr = runCatching { JSONArray(cleaned.substring(arrStart, arrEnd + 1)) }.getOrNull()
-                }
-            }
-
-            val tags = mutableListOf<String>()
-            if (arr != null) {
-                for (i in 0 until arr.length()) {
-                    val tag = arr.optString(i, "")
-                        .replace("#", "")
-                        .replace("✨", "")
-                        .trim()
-                    if (tag.length in 3..42 && tags.none { it.equals(tag, ignoreCase = true) }) {
-                        tags.add(tag)
-                    }
-                }
+            val rawCandidate = extractCandidateText(callResult.body)
+            val tags = parseVibeTagsFromRawText(rawCandidate)
+            if (tags.isEmpty()) {
+                val snippet = rawCandidate.trim().replace("\n", " ").take(160)
+                AppLogger.error(
+                    LogSource.GEMINI,
+                    "Vibe tags parse returned empty list for '${film.titleUk}' via model=${callResult.model} (HTTP ${callResult.code}, raw='$snippet')"
+                )
+                error("Не вдалося розпізнати вайб-теги у відповіді моделі")
             }
             AppLogger.info(
                 LogSource.GEMINI,
-                "Vibe tags generated via model=${callResult.model} for '${film.titleUk}': ${tags.joinToString(", ")}"
+                "Vibe tags generated via model=${callResult.model} (HTTP ${callResult.code}, ${callResult.durationMs}ms) for '${film.titleUk}': ${tags.joinToString(", ")}"
             )
-            tags.take(3)
+            tags.take(4)
+        }.onFailure { err ->
+            AppLogger.error(
+                LogSource.GEMINI,
+                "Vibe tags generation failed for '${film.titleUk}' (${err::class.java.simpleName}): ${err.message}",
+                err
+            )
         }
+    }
+
+    private fun parseVibeTagsFromRawText(rawText: String): List<String> {
+        val cleaned = sanitizeMalformedJson(stripMarkdownCodeFence(rawText))
+        PromptInjectionGuard.checkRawModelBlocked(cleaned, "vibe_tags")
+
+        var arr: JSONArray? = null
+        val objStart = cleaned.indexOf('{')
+        val objEnd = cleaned.lastIndexOf('}')
+        if (objStart >= 0 && objEnd > objStart) {
+            val parsedObj = runCatching { JSONObject(cleaned.substring(objStart, objEnd + 1)) }.getOrNull()
+            if (parsedObj != null) {
+                PromptInjectionGuard.checkModelBlockedResponse(parsedObj, "vibe_tags")
+                arr = parsedObj.optJSONArray("tags")
+                    ?: parsedObj.optJSONArray("vibeTags")
+                    ?: parsedObj.optJSONArray("vibes")
+                    ?: run {
+                        val keys = parsedObj.keys()
+                        var found: JSONArray? = null
+                        while (keys.hasNext()) {
+                            val candidate = parsedObj.optJSONArray(keys.next())
+                            if (candidate != null) {
+                                found = candidate
+                                break
+                            }
+                        }
+                        found
+                    }
+            }
+        }
+        if (arr == null) {
+            val arrStart = cleaned.indexOf('[')
+            val arrEnd = cleaned.lastIndexOf(']')
+            if (arrStart >= 0 && arrEnd > arrStart) {
+                arr = runCatching { JSONArray(cleaned.substring(arrStart, arrEnd + 1)) }.getOrNull()
+            }
+        }
+
+        val tags = mutableListOf<String>()
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val tag = arr.optString(i, "")
+                    .replace("#", "")
+                    .replace("✨", "")
+                    .trim()
+                if (tag.length in 3..42 && tags.none { it.equals(tag, ignoreCase = true) }) {
+                    tags.add(tag)
+                }
+            }
+        }
+        return tags.take(4)
     }
 
     /**
@@ -1530,7 +1558,8 @@ class GeminiApiService(
      */
     private suspend fun executeWithFallback(
         apiKey: String,
-        payload: JSONObject
+        payload: JSONObject,
+        responseValidator: ((String) -> String?)? = null
     ): HttpCallResult {
         val systemPrompt = payload.optJSONObject("systemInstruction")
             ?.optJSONArray("parts")
@@ -1571,7 +1600,8 @@ class GeminiApiService(
             userText = textBuilder.toString(),
             imageBase64Jpeg = imageBase64,
             expectJson = expectJson,
-            temperature = temperature
+            temperature = temperature,
+            responseValidator = responseValidator
         )
 
         val syntheticBody = JSONObject().put(

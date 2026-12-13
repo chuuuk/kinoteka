@@ -562,6 +562,7 @@ fun MainLibraryScreen(
     var geminiFillTargetTabId by remember { mutableStateOf<String?>(null) }
     var geminiAutoSortOnlyWatchlist by remember { mutableStateOf(false) }
     var showGeminiRecommendationsSheet by remember { mutableStateOf(false) }
+    var autoRunRecommendationQuery by remember { mutableStateOf<String?>(null) }
     var showGeminiKeyRequiredDialog by remember { mutableStateOf(false) }
     var shareTargetTab by remember { mutableStateOf<LibraryTab?>(null) }
     var renameTargetTab by remember { mutableStateOf<LibraryTab?>(null) }
@@ -3044,6 +3045,15 @@ fun MainLibraryScreen(
                     viewModel.updateFilmLists(previewFilm, updatedLists)
                 },
                 onGenreClick = onOpenGenre,
+                onVibeTagClick = { tag ->
+                    if (!hasGeminiKey) {
+                        showGeminiKeyRequiredDialog = true
+                    } else {
+                        viewModel.resetRecommendationsState()
+                        autoRunRecommendationQuery = "Фільми з вайбом: $tag"
+                        showGeminiRecommendationsSheet = true
+                    }
+                },
                 onSendInAppRecommendation = { user ->
                     scope.launch {
                         val res = viewModel.sendRecommendation(user.uid, previewFilm)
@@ -3091,6 +3101,8 @@ fun MainLibraryScreen(
             film = targetFilm,
             onSearch = { uk, orig, yr -> viewModel.searchStreamingLinks(uk, orig, yr) },
             watchTargetMode = prefs.watchTargetMode,
+            localAdbEnabled = prefs.localAdbEnabled,
+            localAdbPort = prefs.localAdbPort,
             onOpenOnTv = if (isTvPaired) {
                 { directUrl, providerName ->
                     val res = viewModel.sendFilmToTv(targetFilm, directUrl, providerName)
@@ -3164,7 +3176,11 @@ fun MainLibraryScreen(
         GeminiRecommendationsBottomSheet(
             personalFilms = allFilms.filter { it.isPersonal },
             state = recommendationsState,
-            onDismiss = { showGeminiRecommendationsSheet = false },
+            autoRunQuery = autoRunRecommendationQuery,
+            onDismiss = {
+                showGeminiRecommendationsSheet = false
+                autoRunRecommendationQuery = null
+            },
             onRunQuery = { prompt -> viewModel.runGeminiRecommendations(prompt) },
             onOpenLibraryFilm = { film ->
                 showGeminiRecommendationsSheet = false

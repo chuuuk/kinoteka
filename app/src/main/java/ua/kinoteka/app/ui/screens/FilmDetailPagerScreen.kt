@@ -119,6 +119,7 @@ import ua.kinoteka.app.ui.components.FavoriteFlameAccent
 import ua.kinoteka.app.ui.components.FavoriteFlameButton
 import ua.kinoteka.app.ui.components.FilmListsBottomSheet
 import ua.kinoteka.app.ui.components.FullscreenPosterViewer
+import ua.kinoteka.app.ui.components.GeminiRecommendationsBottomSheet
 import ua.kinoteka.app.ui.components.GenreTagChip
 import ua.kinoteka.app.ui.components.ImdbRatingInline
 import ua.kinoteka.app.ui.components.KinotekaActionBannerHost
@@ -159,8 +160,10 @@ fun FilmDetailPagerScreen(
     val collectionDetailsMap by viewModel.collectionDetailsMap.collectAsState()
     val loadingCollectionIds by viewModel.loadingCollectionIds.collectAsState()
     val inlineImdbState by viewModel.inlineImdbState.collectAsState()
+    val recommendationsState by viewModel.recommendationsState.collectAsState()
     var activeBanner by remember { mutableStateOf<ActionBannerModel?>(null) }
     var listsSheetFilmId by remember { mutableStateOf<String?>(null) }
+    var vibeDiscoveryQuery by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val topBarHaptics = LocalHapticFeedback.current
     val pagerContext = LocalContext.current
@@ -379,12 +382,22 @@ fun FilmDetailPagerScreen(
                 },
                 showWhereToWatchButton = prefs.showWhereToWatchButton || isTvPaired || hasCloudStreamTarget,
                 watchTargetMode = prefs.watchTargetMode,
+                localAdbEnabled = prefs.localAdbEnabled,
+                localAdbPort = prefs.localAdbPort,
                 showSpecialEpisodes = prefs.showSpecialEpisodes,
                 showThemedEpisodes = prefs.showThemedEpisodes,
                 showSimilarFilms = prefs.showSimilarFilms,
                 seriesBlockOrder = prefs.seriesBlockOrder,
                 watchedSpecialEpisodes = prefs.watchedSpecialEpisodes,
                 isTvReady = isTvPaired,
+                onVibeTagClick = { tag ->
+                    if (!hasGeminiKey) {
+                        activeBanner = ActionBannerModel.Info("Потрібно налаштувати ШІ-провайдер для підбору за вайбом")
+                    } else {
+                        viewModel.resetRecommendationsState()
+                        vibeDiscoveryQuery = "Фільми з вайбом: $tag"
+                    }
+                },
                 onRefreshVibeTags = { viewModel.refreshVibeTags(film) },
                 onShowBanner = { msg -> activeBanner = ActionBannerModel.Info(msg) },
                 onFindThemedEpisodes = { themeQuery, append ->
@@ -453,6 +466,50 @@ fun FilmDetailPagerScreen(
             listsSheetFilmId = null
         }
     }
+
+    vibeDiscoveryQuery?.let { query ->
+        GeminiRecommendationsBottomSheet(
+            personalFilms = allFilms.filter { it.isPersonal },
+            state = recommendationsState,
+            autoRunQuery = query,
+            onDismiss = { vibeDiscoveryQuery = null },
+            onRunQuery = { prompt -> viewModel.runGeminiRecommendations(prompt) },
+            onOpenLibraryFilm = { recFilm ->
+                vibeDiscoveryQuery = null
+                onOpenOtherFilm(recFilm.tmdbId, recFilm.mediaType)
+            },
+            onToggleLibraryFavorite = { recFilm -> viewModel.toggleFavorite(recFilm.id) },
+            onToggleLibraryWatched = { recFilm ->
+                viewModel.toggleWatched(recFilm) { previous, updated ->
+                    activeBanner = if (updated.isWatched) {
+                        ActionBannerModel.Watched(previousFilm = previous, updatedFilm = updated)
+                    } else {
+                        ActionBannerModel.Unwatched(previousFilm = previous, updatedFilm = updated)
+                    }
+                }
+            },
+            onOpenExternalFilm = { tmdbId, mediaType ->
+                vibeDiscoveryQuery = null
+                onOpenOtherFilm(tmdbId, mediaType)
+            },
+            onAddExternalRecommendation = { resolved, isFav ->
+                viewModel.addExternalRecommendationToLibrary(
+                    resolved = resolved,
+                    customLists = emptyList(),
+                    isFavorite = isFav
+                ) { res ->
+                    res.fold(
+                        onSuccess = { added ->
+                            activeBanner = ActionBannerModel.AddedFromImdb(addedFilm = added)
+                        },
+                        onFailure = { err ->
+                            activeBanner = ActionBannerModel.Info(err.message ?: "Не вдалося додати стрічку")
+                        }
+                    )
+                }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -488,12 +545,15 @@ private fun FilmDetailPage(
     onAddCollectionPart: (TmdbSearchResult) -> Unit,
     showWhereToWatchButton: Boolean,
     watchTargetMode: WatchTargetMode,
+    localAdbEnabled: Boolean,
+    localAdbPort: Int,
     showSpecialEpisodes: Boolean,
     showThemedEpisodes: Boolean,
     showSimilarFilms: Boolean,
     seriesBlockOrder: List<SeriesAccordionBlock>,
     watchedSpecialEpisodes: Set<String>,
     isTvReady: Boolean,
+    onVibeTagClick: (String) -> Unit,
     onRefreshVibeTags: suspend () -> Result<List<String>>,
     onShowBanner: (String) -> Unit,
     onFindThemedEpisodes: suspend (themeQuery: String, append: Boolean) -> Result<List<ThemedEpisodeItem>>,
@@ -636,7 +696,7 @@ private fun FilmDetailPage(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         film.vibeTags.forEach { vibeTag ->
-                            VibeTagPill(vibeTag)
+                            VibeTagPill(vibeTag = vibeTag, onClick = { onVibeTagClick(vibeTag) })
                         }
                     }
                     if (isInLibrary && hasGeminiKey) {
@@ -671,7 +731,7 @@ private fun FilmDetailPage(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            VibeTagPill(vibeTag)
+                            VibeTagPill(vibeTag = vibeTag, onClick = { onVibeTagClick(vibeTag) })
                             if (idx == 0 && isInLibrary && hasGeminiKey) {
                                 IconButton(
                                     onClick = triggerVibeRefresh,
@@ -2264,6 +2324,8 @@ private fun FilmDetailPage(
             film = film,
             onSearch = onSearchStreaming,
             watchTargetMode = watchTargetMode,
+            localAdbEnabled = localAdbEnabled,
+            localAdbPort = localAdbPort,
             onOpenOnTv = if (isTvReady) {
                 { directUrl, providerName ->
                     onOpenOnTv(directUrl, providerName)
@@ -2310,16 +2372,23 @@ private fun FilmDetailPage(
 }
 
 @Composable
-private fun VibeTagPill(vibeTag: String) {
+private fun VibeTagPill(
+    vibeTag: String,
+    onClick: () -> Unit
+) {
+    val pillShape = RoundedCornerShape(50)
     Surface(
-        shape = RoundedCornerShape(50),
+        shape = pillShape,
         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
         border = BorderStroke(
             1.dp,
             MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
         ),
         tonalElevation = 0.dp,
-        shadowElevation = 0.dp
+        shadowElevation = 0.dp,
+        modifier = Modifier
+            .clip(pillShape)
+            .clickable(onClick = onClick)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

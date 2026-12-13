@@ -1,7 +1,7 @@
 {
-    "versionCode":  52,
-    "versionName":  "1.4.1",
-    "apkUrl":  "https://github.com/chuuuk/kinoteka/releases/download/v1.4.1/kinoteka-1.4.1.apk",
+    "versionCode":  53,
+    "versionName":  "1.4.2",
+    "apkUrl":  "https://github.com/chuuuk/kinoteka/releases/download/v1.4.2/kinoteka-1.4.2.apk",
     "tvApkUrl":  "https://github.com/chuuuk/kinoteka/releases/download/v1.3.3/kinoteka-tv-1.3.3.apk",
-    "changelog":  "## ✨ Нове у v1.4.1\n• Повернуто чистий підпис кнопки «Де подивитись?» на картках (без суфіксів «· ТБ» / «· CloudStream») та прибрано зайву верхню кнопку зі шторки джерел.\n• Оновлено іконку в рядках джерел на LiveTv із єдиною маршрутизацією: локальний CloudStream на цьому пристрої → Android TV (якщо підключено) → приховується, якщо не налаштовано.\n• Покращено локальний запуск CloudStream (копіювання назви в буфер + каскад ACTION_SEARCH → ACTION_SEND text/plain → запуск застосунку з інженерним логуванням)."
+    "changelog":  "## ✨ Нове у v1.4.2\n• Виправлено локальний запуск CloudStream (прибрано ACTION_SEND, що викликав чорний екран DownloadedPlayerActivity): чистий запуск MainActivity + копіювання назви в буфер, діагностика PackageManager та опційний локальний ADB автопошук (127.0.0.1:\u003cport\u003e) у Налаштуваннях.\n• Вайб-теги стали клікабельними: дотик до будь-якого тегу на картці чи у швидкому перегляді одразу відкриває «Рекомендації» з пошуком схожих стрічок за цим вайбом.\n• Збалансовано генерацію вайб-тегів (3–4 тематичні + атмосферні теги) та підвищено надійність із резервним перемиканням провайдерів при порожній/некоректній відповіді."
 }

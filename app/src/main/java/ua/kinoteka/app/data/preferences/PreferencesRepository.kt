@@ -52,6 +52,8 @@ class PreferencesRepository(private val context: Context) {
         val BUILTIN_TAB_TITLES = stringPreferencesKey("builtin_tab_titles_json")
         val SHOW_WHERE_TO_WATCH = booleanPreferencesKey("show_where_to_watch_button")
         val WATCH_TARGET_MODE = stringPreferencesKey("watch_target_mode")
+        val LOCAL_ADB_ENABLED = booleanPreferencesKey("local_adb_enabled")
+        val LOCAL_ADB_PORT = intPreferencesKey("local_adb_port")
         val IS_TV_SYNC_ENABLED = booleanPreferencesKey("is_tv_sync_enabled")
         val PAIRED_TV_DEVICE_ID = stringPreferencesKey("paired_tv_device_id")
         val SHOW_SPECIAL_EPISODES = booleanPreferencesKey("show_special_episodes")
@@ -160,6 +162,8 @@ class PreferencesRepository(private val context: Context) {
             builtInTabTitles = builtInTabTitles,
             showWhereToWatchButton = prefs[Keys.SHOW_WHERE_TO_WATCH] ?: false,
             watchTargetMode = WatchTargetMode.fromKey(prefs[Keys.WATCH_TARGET_MODE]),
+            localAdbEnabled = prefs[Keys.LOCAL_ADB_ENABLED] ?: false,
+            localAdbPort = (prefs[Keys.LOCAL_ADB_PORT] ?: UserPreferences.DEFAULT_LOCAL_ADB_PORT).coerceIn(1, 65535),
             isTvSyncEnabled = prefs[Keys.IS_TV_SYNC_ENABLED] ?: false,
             pairedTvDeviceId = prefs[Keys.PAIRED_TV_DEVICE_ID] ?: "",
             showSpecialEpisodes = prefs[Keys.SHOW_SPECIAL_EPISODES] ?: true,
@@ -255,6 +259,14 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setWatchTargetMode(mode: WatchTargetMode) {
         context.dataStore.edit { it[Keys.WATCH_TARGET_MODE] = mode.key }
+    }
+
+    suspend fun setLocalAdbEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.LOCAL_ADB_ENABLED] = enabled }
+    }
+
+    suspend fun setLocalAdbPort(port: Int) {
+        context.dataStore.edit { it[Keys.LOCAL_ADB_PORT] = port.coerceIn(1, 65535) }
     }
 
     suspend fun toggleWatchedSpecialEpisode(episodeKey: String): Boolean {
