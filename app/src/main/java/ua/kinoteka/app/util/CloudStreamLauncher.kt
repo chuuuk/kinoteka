@@ -8,7 +8,7 @@ import android.content.Intent
 import ua.kinoteka.app.data.model.WatchTargetMode
 
 sealed class ResolvedWatchTarget {
-    data class Local(val installedPackage: String?) : ResolvedWatchTarget()
+    data class Local(val installedPackage: String) : ResolvedWatchTarget()
     data object Tv : ResolvedWatchTarget()
     data object None : ResolvedWatchTarget()
 }
@@ -22,6 +22,7 @@ object CloudStreamLauncher {
     val KNOWN_PACKAGES: List<String> = listOf(
         "com.lagradost.cloudstream3",
         "com.lagradost.cloudstream3.prerelease",
+        "com.lagradost.cloudstream3.beta",
         "com.lagradost.cloudstream3.debug"
     )
 
@@ -49,29 +50,39 @@ object CloudStreamLauncher {
                 else -> ResolvedWatchTarget.None
             }
             WatchTargetMode.ALWAYS_TV -> if (isTvPaired) ResolvedWatchTarget.Tv else ResolvedWatchTarget.None
-            WatchTargetMode.ALWAYS_LOCAL -> ResolvedWatchTarget.Local(localPkg)
+            WatchTargetMode.ALWAYS_LOCAL -> if (localPkg != null) ResolvedWatchTarget.Local(localPkg) else ResolvedWatchTarget.None
         }
     }
 
     /**
-     * Copies the title to Android ClipboardManager and launches local CloudStream via
-     * ACTION_SEARCH with safe fallback to the app's launcher intent.
+     * Copies the title to Android ClipboardManager and attempts direct search/title handoff
+     * into the installed CloudStream package (ACTION_SEARCH -> ACTION_SEND text/plain -> launcher
+     * fallback), logging exact intent resolution and execution paths in English diagnostics.
      */
     fun launchLocal(
         context: Context,
         titleUk: String,
-        originalTitle: String? = null
+        originalTitle: String? = null,
+        providerName: String? = null
     ): Result<String> {
         val query = titleUk.trim().ifBlank { originalTitle?.trim().orEmpty() }
-        if (query.isNotBlank()) {
+        val clipboardCopied = if (query.isNotBlank()) {
             runCatching {
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 cm?.setPrimaryClip(ClipData.newPlainText("Кінотека", query))
-            }
+                true
+            }.getOrDefault(false)
+        } else {
+            false
         }
 
         val pkg = findInstalledPackage(context)
-            ?: return Result.failure(
+        if (pkg == null) {
+            AppLogger.warn(
+                LogSource.APP,
+                "CloudStream local launch aborted: no known package installed (clipboardCopied=$clipboardCopied)"
+            )
+            return Result.failure(
                 IllegalStateException(
                     if (query.isNotBlank()) {
                         "CloudStream не встановлено на цьому пристрої (назву «$query» скопійовано)"
@@ -80,40 +91,94 @@ object CloudStreamLauncher {
                     }
                 )
             )
+        }
 
-        // Attempt 1: Search intent directed at the installed CloudStream package
-        val searchLaunched = if (query.isNotBlank()) {
-            runCatching {
-                val searchIntent = Intent(Intent.ACTION_SEARCH).apply {
-                    setPackage(pkg)
-                    putExtra(SearchManager.QUERY, query)
-                    putExtra("query", query)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val pm = context.packageManager
+        val sourceTag = providerName?.takeIf { it.isNotBlank() }?.let { " source=$it" }.orEmpty()
+        AppLogger.info(
+            LogSource.APP,
+            "CloudStream local launch start: pkg=$pkg$sourceTag queryLen=${query.length} clipboardCopied=$clipboardCopied"
+        )
+
+        // Attempt 1: ACTION_SEARCH with SearchManager.QUERY
+        if (query.isNotBlank()) {
+            val searchIntent = Intent(Intent.ACTION_SEARCH).apply {
+                setPackage(pkg)
+                putExtra(SearchManager.QUERY, query)
+                putExtra("query", query)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val searchResolved = runCatching { pm.resolveActivity(searchIntent, 0) }.getOrNull()
+            if (searchResolved != null) {
+                val started = runCatching {
+                    context.startActivity(searchIntent)
+                    true
+                }.onFailure { err ->
+                    AppLogger.warn(
+                        LogSource.APP,
+                        "CloudStream ACTION_SEARCH failed for component=${searchResolved.activityInfo?.name}: ${err.message}"
+                    )
+                }.getOrDefault(false)
+                if (started) {
+                    AppLogger.info(
+                        LogSource.APP,
+                        "CloudStream local launch succeeded via ACTION_SEARCH component=${searchResolved.activityInfo?.name}"
+                    )
+                    return Result.success("Відкрито в CloudStream • Назву скопійовано")
                 }
-                context.startActivity(searchIntent)
-                AppLogger.info(LogSource.APP, "Local CloudStream launched via ACTION_SEARCH pkg=$pkg")
-                true
-            }.getOrDefault(false)
-        } else {
-            false
+            } else {
+                AppLogger.info(LogSource.APP, "CloudStream ACTION_SEARCH resolved=null for pkg=$pkg; trying ACTION_SEND")
+            }
+
+            // Attempt 2: ACTION_SEND text/plain title handoff
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                setPackage(pkg)
+                putExtra(Intent.EXTRA_TEXT, query)
+                putExtra(Intent.EXTRA_SUBJECT, query)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val sendResolved = runCatching { pm.resolveActivity(sendIntent, 0) }.getOrNull()
+            if (sendResolved != null) {
+                val started = runCatching {
+                    context.startActivity(sendIntent)
+                    true
+                }.onFailure { err ->
+                    AppLogger.warn(
+                        LogSource.APP,
+                        "CloudStream ACTION_SEND failed for component=${sendResolved.activityInfo?.name}: ${err.message}"
+                    )
+                }.getOrDefault(false)
+                if (started) {
+                    AppLogger.info(
+                        LogSource.APP,
+                        "CloudStream local launch succeeded via ACTION_SEND text/plain component=${sendResolved.activityInfo?.name}"
+                    )
+                    return Result.success("Відкрито в CloudStream • Назву скопійовано")
+                }
+            } else {
+                AppLogger.info(LogSource.APP, "CloudStream ACTION_SEND text/plain resolved=null for pkg=$pkg; falling back to launcher")
+            }
         }
 
-        if (searchLaunched) {
-            return Result.success("Відкрито CloudStream (цей пристрій) • Назву скопійовано")
-        }
-
-        // Attempt 2: Direct package launch fallback (title already copied to clipboard)
+        // Attempt 3: Package launcher fallback (title already copied to clipboard)
         return runCatching {
-            val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
+            val launchIntent = pm.getLaunchIntentForPackage(pkg)
                 ?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
                 ?: error("Не вдалося запустити CloudStream ($pkg)")
+            val component = launchIntent.component?.flattenToShortString() ?: pkg
             context.startActivity(launchIntent)
-            AppLogger.info(LogSource.APP, "Local CloudStream launched via launcher fallback pkg=$pkg")
+            AppLogger.info(
+                LogSource.APP,
+                "CloudStream local launch succeeded via launcher fallback component=$component"
+            )
             if (query.isNotBlank()) {
                 "Відкрито CloudStream • Назву «$query» скопійовано у буфер"
             } else {
-                "Відкрито CloudStream (цей пристрій)"
+                "Відкрито CloudStream"
             }
+        }.onFailure { err ->
+            AppLogger.error(LogSource.APP, "CloudStream local launch failed for pkg=$pkg: ${err.message}")
         }
     }
 }

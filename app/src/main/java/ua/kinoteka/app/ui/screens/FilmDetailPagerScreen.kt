@@ -531,9 +531,6 @@ private fun FilmDetailPage(
     val themedEpisodes = remember(film.themedEpisodesJson) {
         ThemedEpisodeSerializer.fromJson(film.themedEpisodesJson)
     }
-    val resolvedWatchTarget = remember(context, watchTargetMode, isTvReady) {
-        CloudStreamLauncher.resolveTarget(context, watchTargetMode, isTvReady)
-    }
 
     // Card spoilers (all closed by default)
     var watchOrderExpanded by remember(film.id) { mutableStateOf(false) }
@@ -1329,13 +1326,8 @@ private fun FilmDetailPage(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(Modifier.width(8.dp))
-                val watchLabel = when (resolvedWatchTarget) {
-                    is ResolvedWatchTarget.Local -> "Де подивитись? · CloudStream"
-                    ResolvedWatchTarget.Tv -> "Де подивитись? · ТБ"
-                    ResolvedWatchTarget.None -> "Де подивитись?"
-                }
                 Text(
-                    text = watchLabel,
+                    text = "Де подивитись?",
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Medium
                 )
