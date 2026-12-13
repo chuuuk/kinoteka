@@ -104,6 +104,20 @@ class FirebaseManager(private val context: Context) {
     private var usersListener: ListenerRegistration? = null
     private var notificationsListener: ListenerRegistration? = null
     private var activeConfig: FirebaseCustomConfig? = null
+    @Volatile
+    private var lastSyncedSharedKeysSignature: String? = null
+
+    private fun sharedKeysSignature(
+        tmdbKey: String,
+        omdbKey: String,
+        geminiKey: String,
+        aiRoutingConfigJson: String
+    ): String = listOf(
+        tmdbKey.trim(),
+        omdbKey.trim(),
+        geminiKey.trim(),
+        aiRoutingConfigJson.trim()
+    ).joinToString("\u001F")
 
     private val _authState = MutableStateFlow(FirebaseAuthSnapshot())
     val authState: StateFlow<FirebaseAuthSnapshot> = _authState.asStateFlow()
@@ -873,6 +887,12 @@ class FirebaseManager(private val context: Context) {
                     geminiKey = doc.getString("geminiKey").orEmpty().trim(),
                     aiRoutingConfigJson = doc.getString("aiRoutingConfigJson").orEmpty().trim()
                 )
+                lastSyncedSharedKeysSignature = sharedKeysSignature(
+                    keys.tmdbKey,
+                    keys.omdbKey,
+                    keys.geminiKey,
+                    keys.aiRoutingConfigJson
+                )
                 if (keys.hasAny) {
                     onSharedKeys(keys)
                 }
@@ -1555,12 +1575,19 @@ class FirebaseManager(private val context: Context) {
                 .get()
                 .await()
             if (!doc.exists()) return null
-            SharedApiKeys(
+            val keys = SharedApiKeys(
                 tmdbKey = doc.getString("tmdbKey").orEmpty().trim(),
                 omdbKey = doc.getString("omdbKey").orEmpty().trim(),
                 geminiKey = doc.getString("geminiKey").orEmpty().trim(),
                 aiRoutingConfigJson = doc.getString("aiRoutingConfigJson").orEmpty().trim()
             )
+            lastSyncedSharedKeysSignature = sharedKeysSignature(
+                keys.tmdbKey,
+                keys.omdbKey,
+                keys.geminiKey,
+                keys.aiRoutingConfigJson
+            )
+            keys
         } catch (e: Exception) {
             AppLogger.warn(LogSource.FIREBASE, "Помилка читання $COLLECTION_APP_CONFIG/$DOC_SHARED_KEYS: ${e.message}")
             null
@@ -1570,12 +1597,14 @@ class FirebaseManager(private val context: Context) {
     /**
      * Admin-only write to `app_config/shared_keys`. Non-admin accounts are strictly ignored
      * both here and in `firestore.rules` so regular users can never overwrite shared config.
+     * Skips redundant writes when the payload matches the last synced remote state.
      */
     suspend fun pushSharedApiKeys(
         tmdbKey: String = "",
         omdbKey: String = "",
         geminiKey: String = "",
-        aiRoutingConfigJson: String = ""
+        aiRoutingConfigJson: String = "",
+        force: Boolean = false
     ) {
         val db = activeFirestore ?: return
         if (!isSignedIn) return
@@ -1584,13 +1613,22 @@ class FirebaseManager(private val context: Context) {
             AppLogger.warn(LogSource.FIREBASE, "Ігноровано спробу запису $COLLECTION_APP_CONFIG/$DOC_SHARED_KEYS не-адміном")
             return
         }
+        val cleanTmdb = tmdbKey.trim()
+        val cleanOmdb = omdbKey.trim()
+        val cleanGemini = geminiKey.trim()
+        val cleanAiJson = aiRoutingConfigJson.trim()
+        val sig = sharedKeysSignature(cleanTmdb, cleanOmdb, cleanGemini, cleanAiJson)
+        if (!force && sig == lastSyncedSharedKeysSignature) {
+            return
+        }
+
         val payload = hashMapOf<String, Any>(
             "updatedAt" to System.currentTimeMillis()
         )
-        if (tmdbKey.isNotBlank()) payload["tmdbKey"] = tmdbKey.trim()
-        if (omdbKey.isNotBlank()) payload["omdbKey"] = omdbKey.trim()
-        if (geminiKey.isNotBlank()) payload["geminiKey"] = geminiKey.trim()
-        if (aiRoutingConfigJson.isNotBlank()) payload["aiRoutingConfigJson"] = aiRoutingConfigJson.trim()
+        if (cleanTmdb.isNotBlank()) payload["tmdbKey"] = cleanTmdb
+        if (cleanOmdb.isNotBlank()) payload["omdbKey"] = cleanOmdb
+        if (cleanGemini.isNotBlank()) payload["geminiKey"] = cleanGemini
+        if (cleanAiJson.isNotBlank()) payload["aiRoutingConfigJson"] = cleanAiJson
         if (payload.size <= 1) return
 
         try {
@@ -1598,6 +1636,7 @@ class FirebaseManager(private val context: Context) {
                 .document(DOC_SHARED_KEYS)
                 .set(payload, SetOptions.merge())
                 .await()
+            lastSyncedSharedKeysSignature = sig
             AppLogger.info(LogSource.FIREBASE, "Спільні API-ключі та ШІ-конфіг збережено в $COLLECTION_APP_CONFIG/$DOC_SHARED_KEYS")
         } catch (e: Exception) {
             AppLogger.error(LogSource.FIREBASE, "Помилка збереження $COLLECTION_APP_CONFIG/$DOC_SHARED_KEYS", e)

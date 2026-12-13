@@ -71,11 +71,11 @@ object AiErrorClassifier {
         val isOverload = code == 502 || code == 503 || code == 504 || code == 529
 
         val reasonUk = when {
-            isAuth -> "${provider.labelUk}: невірний або обмежений API-ключ (HTTP $code)"
-            code == 404 -> "${provider.labelUk}: модель «$model» недоступна (HTTP 404)"
-            code == 400 -> serverMsg?.let { "${provider.labelUk}: некоректний запит або модель (HTTP 400: $it)" }
+            isAuth -> "${provider.labelUk}: невірний API-ключ або недостатньо прав (HTTP $code)"
+            code == 404 -> "${provider.labelUk}: модель «$model» не знайдена або недоступна для цього провайдера (HTTP 404)"
+            code == 400 -> serverMsg?.let { "${provider.labelUk}: некоректний запит або модель «$model» (HTTP 400: $it)" }
                 ?: "${provider.labelUk}: некоректний запит або модель «$model» (HTTP 400)"
-            isRateLimit -> "${provider.labelUk}: перевищено ліміт запитів або квоту (HTTP 429)"
+            isRateLimit -> "${provider.labelUk}: ключ дійсний, але перевищено ліміт запитів або квоту (HTTP 429)"
             isOverload -> "${provider.labelUk}: сервер тимчасово перевантажений (HTTP $code)"
             else -> serverMsg?.let { "${provider.labelUk}: помилка сервера (HTTP $code: $it)" }
                 ?: "${provider.labelUk}: помилка сервера (HTTP $code)"
@@ -157,28 +157,35 @@ class AiRouterService(
                     localizedReasonUk = "${settings.type.labelUk}: API-ключ не задано"
                 )
             }
-            if (settings.type == AiProviderType.CUSTOM) {
-                if (settings.effectiveBaseUrl.isBlank()) {
-                    throw AiProviderException(
-                        provider = settings.type,
-                        httpCode = null,
-                        isAuthOrRequestError = true,
-                        isRetryableAcrossModels = false,
-                        localizedReasonUk = "Вкажіть Base URL для власного провайдера"
-                    )
-                }
-                if (settings.effectiveModel.isBlank()) {
-                    throw AiProviderException(
-                        provider = settings.type,
-                        httpCode = null,
-                        isAuthOrRequestError = true,
-                        isRetryableAcrossModels = false,
-                        localizedReasonUk = "Вкажіть назву моделі для власного провайдера"
-                    )
-                }
+            if (cleanKey.any { it.isWhitespace() || it.isISOControl() }) {
+                throw AiProviderException(
+                    provider = settings.type,
+                    httpCode = null,
+                    isAuthOrRequestError = true,
+                    isRetryableAcrossModels = false,
+                    localizedReasonUk = "${settings.type.labelUk}: API-ключ не може містити пробілів або переносів рядків"
+                )
             }
-            // Test the exact entered primary model directly without silently overriding via fallbacks
-            val enteredModel = settings.effectiveModel
+            if (settings.type == AiProviderType.CUSTOM && settings.effectiveBaseUrl.isBlank()) {
+                throw AiProviderException(
+                    provider = settings.type,
+                    httpCode = null,
+                    isAuthOrRequestError = true,
+                    isRetryableAcrossModels = false,
+                    localizedReasonUk = "Вкажіть Base URL для власного провайдера"
+                )
+            }
+            // Test the exact model slug entered in «Основна модель» directly without silently falling back
+            val enteredModel = AiRoutingConfig.sanitizeModelSlug(settings.type, settings.model)
+            if (enteredModel.isBlank()) {
+                throw AiProviderException(
+                    provider = settings.type,
+                    httpCode = null,
+                    isAuthOrRequestError = true,
+                    isRetryableAcrossModels = false,
+                    localizedReasonUk = "${settings.type.labelUk}: вкажіть назву моделі у полі «Основна модель»"
+                )
+            }
             val response = executeOnSingleProvider(
                 settings = settings.copy(
                     apiKey = cleanKey,
@@ -191,8 +198,7 @@ class AiRouterService(
                 expectJson = false,
                 temperature = 0.2
             )
-            val snippet = response.text.replace(Regex("\\s+"), " ").trim().take(60).ifBlank { "OK" }
-            "${response.model} • HTTP ${response.httpCode} • ${response.durationMs} мс ($snippet)"
+            "${response.model} • ${response.durationMs} мс (HTTP ${response.httpCode})"
         }
     }
 
@@ -217,7 +223,7 @@ class AiRouterService(
                 isAuthOrRequestError = true,
                 isRetryableAcrossModels = false,
                 localizedReasonUk = if (requireVision) {
-                    "Немає налаштованого ШІ-провайдера з підтримкою зображень (додайте Gemini, OpenRouter, OpenAI або Anthropic у «Джерелах»)"
+                    "Немає налаштованого ШІ-провайдера з підтримкою зображень. Адміністратор може додати ключ у Налаштуваннях → Джерела."
                 } else {
                     "API-ключ ШІ не налаштовано. Адміністратор може додати його в Налаштування → Джерела."
                 }

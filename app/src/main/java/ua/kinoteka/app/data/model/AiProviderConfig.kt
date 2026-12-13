@@ -35,7 +35,7 @@ enum class AiProviderType(
         defaultFallbackModels = listOf("llama-3.1-8b-instant"),
         supportsVision = false,
         guideUrl = "https://console.groq.com/keys",
-        guideInstructionsUk = "Увійдіть на console.groq.com → API Keys → Create API Key (ключ починається з gsk_).",
+        guideInstructionsUk = "Увійдіть на console.groq.com → API Keys → Create API Key.",
         fallbackPriority = 1
     ),
     OPENROUTER(
@@ -43,10 +43,10 @@ enum class AiProviderType(
         labelUk = "OpenRouter (безкоштовний резерв)",
         defaultBaseUrl = "https://openrouter.ai/api/v1",
         defaultModel = "openrouter/free",
-        defaultFallbackModels = listOf("meta-llama/llama-3.3-70b-instruct:free"),
+        defaultFallbackModels = listOf("meta/muse-ember-1.1:free"),
         supportsVision = true,
         guideUrl = "https://openrouter.ai/keys",
-        guideInstructionsUk = "Відкрийте openrouter.ai/keys та створіть ключ (починається з sk-or-).",
+        guideInstructionsUk = "Відкрийте openrouter.ai/keys та створіть API-ключ.",
         fallbackPriority = 2
     ),
     MISTRAL(
@@ -68,7 +68,7 @@ enum class AiProviderType(
         defaultFallbackModels = listOf("gpt-4.1-mini"),
         supportsVision = true,
         guideUrl = "https://platform.openai.com/api-keys",
-        guideInstructionsUk = "Створіть секретний ключ у platform.openai.com/api-keys (починається з sk-).",
+        guideInstructionsUk = "Створіть секретний ключ у platform.openai.com/api-keys.",
         fallbackPriority = 4
     ),
     ANTHROPIC(
@@ -79,7 +79,7 @@ enum class AiProviderType(
         defaultFallbackModels = emptyList(),
         supportsVision = true,
         guideUrl = "https://console.anthropic.com/settings/keys",
-        guideInstructionsUk = "Створіть ключ у console.anthropic.com/settings/keys (починається з sk-ant-).",
+        guideInstructionsUk = "Створіть ключ у console.anthropic.com/settings/keys.",
         fallbackPriority = 5
     ),
     CUSTOM(
@@ -119,7 +119,7 @@ data class AiProviderSettings(
 
     val effectiveModel: String
         get() {
-            val raw = model.trim()
+            val raw = AiRoutingConfig.sanitizeModelSlug(type, model)
             if (raw.isBlank()) return type.defaultModel
             if (type == AiProviderType.OPENROUTER && AiRoutingConfig.isDeprecatedOpenRouterModel(raw)) {
                 return type.defaultModel
@@ -135,7 +135,7 @@ data class AiProviderSettings(
             val primary = effectiveModel
             if (primary.isNotBlank()) add(primary)
             fallbackModels
-                .map { it.trim() }
+                .map { AiRoutingConfig.sanitizeModelSlug(type, it) }
                 .filter { m ->
                     m.isNotBlank() &&
                         !contains(m) &&
@@ -199,13 +199,34 @@ data class AiRoutingConfig(
         } else {
             updated.baseUrl.trim().trimEnd('/').ifBlank { updated.type.defaultBaseUrl }
         }
-        val safeModel = updated.model.trim().ifBlank { updated.type.defaultModel }
+        val safeModel = AiRoutingConfig.sanitizeModelSlug(updated.type, updated.model)
+            .ifBlank { updated.type.defaultModel }
         val merged = updated.copy(
             apiKey = safeKey,
             baseUrl = safeBaseUrl,
             model = safeModel
         )
         return copy(providers = providers + (updated.type to merged))
+    }
+
+    /**
+     * Returns all providers that currently have a configured API key and are enabled,
+     * in fallback priority order (used for dynamic Engineering Menu test buttons).
+     */
+    fun connectedProvidersForTesting(defaultGeminiKey: String = ""): List<AiProviderSettings> {
+        val list = mutableListOf<AiProviderSettings>()
+        val gemini = geminiSettings
+        val effGeminiKey = gemini.apiKey.trim().ifBlank { defaultGeminiKey.trim() }
+        if (effGeminiKey.isNotBlank() && gemini.enabled) {
+            list.add(gemini.copy(apiKey = effGeminiKey))
+        }
+        AiProviderType.entries
+            .filter { it != AiProviderType.GEMINI }
+            .sortedBy { it.fallbackPriority }
+            .map { provider(it) }
+            .filter { it.isActiveForRouting }
+            .forEach { list.add(it) }
+        return list
     }
 
     fun clearProviderKey(type: AiProviderType): AiRoutingConfig {
@@ -273,11 +294,28 @@ data class AiRoutingConfig(
 
     companion object {
         private val DEPRECATED_OPENROUTER_MODELS = setOf(
-            "google/gemini-2.0-flash-exp:free"
+            "google/gemini-2.0-flash-exp:free",
+            "meta-llama/llama-3.3-70b-instruct:free"
         )
 
+        private val DUPLICATE_FREE_SUFFIX = Regex("(:free)+$", RegexOption.IGNORE_CASE)
+
         fun isDeprecatedOpenRouterModel(model: String): Boolean =
-            model.trim().lowercase() in DEPRECATED_OPENROUTER_MODELS
+            sanitizeModelSlug(AiProviderType.OPENROUTER, model).lowercase() in DEPRECATED_OPENROUTER_MODELS
+
+        /**
+         * Trims whitespace and prevents duplicate OpenRouter `:free:free` suffixes
+         * without mutating any other provider's model slug.
+         */
+        fun sanitizeModelSlug(type: AiProviderType, rawModel: String): String {
+            val trimmed = rawModel.trim()
+            if (trimmed.isEmpty()) return ""
+            return if (type == AiProviderType.OPENROUTER) {
+                trimmed.replace(DUPLICATE_FREE_SUFFIX, ":free")
+            } else {
+                trimmed
+            }
+        }
 
         fun defaultProviders(): Map<AiProviderType, AiProviderSettings> =
             AiProviderType.entries.associateWith { type ->
@@ -303,7 +341,7 @@ data class AiRoutingConfig(
                     val obj = providersObj.optJSONObject(type.id) ?: return@forEach
                     val rawKey = obj.optString("apiKey", "").trim()
                     val decodedKey = if (rawKey.isBlank()) "" else if (decryptKeys) SecureKeyStore.decrypt(rawKey) else rawKey
-                    val rawModel = obj.optString("model", "").trim()
+                    val rawModel = sanitizeModelSlug(type, obj.optString("model", ""))
                     val model = when {
                         rawModel.isBlank() -> type.defaultModel
                         type == AiProviderType.OPENROUTER && isDeprecatedOpenRouterModel(rawModel) -> type.defaultModel
@@ -315,7 +353,7 @@ data class AiRoutingConfig(
                     val fbArr = obj.optJSONArray("fallbackModels")
                     if (fbArr != null) {
                         for (i in 0 until fbArr.length()) {
-                            val m = fbArr.optString(i, "").trim()
+                            val m = sanitizeModelSlug(type, fbArr.optString(i, ""))
                             if (m.isNotBlank() && !(type == AiProviderType.OPENROUTER && isDeprecatedOpenRouterModel(m))) {
                                 fallbacks.add(m)
                             }

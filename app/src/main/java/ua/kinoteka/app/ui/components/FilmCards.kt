@@ -1410,7 +1410,7 @@ fun TasteEvaluationDialog(
                 isLoading = false
             },
             onFailure = { err ->
-                error = err.message ?: "Не вдалося отримати аналіз Gemini"
+                error = err.message ?: "Не вдалося отримати аналіз"
                 isLoading = false
             }
         )
@@ -1457,7 +1457,7 @@ fun TasteEvaluationDialog(
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                             Text(
-                                text = "Gemini аналізує ваш смак…",
+                                text = "Аналізую ваш смак…",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

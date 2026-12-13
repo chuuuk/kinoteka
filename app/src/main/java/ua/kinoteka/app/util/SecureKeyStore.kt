@@ -127,49 +127,20 @@ object AiKeyValidator {
     fun validateProviderKey(provider: AiProviderType, raw: String): KeyValidationResult {
         val clean = raw.trim()
         if (clean.isEmpty()) {
-            return KeyValidationResult(false, "", "API-ключ не задано")
+            // Never surface a validation error for an empty input field
+            return KeyValidationResult(isValid = false, cleanValue = "", errorMessage = null)
         }
         if (clean.any { it.isWhitespace() || it.isISOControl() }) {
-            return KeyValidationResult(false, "", "Ключ містить пробіли або переноси рядків")
+            return KeyValidationResult(
+                isValid = false,
+                cleanValue = "",
+                errorMessage = "API-ключ не може містити пробілів або переносів рядків"
+            )
         }
-        val lower = clean.lowercase()
-        if (PLACEHOLDER_PATTERNS.any { lower.contains(it) }) {
-            return KeyValidationResult(false, "", "Ключ схожий на шаблон-заглушку")
+        if (clean.contains("••••")) {
+            return KeyValidationResult(isValid = false, cleanValue = "", errorMessage = null)
         }
-        if (clean.length < 12) {
-            return KeyValidationResult(false, "", "Ключ занадто короткий (мін. 12 символів)")
-        }
-        when (provider) {
-            AiProviderType.GEMINI -> {
-                if (!clean.startsWith("AIza") || clean.length < 30) {
-                    return KeyValidationResult(false, "", "Ключ Gemini зазвичай починається з «AIza» (від 30 символів)")
-                }
-            }
-            AiProviderType.GROQ -> {
-                if (!clean.startsWith("gsk_") || clean.length < 24) {
-                    return KeyValidationResult(false, "", "Ключ Groq має починатися з «gsk_»")
-                }
-            }
-            AiProviderType.OPENROUTER -> {
-                if (!clean.startsWith("sk-or-") || clean.length < 24) {
-                    return KeyValidationResult(false, "", "Ключ OpenRouter має починатися з «sk-or-»")
-                }
-            }
-            AiProviderType.ANTHROPIC -> {
-                if (!clean.startsWith("sk-ant-") || clean.length < 24) {
-                    return KeyValidationResult(false, "", "Ключ Anthropic має починатися з «sk-ant-»")
-                }
-            }
-            AiProviderType.OPENAI -> {
-                if (!clean.startsWith("sk-") || clean.length < 20) {
-                    return KeyValidationResult(false, "", "Ключ OpenAI має починатися з «sk-»")
-                }
-            }
-            AiProviderType.MISTRAL, AiProviderType.CUSTOM -> {
-                // Mistral / custom OpenAI-compatible tokens have varied formats; length + charset already checked
-            }
-        }
-        return KeyValidationResult(true, clean)
+        return KeyValidationResult(isValid = true, cleanValue = clean)
     }
 
     fun validateBaseUrl(raw: String): KeyValidationResult {

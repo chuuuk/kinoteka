@@ -57,6 +57,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -78,6 +79,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ua.kinoteka.app.BuildConfig
 import ua.kinoteka.app.data.local.FilmEntity
+import ua.kinoteka.app.data.model.AiProviderSettings
+import ua.kinoteka.app.data.model.AiProviderType
 import ua.kinoteka.app.data.remote.SharedSyncStats
 import ua.kinoteka.app.data.remote.StreamingSearchResult
 import ua.kinoteka.app.ui.components.KinotekaSnackbarHost
@@ -91,8 +94,9 @@ import ua.kinoteka.app.util.TestNotificationType
 fun EngineeringScreen(
     libraryFilms: List<FilmEntity> = emptyList(),
     sharedSyncStats: SharedSyncStats = SharedSyncStats(),
+    connectedAiProviders: List<AiProviderSettings> = emptyList(),
     onBack: () -> Unit,
-    onTestGemini: suspend () -> Result<String>,
+    onTestAiProvider: suspend (AiProviderSettings) -> Result<String>,
     onSearchStreaming: suspend (titleUk: String, originalTitle: String?, year: Int?) -> List<StreamingSearchResult>,
     onForceSyncSharedLists: suspend () -> Result<String> = { Result.success("") }
 ) {
@@ -107,9 +111,9 @@ fun EngineeringScreen(
     var diagnosticsExpanded by remember { mutableStateOf(false) }
     var logsExpanded by remember { mutableStateOf(false) }
 
-    // Gemini diagnostic state
-    var isTestingGemini by remember { mutableStateOf(false) }
-    var geminiTestStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    // Dynamic per-provider AI test states
+    val testingProviders = remember { mutableStateMapOf<AiProviderType, Boolean>() }
+    val providerTestStatuses = remember { mutableStateMapOf<AiProviderType, Pair<Boolean, String>>() }
 
     // Shared lists force-sync diagnostic state
     var isSyncingSharedLists by remember { mutableStateOf(false) }
@@ -183,7 +187,14 @@ fun EngineeringScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "v1.3.8\n" +
+                    text = "v1.3.9\n" +
+                        "• Уніфікована динамічна валідація ключів і моделей для всіх ШІ-провайдерів: прибрано жорсткі клієнтські перевірки префіксів/довжини ключів (AIza, sk-, gsk_ тощо), порожнє поле ключа ніколи не показує помилку, перевіряється саме введений slug у «Основна модель» живим HTTP-запитом із точним статусом (200 із назвою моделі та мс, 429 квота, 401/403 ключ, 404 модель), а збереження в app_config/shared_keys відбувається лише після успішної перевірки або фактичної зміни конфігу.\n" +
+                        "• Очищено OpenRouter slug: усунено дублювання суфікса :free:free, прибрано застарілу модель meta-llama/llama-3.3-70b-instruct:free (резерв — meta/muse-ember-1.1:free, основна — openrouter/free).\n" +
+                        "• Провайдер-нейтральний інтерфейс користувача: прибрано згадки конкретних ШІ-провайдерів («Gemini») з усіх користувацьких заголовків, шторки «Рекомендації», індикаторів прогресу, підказок та діалогів зі збереженням точних provider/model у логах та Інженерному меню.\n" +
+                        "• «Експорт файлу швидкого входу» перетворено на повноцінний повноекранний маршрут із верхньою панеллю «Назад», прокручуваним контентом і закріпленою нижньою панеллю дій із navigationBarsPadding() та imePadding() без обрізання кнопок.\n" +
+                        "• В Інженерному меню статичний «Тест Gemini» замінено на динамічні кнопки тестування виключно підключених та активних ШІ-провайдерів із назвою моделі.\n" +
+                        "• Стабільність Firebase, TMDB і фонових нагадувань: усі операції запису/синхронізації Firebase переведено на lifecycle-безпечний repoScope (без скасування «The coroutine scope left the composition»), оптимізовано /tv/{id}/season/0 (1 запит на відкриття серіалу, HTTP 404 логується як INFO замість ERROR) та дедупліковано планування нагадувань про релізи.\n\n" +
+                        "v1.3.8\n" +
                         "• Оновлено картку «Спеціальні епізоди» для серіалів: прибрано технічний підпис «Сезон 0» на користь чистого формату «Спецвипуск #N • Рік • Тривалість» (та «Special #N • Year • Runtime» для EN), виправлено узагальнені назви («Серія 1», «Серія 4») через підстановку реальних назв епізодів із TMDB та додано пакетну ШІ-локалізацію й генерацію стислих описів (1–2 речення) за один запит на серіал при першому розгортанні з локальним і хмарним кешуванням (tv_specials_cache) та збереженням TMDB fallback.\n" +
                         "• Виправлено каскад і перевірку моделей OpenRouter: видалено застарілу модель google/gemini-2.0-flash-exp:free (що спричиняла HTTP 404), оновлено безкоштовну модель за замовчуванням на openrouter/free (резерв — meta-llama/llama-3.3-70b-instruct:free), а кнопка «Перевірити та зберегти» тепер тестує саме введену модель у полі «Основна модель».\n" +
                         "• Виправлено верстку діалогу «Експорт файлу швидкого входу»: основна кнопка дії («Експорт .json» / «Створити .json») гарантовано залишається в один рядок без перенесення тексту.\n\n" +
@@ -599,97 +610,137 @@ fun EngineeringScreen(
                 )
 
                 Text(
-                    text = "Тест Gemini",
+                    text = "Тест підключених ШІ-моделей",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Перевіряє підключення до Gemini API, активну модель та час відповіді.",
+                    text = "Перевіряє підключення, HTTP-статус і затримку для кожного активного ШІ-провайдера.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                OutlinedButton(
-                    onClick = {
-                        if (isTestingGemini) return@OutlinedButton
-                        isTestingGemini = true
-                        scope.launch {
-                            val res = onTestGemini()
-                            isTestingGemini = false
-                            res.fold(
-                                onSuccess = { summary ->
-                                    val msg = "Gemini OK: $summary"
-                                    geminiTestStatus = true to msg
-                                    snackbarHostState.showSnackbar(msg)
-                                },
-                                onFailure = { err ->
-                                    val msg = err.message ?: "Помилка тесту Gemini"
-                                    geminiTestStatus = false to msg
-                                    snackbarHostState.showSnackbar(msg)
-                                }
-                            )
-                        }
-                    },
-                    enabled = !isTestingGemini,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (isTestingGemini) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Тестування Gemini...")
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Bolt,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Тест Gemini",
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-                geminiTestStatus?.let { (ok, statusText) ->
+                if (connectedAiProviders.isEmpty()) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = if (ok) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                        } else {
-                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
-                        },
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (ok) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-                            } else {
-                                MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-                            }
-                        ),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = FontFamily.Monospace
-                            ),
-                            color = if (ok) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            },
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            text = "Немає підключених ШІ-провайдерів. Налаштуйте ключ і модель у Налаштування → Джерела.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                         )
+                    }
+                } else {
+                    connectedAiProviders.forEach { providerSettings ->
+                        val providerType = providerSettings.type
+                        val isTesting = testingProviders[providerType] == true
+                        val statusPair = providerTestStatuses[providerType]
+
+                        OutlinedButton(
+                            onClick = {
+                                if (isTesting) return@OutlinedButton
+                                testingProviders[providerType] = true
+                                scope.launch {
+                                    val res = onTestAiProvider(providerSettings)
+                                    testingProviders[providerType] = false
+                                    res.fold(
+                                        onSuccess = { summary ->
+                                            val msg = "${providerType.labelUk} OK: $summary"
+                                            providerTestStatuses[providerType] = true to msg
+                                            snackbarHostState.showSnackbar(msg)
+                                        },
+                                        onFailure = { err ->
+                                            val msg = err.message ?: "Помилка тесту ${providerType.labelUk}"
+                                            providerTestStatuses[providerType] = false to msg
+                                            snackbarHostState.showSnackbar(msg)
+                                        }
+                                    )
+                                }
+                            },
+                            enabled = !isTesting,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (isTesting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Тестування ${providerType.labelUk}...",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Bolt,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.Start
+                                ) {
+                                    Text(
+                                        text = providerType.labelUk,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = providerSettings.effectiveModel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        statusPair?.let { (ok, statusText) ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (ok) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                } else {
+                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                                },
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (ok) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                                    } else {
+                                        MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                                    }
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = statusText,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = FontFamily.Monospace
+                                    ),
+                                    color = if (ok) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    },
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
                     }
                 }
 

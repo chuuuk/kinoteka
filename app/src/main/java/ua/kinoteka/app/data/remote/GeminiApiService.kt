@@ -112,9 +112,9 @@ class GeminiApiService(
         ).isNotEmpty()
         require(hasProvider) {
             if (requireVision) {
-                "Немає налаштованого ШІ-провайдера з підтримкою зображень. Додайте ключ Gemini / OpenRouter / OpenAI в Налаштування → Джерела."
+                "Немає налаштованого ШІ-провайдера з підтримкою зображень. Адміністратор може додати ключ у Налаштуваннях → Джерела."
             } else {
-                "API-ключ ШІ не задано. Додайте його в Налаштування → Джерела."
+                "API-ключ ШІ не задано. Адміністратор може додати його в Налаштуваннях → Джерела."
             }
         }
     }
@@ -539,7 +539,7 @@ class GeminiApiService(
 
             val translated = extractCandidateText(callResult.body)
             PromptInjectionGuard.checkRawModelBlocked(translated, "translate_overview")
-            require(translated.isNotBlank()) { "Порожня відповідь перекладу від Gemini" }
+            require(translated.isNotBlank()) { "Порожня відповідь перекладу" }
             AppLogger.info(
                 LogSource.GEMINI,
                 "Опис перекладено українською (${callResult.model}, HTTP ${callResult.code}, ${callResult.durationMs} мс)"
@@ -637,7 +637,7 @@ class GeminiApiService(
             val cleanKey = apiKey.trim()
             requireAiAvailable(cleanKey, requireVision = false)
             val safePrompt = PromptInjectionGuard.sanitizeUserQuery(userPrompt)
-            require(safePrompt.isNotBlank()) { "Введіть запит для помічника Gemini" }
+            require(safePrompt.isNotBlank()) { "Введіть запит для ШІ-помічника" }
 
             val safeListName = targetListName?.takeIf { it.isNotBlank() }
                 ?.let { PromptInjectionGuard.sanitizeExternalMetadata(it, maxLength = 80) }
@@ -779,7 +779,7 @@ class GeminiApiService(
             }
             if (jsonObj == null) {
                 PromptInjectionGuard.logInvalidOutput("auto_sort", "Очікувався JSON-об'єкт")
-                throw IllegalStateException("Некоректна відповідь Gemini під час автосортування")
+                throw IllegalStateException("Некоректна відповідь під час автосортування")
             }
             PromptInjectionGuard.checkModelBlockedResponse(jsonObj, "auto_sort")
 
@@ -941,7 +941,7 @@ class GeminiApiService(
                 "Рекомендації (unified) за $totalMs мс (${callResult.model}): бібліотека=${parsed.fromLibrary.size}, IMDb=${parsed.fromImdb.size}"
             )
             require(parsed.fromLibrary.isNotEmpty() || parsed.fromImdb.isNotEmpty()) {
-                "Gemini не повернув рекомендацій за цим запитом. Спробуйте переформулювати."
+                "Не вдалося підібрати рекомендації за цим запитом. Спробуйте переформулювати."
             }
             parsed
         }.onFailure { err ->
@@ -1007,7 +1007,7 @@ class GeminiApiService(
 
             if (jsonArr == null) {
                 PromptInjectionGuard.logInvalidOutput("plot_search", "Очікувався JSON-масив збігів")
-                throw IllegalStateException("Некоректна відповідь Gemini під час пошуку за сюжетом")
+                throw IllegalStateException("Некоректна відповідь під час пошуку за сюжетом")
             }
 
             val results = mutableListOf<PlotSearchMatch>()

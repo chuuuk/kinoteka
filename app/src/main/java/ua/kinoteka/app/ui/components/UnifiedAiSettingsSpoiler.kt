@@ -275,14 +275,23 @@ fun UnifiedAiSettingsSpoiler(
                                 )
                                 onSaveAiConfig(next, false)
                             },
-                            onConnectAndTest = { draftKey, draftModel, draftBaseUrl ->
+                            onConnectAndTest = { draftKey, draftModel, draftBaseUrl, onSavedSuccess ->
                                 val trimmedKey = draftKey.trim()
-                                val keyToUse = trimmedKey.ifBlank { settings.apiKey }
+                                val keyToUse = trimmedKey.ifBlank { settings.apiKey.trim() }
+                                if (keyToUse.isBlank()) {
+                                    // Never show a validation error when key input is empty
+                                    return@AiProviderEditorRow
+                                }
                                 val keyCheck = AiKeyValidator.validateProviderKey(type, keyToUse)
                                 if (!keyCheck.isValid) {
-                                    testStates[type] = AiProviderTestState.Failure(
-                                        keyCheck.errorMessage ?: "Некоректний формат API-ключа"
-                                    )
+                                    keyCheck.errorMessage?.let { errMsg ->
+                                        testStates[type] = AiProviderTestState.Failure(errMsg)
+                                    }
+                                    return@AiProviderEditorRow
+                                }
+                                val cleanModel = AiRoutingConfig.sanitizeModelSlug(type, draftModel)
+                                if (cleanModel.isBlank()) {
+                                    testStates[type] = AiProviderTestState.Failure("Вкажіть назву моделі у полі «Основна модель»")
                                     return@AiProviderEditorRow
                                 }
                                 if (type == AiProviderType.CUSTOM) {
@@ -293,28 +302,28 @@ fun UnifiedAiSettingsSpoiler(
                                         )
                                         return@AiProviderEditorRow
                                     }
-                                    if (draftModel.trim().isBlank()) {
-                                        testStates[type] = AiProviderTestState.Failure("Вкажіть назву моделі")
-                                        return@AiProviderEditorRow
-                                    }
                                 }
 
-                                val updatedProvider = settings.copy(
+                                val candidateProvider = settings.copy(
                                     enabled = true,
                                     apiKey = keyCheck.cleanValue,
-                                    model = draftModel.trim().ifBlank { type.defaultModel },
+                                    model = cleanModel,
                                     baseUrl = draftBaseUrl.trim().trimEnd('/').ifBlank { type.defaultBaseUrl }
                                 )
-                                val updatedConfig = aiConfig.withUpdatedProvider(updatedProvider)
-                                onSaveAiConfig(updatedConfig, false)
 
+                                // Live HTTP verification FIRST; save key + exact model slug to app_config/shared_keys upon success
                                 scope.launch {
                                     testStates[type] = AiProviderTestState.Testing
-                                    val res = onTestProvider(updatedProvider)
-                                    testStates[type] = res.fold(
-                                        onSuccess = { details -> AiProviderTestState.Success(details) },
+                                    val res = onTestProvider(candidateProvider)
+                                    res.fold(
+                                        onSuccess = { details ->
+                                            val updatedConfig = aiConfig.withUpdatedProvider(candidateProvider)
+                                            onSaveAiConfig(updatedConfig, false)
+                                            onSavedSuccess(cleanModel)
+                                            testStates[type] = AiProviderTestState.Success(details)
+                                        },
                                         onFailure = { err ->
-                                            AiProviderTestState.Failure(
+                                            testStates[type] = AiProviderTestState.Failure(
                                                 err.message ?: "Не вдалося підключитися до ${type.labelUk}"
                                             )
                                         }
@@ -369,7 +378,7 @@ private fun AiProviderEditorRow(
     testState: AiProviderTestState,
     onToggleExpand: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
-    onConnectAndTest: (draftKey: String, draftModel: String, draftBaseUrl: String) -> Unit,
+    onConnectAndTest: (draftKey: String, draftModel: String, draftBaseUrl: String, onSavedSuccess: (String) -> Unit) -> Unit,
     onClearKey: () -> Unit
 ) {
     val type = settings.type
@@ -380,6 +389,15 @@ private fun AiProviderEditorRow(
 
     val hasSavedKey = settings.apiKey.isNotBlank()
     val maskedSaved = remember(settings.apiKey) { SecureKeyStore.maskKey(settings.apiKey) }
+    val trimmedKeyDraft = keyDraft.trim()
+    val hasValidKeyReady = (trimmedKeyDraft.isNotBlank() && !trimmedKeyDraft.any { it.isWhitespace() || it.isISOControl() }) ||
+        (trimmedKeyDraft.isEmpty() && hasSavedKey)
+    val hasPrimaryModel = modelDraft.trim().isNotBlank()
+    val hasCustomUrlReady = type != AiProviderType.CUSTOM || baseUrlDraft.trim().isNotBlank()
+    val canConnectOrVerify = testState !is AiProviderTestState.Testing &&
+        hasValidKeyReady &&
+        hasPrimaryModel &&
+        hasCustomUrlReady
     val shape = RoundedCornerShape(12.dp)
 
     Surface(
@@ -530,11 +548,12 @@ private fun AiProviderEditorRow(
                     ) {
                         Button(
                             onClick = {
-                                onConnectAndTest(keyDraft, modelDraft, baseUrlDraft)
-                                keyDraft = ""
+                                onConnectAndTest(keyDraft, modelDraft, baseUrlDraft) { sanitizedModel ->
+                                    keyDraft = ""
+                                    modelDraft = sanitizedModel
+                                }
                             },
-                            enabled = testState !is AiProviderTestState.Testing &&
-                                (keyDraft.trim().isNotBlank() || hasSavedKey),
+                            enabled = canConnectOrVerify,
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .weight(1f)

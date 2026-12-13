@@ -67,6 +67,7 @@ import ua.kinoteka.app.ui.screens.EngineeringScreen
 import ua.kinoteka.app.ui.screens.FilmDetailPagerScreen
 import ua.kinoteka.app.ui.screens.GenreScreen
 import ua.kinoteka.app.ui.screens.MainLibraryScreen
+import ua.kinoteka.app.ui.screens.QuickSignInExportScreen
 import ua.kinoteka.app.ui.screens.SettingsScreen
 import ua.kinoteka.app.ui.screens.TmdbSearchScreen
 import ua.kinoteka.app.ui.theme.KinotekaTheme
@@ -217,9 +218,13 @@ private object Routes {
     const val BULK_IMPORT = "bulk_import"
     const val SETTINGS = "settings"
     const val ENGINEERING = "engineering"
+    const val QUICK_SIGN_IN_EXPORT = "quick_signin_export?uid={uid}"
 
     fun detail(source: String, index: Int): String = "detail/$source/$index"
     fun genre(name: String): String = "genre/${URLEncoder.encode(name, "UTF-8")}"
+    fun quickSignInExport(uid: String? = null): String =
+        if (uid.isNullOrBlank()) "quick_signin_export"
+        else "quick_signin_export?uid=${URLEncoder.encode(uid, "UTF-8")}"
 }
 
 @Composable
@@ -605,18 +610,47 @@ private fun KinotekaNavHost(
                     viewModel = viewModel,
                     onBack = { navController.popBackStack() },
                     onOpenBulkImport = { navController.navigate(Routes.BULK_IMPORT) },
-                    onOpenEngineering = { navController.navigate(Routes.ENGINEERING) }
+                    onOpenEngineering = { navController.navigate(Routes.ENGINEERING) },
+                    onOpenQuickSignInExport = { preselectedUid ->
+                        navController.navigate(Routes.quickSignInExport(preselectedUid))
+                    }
+                )
+            }
+
+            composable(
+                route = Routes.QUICK_SIGN_IN_EXPORT,
+                arguments = listOf(
+                    navArgument("uid") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    }
+                )
+            ) { entry ->
+                val rawUid = entry.arguments?.getString("uid")
+                val decodedUid = rawUid?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
+                QuickSignInExportScreen(
+                    viewModel = viewModel,
+                    preselectedUserUid = decodedUid,
+                    onBack = { navController.popBackStack() }
                 )
             }
 
             composable(Routes.ENGINEERING) {
                 val libraryFilms by viewModel.allFilms.collectAsState()
                 val sharedSyncStats by viewModel.sharedSyncStats.collectAsState()
+                val savedPrefs by viewModel.savedPreferences.collectAsState()
+                val connectedAiProviders = remember(savedPrefs) {
+                    savedPrefs.aiRoutingConfig.connectedProvidersForTesting(
+                        defaultGeminiKey = savedPrefs.geminiApiKeyOverride.ifBlank { BuildConfig.DEFAULT_GEMINI_API_KEY }
+                    )
+                }
                 EngineeringScreen(
                     libraryFilms = libraryFilms,
                     sharedSyncStats = sharedSyncStats,
+                    connectedAiProviders = connectedAiProviders,
                     onBack = { navController.popBackStack() },
-                    onTestGemini = { viewModel.testGeminiConnection() },
+                    onTestAiProvider = { settings -> viewModel.testAiProvider(settings) },
                     onSearchStreaming = { titleUk, originalTitle, year ->
                         viewModel.searchStreamingLinks(titleUk, originalTitle, year)
                     },

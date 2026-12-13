@@ -157,7 +157,6 @@ import ua.kinoteka.app.ui.components.AdminUserManagementSheet
 import ua.kinoteka.app.ui.components.CustomFirebaseDialog
 import ua.kinoteka.app.ui.components.KinotekaDynamicLogo
 import ua.kinoteka.app.ui.components.KinotekaSnackbarHost
-import ua.kinoteka.app.ui.components.QuickSignInExportDialog
 import ua.kinoteka.app.ui.components.TabDeleteConfirmDialog
 import ua.kinoteka.app.ui.components.UnifiedAiSettingsSpoiler
 import ua.kinoteka.app.ui.components.UniversalConfigDialog
@@ -196,7 +195,8 @@ fun SettingsScreen(
     viewModel: MainViewModel,
     onBack: () -> Unit,
     onOpenBulkImport: () -> Unit,
-    onOpenEngineering: () -> Unit
+    onOpenEngineering: () -> Unit,
+    onOpenQuickSignInExport: (preselectedUid: String?) -> Unit = {}
 ) {
     val savedPrefs by viewModel.savedPreferences.collectAsState()
     val prefs by viewModel.preferences.collectAsState() // Live preview state
@@ -266,8 +266,6 @@ fun SettingsScreen(
     var aboutExpanded by remember { mutableStateOf(false) }
 
     var showAccountModal by remember { mutableStateOf(false) }
-    var showQuickExportDialog by remember { mutableStateOf(false) }
-    var quickExportPreselectedUser by remember { mutableStateOf<AppUser?>(null) }
 
     var editingDndTimeTarget by remember { mutableStateOf<String?>(null) } // "start" or "end"
     var isBackupBusy by remember { mutableStateOf(false) }
@@ -715,12 +713,9 @@ fun SettingsScreen(
                         }
                     }
 
-                    // Prominent lightweight Quick Sign-In Bundle Export button (Firebase + credentials only)
+                    // Prominent lightweight Quick Sign-In Bundle Export button (opens full-screen destination)
                     Button(
-                        onClick = {
-                            quickExportPreselectedUser = null
-                            showQuickExportDialog = true
-                        },
+                        onClick = { onOpenQuickSignInExport(null) },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1706,8 +1701,7 @@ fun SettingsScreen(
             },
             onExportQuickSignInForUser = { user ->
                 showAdminUsersSheet = false
-                quickExportPreselectedUser = user
-                showQuickExportDialog = true
+                onOpenQuickSignInExport(user.uid)
             },
             onNotify = { msg ->
                 scope.launch { snackbarHostState.showSnackbar(msg) }
@@ -1947,26 +1941,6 @@ fun SettingsScreen(
                 viewModel.signOut()
                 Toast.makeText(context, "Ви вийшли з акаунту", Toast.LENGTH_SHORT).show()
                 onBack()
-            }
-        )
-    }
-
-    if (showQuickExportDialog && isCurrentUserAdmin) {
-        QuickSignInExportDialog(
-            currentAdminEmail = auth.email.orEmpty(),
-            currentAdminDisplayName = savedPrefs.displayName,
-            managedUsers = adminManagedUsers,
-            activeFirebaseConfig = viewModel.getActiveFirebaseConfig(),
-            preselectedUser = quickExportPreselectedUser,
-            onDismiss = {
-                showQuickExportDialog = false
-                quickExportPreselectedUser = null
-            },
-            onProvisionNewUser = { email, pass, name ->
-                viewModel.adminProvisionNewUser(email, pass, name)
-            },
-            onNotify = { msg ->
-                scope.launch { snackbarHostState.showSnackbar(msg) }
             }
         )
     }
@@ -2257,7 +2231,7 @@ private fun AppDescriptionBottomSheet(
             )
 
             Text(
-                text = "Шукайте стрічки в IMDb прямо з головного екрана, діліться скриншотами чи посиланнями для швидкого розпізнавання, а також користуйтеся ШІ-помічником Gemini для наповнення та автосортування списків.",
+                text = "Шукайте стрічки в IMDb прямо з головного екрана, діліться скриншотами чи посиланнями для швидкого розпізнавання, а також користуйтеся ШІ-помічником для рекомендацій, наповнення та автосортування списків.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

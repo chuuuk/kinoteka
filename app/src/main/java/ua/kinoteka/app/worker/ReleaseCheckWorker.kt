@@ -316,7 +316,14 @@ class ReleaseCheckWorker(
             )
         }
 
+        @Volatile
+        private var lastScheduledReleaseDateIso: String? = null
+
         fun scheduleNextReleaseAlarm(context: Context, targetDate: LocalDate) {
+            val targetIso = targetDate.toString()
+            if (lastScheduledReleaseDateIso == targetIso) {
+                return
+            }
             val zone = ZoneId.systemDefault()
             val triggerMillis = targetDate.atTime(10, 0).atZone(zone).toInstant().toEpochMilli()
             val now = System.currentTimeMillis()
@@ -329,15 +336,18 @@ class ReleaseCheckWorker(
                 } else {
                     alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTrigger, pi)
                 }
+                lastScheduledReleaseDateIso = targetIso
                 AppLogger.info(LogSource.APP, "Заплановано нагадування про реліз на $targetDate о 10:00")
             } catch (_: SecurityException) {
                 runCatching {
                     alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTrigger, pi)
+                    lastScheduledReleaseDateIso = targetIso
                 }
             }
         }
 
         fun cancelNextReleaseAlarm(context: Context) {
+            lastScheduledReleaseDateIso = null
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             runCatching { alarmManager.cancel(buildAlarmPendingIntent(context)) }
         }

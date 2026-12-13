@@ -289,6 +289,7 @@ fun FilmDetailPagerScreen(
                 film = film,
                 resolvedAuthorName = resolvedAuthorName,
                 currentPagerPage = pagerState.currentPage,
+                isActivePage = page == pagerState.currentPage,
                 isInLibrary = isInLibrary,
                 isSharedFilm = isSharedFilm,
                 isInExplicitSharedList = isInExplicitSharedList,
@@ -433,6 +434,7 @@ private fun FilmDetailPage(
     film: FilmEntity,
     resolvedAuthorName: String,
     currentPagerPage: Int,
+    isActivePage: Boolean,
     isInLibrary: Boolean,
     isSharedFilm: Boolean,
     isInExplicitSharedList: Boolean,
@@ -512,15 +514,15 @@ private fun FilmDetailPage(
         }
     }
 
-    // Pre-check Season 0 specials for TV shows so the spoiler stays completely hidden when empty
-    LaunchedEffect(film.id, showSpecialEpisodes) {
-        if (showSpecialEpisodes && film.mediaType.equals("tv", ignoreCase = true) && film.tmdbId > 0) {
-            specialEpisodes = runCatching { onLoadSpecialEpisodes() }.getOrDefault(emptyList())
-            specialsLoaded = true
-        } else {
+    // Pre-check Season 0 specials strictly once when this TV show page becomes active
+    LaunchedEffect(film.id, showSpecialEpisodes, isActivePage) {
+        if (!showSpecialEpisodes || !film.mediaType.equals("tv", ignoreCase = true) || film.tmdbId <= 0) {
             specialEpisodes = emptyList()
             specialsLoaded = false
             specialsEnriched = false
+        } else if (isActivePage && !specialsLoaded) {
+            specialEpisodes = runCatching { onLoadSpecialEpisodes() }.getOrDefault(emptyList())
+            specialsLoaded = true
         }
     }
 

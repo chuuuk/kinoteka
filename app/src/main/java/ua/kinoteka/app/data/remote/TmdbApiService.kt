@@ -32,7 +32,14 @@ class TmdbApiService(private val client: OkHttpClient) {
         private const val IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
     }
 
-    private fun executeGet(path: String, params: Map<String, String>, apiKey: String): JSONObject {
+    private class TmdbHttpException(val statusCode: Int, message: String) : IllegalStateException(message)
+
+    private fun executeGet(
+        path: String,
+        params: Map<String, String>,
+        apiKey: String,
+        suppress404ErrorLog: Boolean = false
+    ): JSONObject {
         require(apiKey.isNotBlank()) {
             "TMDB API-ключ не задано. Вкажіть його у Налаштуваннях -> API-ключі."
         }
@@ -54,9 +61,12 @@ class TmdbApiService(private val client: OkHttpClient) {
         client.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                AppLogger.error(LogSource.TMDB, "HTTP ${response.code} на $path")
-                throw IllegalStateException(
-                    when (response.code) {
+                if (!(suppress404ErrorLog && response.code == 404)) {
+                    AppLogger.error(LogSource.TMDB, "HTTP ${response.code} на $path")
+                }
+                throw TmdbHttpException(
+                    statusCode = response.code,
+                    message = when (response.code) {
                         401 -> "Невірний TMDB API-ключ (401)"
                         429 -> "Перевищено ліміт запитів TMDB (429)"
                         else -> "Помилка TMDB (HTTP ${response.code})"
@@ -1123,21 +1133,45 @@ class TmdbApiService(private val client: OkHttpClient) {
     ): List<ua.kinoteka.app.data.model.SpecialEpisodeItem> = withContext(Dispatchers.IO) {
         if (tmdbId <= 0 || apiKey.isBlank()) return@withContext emptyList()
         val path = "/tv/$tmdbId/season/0"
-        val (ukJson, enJson) = coroutineScope {
-            val ukDef = async {
-                runCatching { executeGet(path, mapOf("language" to "uk-UA"), apiKey) }.getOrNull()
-            }
-            val enDef = async {
-                runCatching { executeGet(path, mapOf("language" to "en-US"), apiKey) }.getOrNull()
-            }
-            ukDef.await() to enDef.await()
-        }
 
-        val ukArr = ukJson?.optJSONArray("episodes")
-        val enArr = enJson?.optJSONArray("episodes")
-        if ((ukArr == null || ukArr.length() == 0) && (enArr == null || enArr.length() == 0)) {
+        // Fetch uk-UA first with 404 treated as normal INFO (most shows have no Season 0 specials)
+        val ukJson = try {
+            executeGet(path, mapOf("language" to "uk-UA"), apiKey, suppress404ErrorLog = true)
+        } catch (e: TmdbHttpException) {
+            if (e.statusCode == 404) {
+                AppLogger.info(LogSource.TMDB, "Серіал #$tmdbId не має спеціальних епізодів (HTTP 404)")
+                return@withContext emptyList()
+            }
+            return@withContext emptyList()
+        } catch (_: Throwable) {
             return@withContext emptyList()
         }
+
+        val ukArr = ukJson.optJSONArray("episodes")
+        if (ukArr == null || ukArr.length() == 0) {
+            AppLogger.info(LogSource.TMDB, "Серіал #$tmdbId не має спеціальних епізодів (0 записів)")
+            return@withContext emptyList()
+        }
+
+        // Only issue a secondary en-US call if at least one episode has a generic/invalid title or missing UK overview
+        var needsEnglishFallback = false
+        for (i in 0 until ukArr.length()) {
+            val obj = ukArr.optJSONObject(i) ?: continue
+            val t = obj.optString("name", "").trim()
+            val ov = obj.optString("overview", "").trim()
+            if (t.isBlank() || isGenericEpisodeTitle(t) || !TitleLocalizationHelper.isValidDisplayTitle(t) || !Formatters.hasUkrainianOverview(ov)) {
+                needsEnglishFallback = true
+                break
+            }
+        }
+        val enJson = if (needsEnglishFallback) {
+            runCatching {
+                executeGet(path, mapOf("language" to "en-US"), apiKey, suppress404ErrorLog = true)
+            }.getOrNull()
+        } else {
+            null
+        }
+        val enArr = enJson?.optJSONArray("episodes")
 
         val enByEp = linkedMapOf<Int, JSONObject>()
         if (enArr != null) {

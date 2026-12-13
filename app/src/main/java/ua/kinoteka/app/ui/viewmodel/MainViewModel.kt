@@ -2045,7 +2045,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         viewModelScope.launch {
             _geminiAssistantState.value = GeminiAssistantUiState(
                 isLoading = true,
-                progressText = "Запит до Gemini..."
+                progressText = "Підбір стрічок..."
             )
             val res = repository.fillListWithGemini(
                 userPrompt = userPrompt,
@@ -2070,7 +2070,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                 onFailure = { err ->
                     _geminiAssistantState.value = GeminiAssistantUiState(
                         isLoading = false,
-                        error = err.message ?: "Помилка запиту Gemini"
+                        error = err.message ?: "Помилка обробки запиту"
                     )
                 }
             )
@@ -2104,7 +2104,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
 
             _geminiAssistantState.value = GeminiAssistantUiState(
                 isLoading = true,
-                progressText = "Gemini аналізує ${films.size} стрічок..."
+                progressText = "Аналізую ${films.size} стрічок..."
             )
             val res = repository.suggestAutoSortWithGemini(tabNames, films)
             res.fold(
@@ -2112,7 +2112,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                     if (mapping.isEmpty()) {
                         _geminiAssistantState.value = GeminiAssistantUiState(
                             isLoading = false,
-                            error = "Gemini не знайшов нових відповідностей для наявних списків."
+                            error = "Не знайдено нових відповідностей для наявних списків."
                         )
                     } else {
                         _geminiAssistantState.value = GeminiAssistantUiState(
@@ -2124,7 +2124,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                 onFailure = { err ->
                     _geminiAssistantState.value = GeminiAssistantUiState(
                         isLoading = false,
-                        error = err.message ?: "Помилка автосортування Gemini"
+                        error = err.message ?: "Помилка автосортування"
                     )
                 }
             )
@@ -2142,7 +2142,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         }
     }
 
-    // --- Unified Gemini AI Recommendations ---
+    // --- Unified AI Recommendations ---
 
     fun resetRecommendationsState() {
         _recommendationsState.value = GeminiRecommendationsUiState()
@@ -2179,7 +2179,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                     _recommendationsState.update {
                         it.copy(
                             isLoading = false,
-                            error = err.message ?: "Помилка отримання рекомендацій Gemini"
+                            error = err.message ?: "Помилка отримання рекомендацій"
                         )
                     }
                 }

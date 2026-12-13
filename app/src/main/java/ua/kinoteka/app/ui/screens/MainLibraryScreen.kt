@@ -1102,7 +1102,7 @@ fun MainLibraryScreen(
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Rounded.AutoAwesome,
-                                                        contentDescription = "Рекомендації Gemini",
+                                                        contentDescription = "Рекомендації",
                                                         tint = MaterialTheme.colorScheme.primary,
                                                         modifier = Modifier.size(19.dp)
                                                     )
@@ -2834,14 +2834,14 @@ fun MainLibraryScreen(
             tonalElevation = 0.dp,
             title = {
                 Text(
-                    text = "Потрібен API-ключ Gemini",
+                    text = "Потрібно налаштувати ШІ",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
             },
             text = {
                 Text(
-                    text = "Щоб користуватись функціями «Наповнити», «Автосортування» та «Рекомендації», додайте ключ Gemini у Налаштуваннях -> API-ключі.",
+                    text = "Щоб користуватись функціями «Наповнити», «Автосортування» та «Рекомендації», адміністратор має підключити ШІ-провайдер у Налаштуваннях.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -146,7 +146,7 @@ fun GeminiAssistantBottomSheet(
                     modifier = Modifier.size(22.dp)
                 )
                 Text(
-                    text = "Помічник Gemini",
+                    text = "ШІ-помічник",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -258,7 +258,7 @@ fun GeminiAssistantBottomSheet(
             } else {
                 // Mode 2: Auto-sort across custom/shared tabs
                 Text(
-                    text = "Gemini проаналізує вашу бібліотеку (${personalFilms.size} стрічок) і запропонує, які фільми та серіали підходять до ваших списків. Перед збереженням ви зможете перевірити й зняти галочки з зайвих пропозицій.",
+                    text = "ШІ проаналізує вашу бібліотеку (${personalFilms.size} стрічок) і запропонує, які фільми та серіали підходять до ваших списків. Перед збереженням ви зможете перевірити й зняти галочки з зайвих пропозицій.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -485,7 +485,7 @@ fun GeminiAssistantBottomSheet(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Перевірте пропозиції Gemini та зніміть галочки з зайвих призначень:",
+                        text = "Перевірте пропозиції та зніміть галочки з зайвих призначень:",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -708,7 +708,7 @@ fun GeminiRecommendationsBottomSheet(
                     modifier = Modifier.size(22.dp)
                 )
                 Text(
-                    text = "Рекомендації Gemini",
+                    text = "Рекомендації",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -868,7 +868,7 @@ fun GeminiRecommendationsBottomSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "Gemini підбирає найкраще з вашої бібліотеки та IMDb...",
+                            text = "Підбираю найкраще з вашої бібліотеки та IMDb...",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
