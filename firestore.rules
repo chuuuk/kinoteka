@@ -50,6 +50,11 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // Shared cache of AI-localized/summarized TV special episodes keyed by "{tmdbId}_{lang}"
+    match /tv_specials_cache/{cacheKey} {
+      allow read, write: if isSignedIn();
+    }
+
     // Legacy collection (read-only migration fallback)
     match /films_db/{filmId} {
       allow read: if isSignedIn();

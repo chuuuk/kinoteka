@@ -2388,6 +2388,13 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     suspend fun loadTvSpecialEpisodes(tmdbId: Int): List<SpecialEpisodeItem> =
         repository.getTvSpecialEpisodes(tmdbId)
 
+    suspend fun enrichTvSpecialEpisodesOnExpand(
+        film: FilmEntity,
+        episodes: List<SpecialEpisodeItem>,
+        appLanguage: String = "uk"
+    ): List<SpecialEpisodeItem> =
+        repository.enrichTvSpecialEpisodesOnExpand(film, episodes, appLanguage)
+
     fun toggleWatchedSpecialEpisode(episodeKey: String) {
         viewModelScope.launch {
             repository.toggleWatchedSpecialEpisode(episodeKey)

@@ -1162,11 +1162,26 @@ class TmdbApiService(private val client: OkHttpClient) {
             val enObj = enByEp[epNum]
             val ukTitle = ukObj?.optString("name", "")?.trim().orEmpty()
             val enTitle = enObj?.optString("name", "")?.trim().orEmpty()
-            val resolvedTitle = TitleLocalizationHelper.pickValidDisplayTitle(
-                ukTitle = ukTitle.takeIf { it.isNotBlank() },
-                enTitle = enTitle.takeIf { it.isNotBlank() },
-                originalTitle = enTitle.ifBlank { ukTitle }
-            ).ifBlank { "Спецвипуск #$epNum" }
+
+            // Avoid generic TMDB placeholder titles like "Серія 1" / "Серія 4" / "Episode 4"
+            val usableUkTitle = ukTitle.takeIf {
+                it.isNotBlank() &&
+                    !isGenericEpisodeTitle(it) &&
+                    TitleLocalizationHelper.isValidDisplayTitle(it)
+            }
+            val usableEnTitle = enTitle.takeIf {
+                it.isNotBlank() &&
+                    !isGenericEpisodeTitle(it) &&
+                    TitleLocalizationHelper.isValidDisplayTitle(it)
+            }
+            val resolvedTitle = usableUkTitle
+                ?: usableEnTitle
+                ?: TitleLocalizationHelper.pickValidDisplayTitle(
+                    ukTitle = ukTitle.takeIf { it.isNotBlank() && !isGenericEpisodeTitle(it) },
+                    enTitle = enTitle.takeIf { it.isNotBlank() && !isGenericEpisodeTitle(it) },
+                    originalTitle = enTitle.ifBlank { ukTitle }
+                ).takeIf { it.isNotBlank() && !isGenericEpisodeTitle(it) }
+                ?: "Спецвипуск #$epNum"
 
             val rawUkOverview = ukObj?.optString("overview", "")?.trim().orEmpty()
             val rawEnOverview = enObj?.optString("overview", "")?.trim().orEmpty()
@@ -1194,12 +1209,23 @@ class TmdbApiService(private val client: OkHttpClient) {
                 seasonNumber = 0,
                 episodeNumber = epNum,
                 title = resolvedTitle,
+                originalTitle = enTitle,
                 overview = overview,
                 airDate = airDate,
                 runtimeMinutes = runtime,
-                theme = theme
+                theme = theme,
+                isAiEnriched = false
             )
         }
+    }
+
+    private fun isGenericEpisodeTitle(title: String): Boolean {
+        val clean = title.trim()
+        if (clean.isEmpty()) return true
+        return Regex(
+            """^(?:серія|серия|епізод|эпизод|випуск|выпуск|спецвипуск|спецвыпуск|episode|ep\.?|special|part|частина)\s*#?\s*\d+$|^\d+$""",
+            RegexOption.IGNORE_CASE
+        ).matches(clean)
     }
 
     private fun classifySpecialEpisodeTheme(

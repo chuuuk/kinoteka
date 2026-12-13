@@ -366,6 +366,9 @@ fun FilmDetailPagerScreen(
                 watchedSpecialEpisodes = prefs.watchedSpecialEpisodes,
                 isTvReady = prefs.isTvSyncEnabled && prefs.pairedTvDeviceId.isNotBlank(),
                 onLoadSpecialEpisodes = { viewModel.loadTvSpecialEpisodes(film.tmdbId) },
+                onEnrichSpecialEpisodes = { episodes ->
+                    viewModel.enrichTvSpecialEpisodesOnExpand(film, episodes, appLanguage = "uk")
+                },
                 onToggleWatchedSpecialEpisode = { key -> viewModel.toggleWatchedSpecialEpisode(key) },
                 onLoadSimilarFilms = { viewModel.loadSimilarFilms(film) },
                 onSearchStreaming = { uk, orig, yr ->
@@ -460,6 +463,7 @@ private fun FilmDetailPage(
     watchedSpecialEpisodes: Set<String>,
     isTvReady: Boolean,
     onLoadSpecialEpisodes: suspend () -> List<SpecialEpisodeItem>,
+    onEnrichSpecialEpisodes: suspend (List<SpecialEpisodeItem>) -> List<SpecialEpisodeItem>,
     onToggleWatchedSpecialEpisode: (String) -> Unit,
     onLoadSimilarFilms: suspend () -> List<SimilarFilmItem>,
     onSearchStreaming: suspend (titleUk: String, originalTitle: String?, year: Int?) -> List<StreamingSearchResult>,
@@ -490,6 +494,8 @@ private fun FilmDetailPage(
     var specialsExpanded by remember(film.id) { mutableStateOf(false) }
     var specialEpisodes by remember(film.id) { mutableStateOf<List<SpecialEpisodeItem>>(emptyList()) }
     var specialsLoaded by remember(film.id) { mutableStateOf(false) }
+    var specialsEnriched by remember(film.id) { mutableStateOf(false) }
+    var isEnrichingSpecials by remember(film.id) { mutableStateOf(false) }
 
     var similarExpanded by remember(film.id) { mutableStateOf(false) }
     var similarItems by remember(film.id) { mutableStateOf<List<SimilarFilmItem>>(emptyList()) }
@@ -514,6 +520,18 @@ private fun FilmDetailPage(
         } else {
             specialEpisodes = emptyList()
             specialsLoaded = false
+            specialsEnriched = false
+        }
+    }
+
+    // Single batched AI localization & summary enrichment strictly on first expand (cached per show + language)
+    LaunchedEffect(film.id, specialsExpanded, specialsLoaded) {
+        if (specialsExpanded && specialsLoaded && specialEpisodes.isNotEmpty() && !specialsEnriched && !isEnrichingSpecials) {
+            isEnrichingSpecials = true
+            specialEpisodes = runCatching { onEnrichSpecialEpisodes(specialEpisodes) }
+                .getOrDefault(specialEpisodes)
+            specialsEnriched = true
+            isEnrichingSpecials = false
         }
     }
 
@@ -1550,6 +1568,23 @@ private fun FilmDetailPage(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            if (isEnrichingSpecials) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(vertical = 2.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Text(
+                                        text = "Локалізація спецвипусків...",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                             groupedSpecials.forEachIndexed { groupIdx, (theme, eps) ->
                                 if (groupIdx > 0) {
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
@@ -1562,11 +1597,7 @@ private fun FilmDetailPage(
                                 )
                                 eps.forEach { ep ->
                                     val isWatchedEp = watchedSpecialEpisodes.contains(ep.stableKey)
-                                    val epMeta = buildString {
-                                        append(ep.seasonEpisodeLabel)
-                                        ep.airDate?.take(4)?.takeIf { it.length == 4 }?.let { append(" · $it") }
-                                        ep.runtimeMinutes?.let { append(" · $it хв") }
-                                    }
+                                    val epMeta = ep.formatSubtitle(appLanguage = "uk")
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1597,7 +1628,7 @@ private fun FilmDetailPage(
                                                     text = ep.overview,
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 2,
+                                                    maxLines = 3,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }

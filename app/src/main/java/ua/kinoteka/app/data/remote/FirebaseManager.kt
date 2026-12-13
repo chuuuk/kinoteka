@@ -67,6 +67,7 @@ class FirebaseManager(private val context: Context) {
         const val COLLECTION_SHARED_LISTS = "shared_lists"
         const val COLLECTION_NOTIFICATIONS = "notifications"
         const val COLLECTION_APP_CONFIG = "app_config"
+        const val COLLECTION_TV_SPECIALS_CACHE = "tv_specials_cache"
         const val DOC_SHARED_KEYS = "shared_keys"
         const val DOC_LEGACY_MIGRATION = "legacy_migration"
         private const val CUSTOM_APP_PREFIX = "kinoteka_custom_"
@@ -2348,6 +2349,75 @@ class FirebaseManager(private val context: Context) {
             appVersion = appVersion,
             androidSdk = androidSdk
         )
+    }
+
+    /**
+     * Fetches cached AI-localized/summarized TV special episodes from Firestore
+     * at `tv_specials_cache/{cacheKey}` (where `cacheKey = "${tmdbId}_${lang}"`).
+     */
+    suspend fun fetchCachedSpecialEpisodes(cacheKey: String): Map<Int, Pair<String?, String?>>? {
+        val db = activeFirestore ?: return null
+        if (!isSignedIn || cacheKey.isBlank()) return null
+        return try {
+            val doc = db.collection(COLLECTION_TV_SPECIALS_CACHE)
+                .document(cacheKey)
+                .get()
+                .await()
+            if (!doc.exists()) return null
+            val rawJson = doc.getString("episodesJson")?.trim().orEmpty()
+            if (rawJson.isBlank()) return null
+            val root = org.json.JSONObject(rawJson)
+            val result = linkedMapOf<Int, Pair<String?, String?>>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val epNum = k.toIntOrNull() ?: continue
+                val obj = root.optJSONObject(k) ?: continue
+                val title = obj.optString("title", "").trim().takeIf { it.isNotBlank() }
+                val overview = obj.optString("overview", "").trim().takeIf { it.isNotBlank() }
+                if (title != null || overview != null) {
+                    result[epNum] = title to overview
+                }
+            }
+            result.takeIf { it.isNotEmpty() }
+        } catch (e: Exception) {
+            AppLogger.warn(LogSource.FIREBASE, "Не вдалося прочитати кеш спецвипусків ($cacheKey): ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * Persists enriched TV special episode titles & summaries to Firestore `tv_specials_cache/{cacheKey}`
+     * so all devices / accounts reuse cached summaries without repeating AI calls.
+     */
+    suspend fun saveCachedSpecialEpisodes(
+        cacheKey: String,
+        entries: Map<Int, Pair<String?, String?>>
+    ) {
+        val db = activeFirestore ?: return
+        if (!isSignedIn || cacheKey.isBlank() || entries.isEmpty()) return
+        try {
+            val root = org.json.JSONObject()
+            entries.forEach { (epNum, pair) ->
+                val obj = org.json.JSONObject()
+                pair.first?.takeIf { it.isNotBlank() }?.let { obj.put("title", it) }
+                pair.second?.takeIf { it.isNotBlank() }?.let { obj.put("overview", it) }
+                if (obj.length() > 0) {
+                    root.put(epNum.toString(), obj)
+                }
+            }
+            if (root.length() == 0) return
+            val payload = mapOf(
+                "episodesJson" to root.toString(),
+                "updatedAt" to System.currentTimeMillis()
+            )
+            db.collection(COLLECTION_TV_SPECIALS_CACHE)
+                .document(cacheKey)
+                .set(payload, SetOptions.merge())
+                .await()
+        } catch (e: Exception) {
+            AppLogger.warn(LogSource.FIREBASE, "Не вдалося зберегти кеш спецвипусків ($cacheKey): ${e.message}")
+        }
     }
 }
 

@@ -42,8 +42,8 @@ enum class AiProviderType(
         id = "openrouter",
         labelUk = "OpenRouter (безкоштовний резерв)",
         defaultBaseUrl = "https://openrouter.ai/api/v1",
-        defaultModel = "meta-llama/llama-3.3-70b-instruct:free",
-        defaultFallbackModels = listOf("google/gemini-2.0-flash-exp:free"),
+        defaultModel = "openrouter/free",
+        defaultFallbackModels = listOf("meta-llama/llama-3.3-70b-instruct:free"),
         supportsVision = true,
         guideUrl = "https://openrouter.ai/keys",
         guideInstructionsUk = "Відкрийте openrouter.ai/keys та створіть ключ (починається з sk-or-).",
@@ -118,7 +118,14 @@ data class AiProviderSettings(
         get() = enabled && isConfigured
 
     val effectiveModel: String
-        get() = model.trim().ifBlank { type.defaultModel }
+        get() {
+            val raw = model.trim()
+            if (raw.isBlank()) return type.defaultModel
+            if (type == AiProviderType.OPENROUTER && AiRoutingConfig.isDeprecatedOpenRouterModel(raw)) {
+                return type.defaultModel
+            }
+            return raw
+        }
 
     val effectiveBaseUrl: String
         get() = baseUrl.trim().trimEnd('/').ifBlank { type.defaultBaseUrl }
@@ -127,7 +134,14 @@ data class AiProviderSettings(
         get() = buildList {
             val primary = effectiveModel
             if (primary.isNotBlank()) add(primary)
-            fallbackModels.map { it.trim() }.filter { it.isNotBlank() && !contains(it) }.forEach { add(it) }
+            fallbackModels
+                .map { it.trim() }
+                .filter { m ->
+                    m.isNotBlank() &&
+                        !contains(m) &&
+                        !(type == AiProviderType.OPENROUTER && AiRoutingConfig.isDeprecatedOpenRouterModel(m))
+                }
+                .forEach { add(it) }
         }
 }
 
@@ -258,6 +272,13 @@ data class AiRoutingConfig(
     }
 
     companion object {
+        private val DEPRECATED_OPENROUTER_MODELS = setOf(
+            "google/gemini-2.0-flash-exp:free"
+        )
+
+        fun isDeprecatedOpenRouterModel(model: String): Boolean =
+            model.trim().lowercase() in DEPRECATED_OPENROUTER_MODELS
+
         fun defaultProviders(): Map<AiProviderType, AiProviderSettings> =
             AiProviderType.entries.associateWith { type ->
                 AiProviderSettings(
@@ -282,7 +303,12 @@ data class AiRoutingConfig(
                     val obj = providersObj.optJSONObject(type.id) ?: return@forEach
                     val rawKey = obj.optString("apiKey", "").trim()
                     val decodedKey = if (rawKey.isBlank()) "" else if (decryptKeys) SecureKeyStore.decrypt(rawKey) else rawKey
-                    val model = obj.optString("model", "").trim().ifBlank { type.defaultModel }
+                    val rawModel = obj.optString("model", "").trim()
+                    val model = when {
+                        rawModel.isBlank() -> type.defaultModel
+                        type == AiProviderType.OPENROUTER && isDeprecatedOpenRouterModel(rawModel) -> type.defaultModel
+                        else -> rawModel
+                    }
                     val baseUrl = obj.optString("baseUrl", "").trim().trimEnd('/').ifBlank { type.defaultBaseUrl }
                     val enabled = obj.optBoolean("enabled", decodedKey.isNotBlank())
                     val fallbacks = mutableListOf<String>()
@@ -290,7 +316,9 @@ data class AiRoutingConfig(
                     if (fbArr != null) {
                         for (i in 0 until fbArr.length()) {
                             val m = fbArr.optString(i, "").trim()
-                            if (m.isNotBlank()) fallbacks.add(m)
+                            if (m.isNotBlank() && !(type == AiProviderType.OPENROUTER && isDeprecatedOpenRouterModel(m))) {
+                                fallbacks.add(m)
+                            }
                         }
                     }
                     base[type] = AiProviderSettings(

@@ -118,6 +118,7 @@ class KinotekaRepository(
     private var latestAiRoutingConfig: AiRoutingConfig = AiRoutingConfig()
 
     private val specialEpisodesCache = ConcurrentHashMap<Int, List<SpecialEpisodeItem>>()
+    private val enrichedSpecialsCache = ConcurrentHashMap<String, List<SpecialEpisodeItem>>()
     private val similarFilmsCache = ConcurrentHashMap<String, List<SimilarFilmItem>>()
 
     val allFilms: Flow<List<FilmEntity>> = filmDao.observeAllFilms()
@@ -657,11 +658,24 @@ class KinotekaRepository(
         firebaseManager.adminDeleteUserPreservingHistory(targetUser)
 
     /**
-     * Loads TMDB Season 0 special episodes for a TV series (cached in memory per tmdbId).
+     * Loads TMDB Season 0 special episodes for a TV series (cached in memory per tmdbId),
+     * immediately merging any locally cached AI-localized titles/summaries if already available.
      */
-    suspend fun getTvSpecialEpisodes(tmdbId: Int): List<SpecialEpisodeItem> {
+    suspend fun getTvSpecialEpisodes(tmdbId: Int, appLanguage: String = "uk"): List<SpecialEpisodeItem> {
         if (tmdbId <= 0) return emptyList()
-        specialEpisodesCache[tmdbId]?.let { return it }
+        val lang = appLanguage.trim().lowercase().ifBlank { "uk" }
+        val enrichKey = "${tmdbId}_$lang"
+        enrichedSpecialsCache[enrichKey]?.let { return it }
+        specialEpisodesCache[tmdbId]?.let { cached ->
+            val localOverlay = readLocalSpecialsCache(enrichKey)
+            return if (!localOverlay.isNullOrEmpty()) {
+                val merged = applySpecialsEnrichment(cached, localOverlay)
+                enrichedSpecialsCache[enrichKey] = merged
+                merged
+            } else {
+                cached
+            }
+        }
         val apiKey = effectiveTmdbKey()
         if (apiKey.isBlank()) return emptyList()
         val raw = tmdbApi.fetchTvSpecialEpisodes(tmdbId, apiKey)
@@ -677,7 +691,171 @@ class KinotekaRepository(
             ep.copy(title = cleanTitle)
         }
         specialEpisodesCache[tmdbId] = finalList
-        return finalList
+        val localOverlay = readLocalSpecialsCache(enrichKey)
+        return if (!localOverlay.isNullOrEmpty()) {
+            val merged = applySpecialsEnrichment(finalList, localOverlay)
+            enrichedSpecialsCache[enrichKey] = merged
+            merged
+        } else {
+            finalList
+        }
+    }
+
+    /**
+     * Runs once when the user first expands «Спеціальні епізоди» for a TV show:
+     * checks memory -> local SharedPreferences -> Firestore (`tv_specials_cache/{tmdbId}_{lang}`),
+     * and if uncached, executes ONE single batched AI request per show for only those episodes
+     * whose title or description needs localization or concise summary generation.
+     */
+    suspend fun enrichTvSpecialEpisodesOnExpand(
+        film: FilmEntity,
+        rawEpisodes: List<SpecialEpisodeItem>,
+        appLanguage: String = "uk"
+    ): List<SpecialEpisodeItem> {
+        if (film.tmdbId <= 0 || rawEpisodes.isEmpty()) return rawEpisodes
+        val lang = appLanguage.trim().lowercase().ifBlank { "uk" }
+        val cacheKey = "${film.tmdbId}_$lang"
+
+        // 1. In-memory cache
+        enrichedSpecialsCache[cacheKey]?.let { return it }
+
+        // 2. Persistent local SharedPreferences cache
+        readLocalSpecialsCache(cacheKey)?.takeIf { it.isNotEmpty() }?.let { localMap ->
+            val merged = applySpecialsEnrichment(rawEpisodes, localMap)
+            enrichedSpecialsCache[cacheKey] = merged
+            return merged
+        }
+
+        // 3. Shared Firestore cache (`tv_specials_cache/{tmdbId}_{lang}`)
+        firebaseManager.fetchCachedSpecialEpisodes(cacheKey)?.takeIf { it.isNotEmpty() }?.let { remoteMap ->
+            writeLocalSpecialsCache(cacheKey, remoteMap)
+            val merged = applySpecialsEnrichment(rawEpisodes, remoteMap)
+            enrichedSpecialsCache[cacheKey] = merged
+            return merged
+        }
+
+        // 4. Inspect episodes against active app language — leave already-localized episodes untouched
+        val toEnrich = rawEpisodes.filter { specialEpisodeNeedsEnrichment(it, lang) }
+        if (toEnrich.isEmpty()) {
+            enrichedSpecialsCache[cacheKey] = rawEpisodes
+            return rawEpisodes
+        }
+
+        if (!hasAnyAiConfigured()) {
+            return rawEpisodes
+        }
+
+        val batchRes = geminiApi.enrichSpecialEpisodesBatch(
+            showTitle = film.titleUk,
+            showOriginalTitle = film.originalTitle,
+            appLanguage = lang,
+            episodes = toEnrich,
+            apiKey = effectiveGeminiKey()
+        )
+        val enrichedMap = batchRes.getOrElse { err ->
+            AppLogger.warn(
+                LogSource.GEMINI,
+                "Локалізація спецвипусків «${film.titleUk}» не вдалась (залишено TMDB fallback): ${err.message}"
+            )
+            return rawEpisodes
+        }
+
+        if (enrichedMap.isEmpty()) {
+            return rawEpisodes
+        }
+
+        val merged = applySpecialsEnrichment(rawEpisodes, enrichedMap)
+        enrichedSpecialsCache[cacheKey] = merged
+        writeLocalSpecialsCache(cacheKey, enrichedMap)
+        repoScope.launch {
+            firebaseManager.saveCachedSpecialEpisodes(cacheKey, enrichedMap)
+        }
+        return merged
+    }
+
+    private fun specialEpisodeNeedsEnrichment(ep: SpecialEpisodeItem, appLanguage: String): Boolean {
+        val overview = ep.overview.trim()
+        val title = ep.title.trim()
+        val hasGenericTitle = Regex(
+            "^(серія|епізод|випуск|спецвипуск|episode|special|ep\\.?|#)?\\s*\\d+$",
+            RegexOption.IGNORE_CASE
+        ).matches(title)
+        if (hasGenericTitle) return true
+        if (overview.isBlank()) return true
+
+        val isEnglish = appLanguage.startsWith("en")
+        return if (isEnglish) {
+            // Needs translation if overview or title is Cyrillic in English mode
+            overview.any { it in '\u0400'..'\u04FF' } || title.any { it in '\u0400'..'\u04FF' }
+        } else {
+            val hasRussianOnly = overview.any { it in "ЫыЭэЪъЁё" }
+            val hasUkOverview = Formatters.hasUkrainianOverview(overview) && !hasRussianOnly
+            val hasNonUkTitle = title.any { it.isLetter() } && !TitleLocalizationHelper.containsUkrainianCyrillic(title)
+            !hasUkOverview || hasNonUkTitle
+        }
+    }
+
+    private fun applySpecialsEnrichment(
+        episodes: List<SpecialEpisodeItem>,
+        enrichment: Map<Int, Pair<String?, String?>>
+    ): List<SpecialEpisodeItem> {
+        if (enrichment.isEmpty()) return episodes
+        return episodes.map { ep ->
+            val pair = enrichment[ep.episodeNumber] ?: return@map ep
+            val nextTitle = pair.first?.trim()?.takeIf { it.isNotBlank() && TitleLocalizationHelper.isValidDisplayTitle(it) }
+                ?: ep.title
+            val nextOverview = pair.second?.trim()?.takeIf { it.isNotBlank() } ?: ep.overview
+            ep.copy(
+                title = nextTitle,
+                overview = nextOverview,
+                isAiEnriched = true
+            )
+        }
+    }
+
+    private fun specialsCachePrefs() =
+        appContext.getSharedPreferences("kinoteka_specials_cache_v1", Context.MODE_PRIVATE)
+
+    private fun readLocalSpecialsCache(cacheKey: String): Map<Int, Pair<String?, String?>>? {
+        val raw = specialsCachePrefs().getString(cacheKey, null)?.trim().orEmpty()
+        if (raw.isBlank()) return null
+        return runCatching {
+            val root = org.json.JSONObject(raw)
+            val result = linkedMapOf<Int, Pair<String?, String?>>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val epNum = k.toIntOrNull() ?: continue
+                val obj = root.optJSONObject(k) ?: continue
+                val title = obj.optString("title", "").trim().takeIf { it.isNotBlank() }
+                val overview = obj.optString("overview", "").trim().takeIf { it.isNotBlank() }
+                if (title != null || overview != null) {
+                    result[epNum] = title to overview
+                }
+            }
+            result.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    }
+
+    private fun writeLocalSpecialsCache(
+        cacheKey: String,
+        entries: Map<Int, Pair<String?, String?>>
+    ) {
+        if (entries.isEmpty()) return
+        runCatching {
+            val root = org.json.JSONObject()
+            entries.forEach { (epNum, pair) ->
+                val obj = org.json.JSONObject()
+                pair.first?.takeIf { it.isNotBlank() }?.let { obj.put("title", it) }
+                pair.second?.takeIf { it.isNotBlank() }?.let { obj.put("overview", it) }
+                if (obj.length() > 0) {
+                    root.put(epNum.toString(), obj)
+                }
+            }
+            if (root.length() > 0) {
+                specialsCachePrefs().edit().putString(cacheKey, root.toString()).apply()
+            }
+        }
     }
 
     suspend fun toggleWatchedSpecialEpisode(episodeKey: String): Boolean =

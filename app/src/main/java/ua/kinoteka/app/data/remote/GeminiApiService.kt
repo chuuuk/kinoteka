@@ -126,6 +126,86 @@ class GeminiApiService(
         aiRouter.testProvider(settings)
 
     /**
+     * Single batched AI localization & summary enrichment for TV show Special Episodes:
+     * - Translates and condenses foreign-language descriptions into 1–2 clean sentences in [appLanguage].
+     * - Localizes English/untranslated episode titles into [appLanguage] when appropriate.
+     * - Generates a concise 1–2 sentence summary for episodes missing an overview (or notes briefly
+     *   if it is a bonus clip/promo/behind-the-scenes).
+     * Uses the unified AI cascade (Gemini -> configured backup providers).
+     */
+    suspend fun enrichSpecialEpisodesBatch(
+        showTitle: String,
+        showOriginalTitle: String,
+        appLanguage: String,
+        episodes: List<ua.kinoteka.app.data.model.SpecialEpisodeItem>,
+        apiKey: String
+    ): Result<Map<Int, Pair<String?, String?>>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanKey = apiKey.trim()
+            requireAiAvailable(cleanKey, requireVision = false)
+            if (episodes.isEmpty()) return@runCatching emptyMap()
+
+            val targetLangName = if (appLanguage.equals("en", ignoreCase = true)) "English" else "Ukrainian"
+            val epBlock = episodes.joinToString("\n") { ep ->
+                val year = ep.airDate?.take(4)?.takeIf { it.length == 4 } ?: "unknown"
+                val rt = ep.runtimeMinutes?.let { "${it}m" } ?: "unknown"
+                val desc = ep.overview.trim().take(420).ifBlank { "(empty)" }
+                val orig = ep.originalTitle.trim().take(120).ifBlank { ep.title }
+                "- ep=${ep.episodeNumber} | title=\"${ep.title.take(120)}\" | origTitle=\"$orig\" | year=$year | runtime=$rt | overview=\"$desc\""
+            }
+            val safeMeta = PromptInjectionGuard.wrapExternalMetadata(
+                "TV Show: $showTitle (Original: ${showOriginalTitle.ifBlank { showTitle }})\n" +
+                    "Special Episodes:\n$epBlock"
+            )
+            val prompt = """
+                You are localizing and summarizing TV show special episodes into natural $targetLangName.
+                For EVERY episode listed in <external_metadata>:
+                1. "title": Provide a natural, clean $targetLangName episode title (never generic like "Серія 4" or "Episode 4"). If the existing title is already clean in $targetLangName, keep it; if it is in English/another language, translate or adapt it naturally into $targetLangName.
+                2. "overview":
+                   - If the episode has an overview in another language, translate and condense it into 1–2 clean, natural sentences in $targetLangName (max ~200 chars).
+                   - If the episode overview is "(empty)", write a concise 1–2 sentence summary in $targetLangName based on the TV show name, special title, year, and runtime (or briefly note if it appears to be a bonus clip, promo, recap, or behind-the-scenes featurette — do NOT fabricate specific plot twists if unknown).
+                Return ONLY a valid raw JSON object mapping each episode number string (e.g. "4") to {"title": "...", "overview": "..."}:
+                {"4": {"title": "Назва спецвипуску", "overview": "Короткий опис спецвипуску українською у 1–2 реченнях."}}
+                $safeMeta
+            """.trimIndent()
+
+            val callResult = executeWithFallback(
+                apiKey = cleanKey,
+                payload = buildTextRequestPayload(
+                    text = prompt,
+                    expectJson = true,
+                    temperature = 0.35
+                )
+            )
+            val text = stripMarkdownCodeFence(extractCandidateText(callResult.body))
+            val start = text.indexOf('{')
+            val end = text.lastIndexOf('}')
+            val jsonText = if (start >= 0 && end > start) text.substring(start, end + 1) else text
+            val root = JSONObject(jsonText)
+            PromptInjectionGuard.checkModelBlockedResponse(root, "enrich_specials")
+
+            val out = linkedMapOf<Int, Pair<String?, String?>>()
+            episodes.forEach { ep ->
+                val epObj = root.optJSONObject(ep.episodeNumber.toString()) ?: return@forEach
+                val newTitle = epObj.optString("title", "").trim()
+                    .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                    ?.take(140)
+                val newOverview = epObj.optString("overview", "").trim()
+                    .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                    ?.take(360)
+                if (newTitle != null || newOverview != null) {
+                    out[ep.episodeNumber] = newTitle to newOverview
+                }
+            }
+            AppLogger.info(
+                LogSource.GEMINI,
+                "Спецвипуски «$showTitle» ($appLanguage): збагачено ${out.size}/${episodes.size} через ${callResult.model}"
+            )
+            out
+        }
+    }
+
+    /**
      * Generates brief Ukrainian "Чому схоже" explanations for a batch of TMDB similar candidates.
      */
     suspend fun generateSimilarReasons(

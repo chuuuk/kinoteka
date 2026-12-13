@@ -234,13 +234,30 @@ data class SpecialEpisodeItem(
     val seasonNumber: Int,
     val episodeNumber: Int,
     val title: String,
+    val originalTitle: String = "",
     val overview: String,
     val airDate: String? = null,
     val runtimeMinutes: Int? = null,
-    val theme: SpecialEpisodeTheme = SpecialEpisodeTheme.OTHER
+    val theme: SpecialEpisodeTheme = SpecialEpisodeTheme.OTHER,
+    val isAiEnriched: Boolean = false
 ) {
     val stableKey: String get() = "${tvTmdbId}_S${seasonNumber}E${episodeNumber}"
-    val seasonEpisodeLabel: String get() = "Сезон $seasonNumber • Серія $episodeNumber"
+
+    /**
+     * User-facing subtitle that NEVER shows "Сезон 0":
+     * - Ukrainian: "Спецвипуск #4 • 2023 • 55 хв"
+     * - English:   "Special #4 • 2023 • 55 min"
+     */
+    fun formatSubtitle(appLanguage: String = "uk"): String {
+        val isEn = appLanguage.equals("en", ignoreCase = true)
+        val parts = mutableListOf<String>()
+        parts.add(if (isEn) "Special #$episodeNumber" else "Спецвипуск #$episodeNumber")
+        airDate?.take(4)?.takeIf { it.length == 4 && it.all(Char::isDigit) }?.let { parts.add(it) }
+        runtimeMinutes?.takeIf { it > 0 }?.let { mins ->
+            parts.add(if (isEn) "$mins min" else "$mins хв")
+        }
+        return parts.joinToString(" • ")
+    }
 }
 
 data class SimilarFilmItem(

@@ -582,7 +582,11 @@ fun QuickSignInExportDialog(
                         onClick = onDismiss,
                         enabled = !isWorking
                     ) {
-                        Text("Скасувати")
+                        Text(
+                            text = "Скасувати",
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                     Spacer(Modifier.width(8.dp))
                     Button(
@@ -636,31 +640,41 @@ fun QuickSignInExportDialog(
                             }
                         },
                         enabled = !isWorking && activeFirebaseConfig != null,
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                            horizontal = 14.dp,
+                            vertical = 10.dp
+                        )
                     ) {
                         if (isWorking) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
                                 color = MaterialTheme.colorScheme.onPrimary
                             )
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text(
-                                if (targetMode == QuickExportTargetMode.NEW_USER) "Створення..." else "Підготовка..."
+                                text = if (targetMode == QuickExportTargetMode.NEW_USER) "Створення..." else "Підготовка...",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         } else {
                             Icon(
                                 imageVector = Icons.Rounded.FileDownload,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                if (targetMode == QuickExportTargetMode.NEW_USER) {
-                                    "Створити та експортувати"
+                                text = if (targetMode == QuickExportTargetMode.NEW_USER) {
+                                    "Створити .json"
                                 } else {
-                                    "Експортувати .json"
-                                }
+                                    "Експорт .json"
+                                },
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }

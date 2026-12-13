@@ -177,8 +177,14 @@ class AiRouterService(
                     )
                 }
             }
+            // Test the exact entered primary model directly without silently overriding via fallbacks
+            val enteredModel = settings.effectiveModel
             val response = executeOnSingleProvider(
-                settings = settings.copy(apiKey = cleanKey),
+                settings = settings.copy(
+                    apiKey = cleanKey,
+                    model = enteredModel,
+                    fallbackModels = emptyList()
+                ),
                 systemPrompt = null,
                 userText = "Reply with OK",
                 imageBase64Jpeg = null,
