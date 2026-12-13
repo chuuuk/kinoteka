@@ -204,7 +204,10 @@ fun EngineeringScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "v1.4.3\n" +
+                    text = "v1.4.4\n" +
+                        "• Додано генерацію й збереження 2048-бітної RSA-пари ключів ADB (у приватному сховищі застосунку filesDir/adb) та повний протокол автентифікації AUTH (0x48545541) для локального ADB (127.0.0.1:<port>): підпис токена (ADB_AUTH_SIGNATURE) і надсилання публічного ключа у форматі Android ADB (ADB_AUTH_RSAPUBLICKEY) для підтвердження на пристрої.\n" +
+                        "• Оновлено «Тест ADB» в Інженерному меню та локальний запуск CloudStream: чіткі статуси українською та детальне діагностичне логування (auth_authenticated, auth_key_sent, auth_required / 0x48545541, connection_refused, disabled, timeout) із миттєвим резервним запуском MainActivity + буфер обміну.\n\n" +
+                        "v1.4.3\n" +
                         "• Перенесено кнопку CloudStream (LiveTv) із повторюваних рядків джерел на єдину кнопку в заголовку шторки «Де подивитись» ліворуч від оновлення (на планшетах і телефонах): один дотик запускає чистий пошук/відкриття стрічки в CloudStream із копіюванням назви в буфер та опційним локальним ADB.\n" +
                         "• Додано «Тест ADB» в Інженерному меню (Тестування та діагностика) для перевірки підключення до 127.0.0.1:<port> із зрозумілим статусом українською та детальним логуванням діагностичних кодів (reachable, auth_required / 0x48545541, connection_refused, disabled).\n\n" +
                         "v1.4.2\n" +
@@ -804,6 +807,7 @@ fun EngineeringScreen(
                         isTestingAdb = true
                         scope.launch {
                             val res = CloudStreamLauncher.testLocalAdbConnection(
+                                context = context,
                                 enabled = localAdbEnabled,
                                 port = localAdbPort
                             )

@@ -70,7 +70,7 @@ if ([string]::IsNullOrWhiteSpace($DirectTvApkUrl)) {
 }
 
 if ([string]::IsNullOrWhiteSpace($Changelog)) {
-    $Changelog = "## ✨ Нове у v1.4.3`n• Перенесено кнопку CloudStream (LiveTv) з рядків окремих джерел на єдину кнопку в заголовку шторки «Де подивитись» ліворуч від оновлення (на телефонах і планшетах).`n• Додано «Тест ADB» в Інженерному меню для перевірки локального підключення 127.0.0.1:<port> із чітким статусом і детальним діагностичним логуванням (reachable / auth_required 0x48545541 / connection_refused / disabled)."
+    $Changelog = "## ✨ Нове у v1.4.4`n• Додано генерацію й збереження 2048-бітної RSA-пари ключів ADB та повний протокол автентифікації AUTH (0x48545541) для локального ADB (127.0.0.1:<port>): підпис токена й надсилання публічного ключа Android ADB для підтвердження на пристрої.`n• Оновлено «Тест ADB» в Інженерному меню та локальний запуск CloudStream (auth_authenticated / auth_key_sent / auth_required / connection_refused / disabled / timeout) зі збереженням чистого fallback MainActivity + буфер обміну."
 }
 
 # 3. Prepare hosting/public (strictly JSON-only, never .apk to remain Spark-plan compatible)
