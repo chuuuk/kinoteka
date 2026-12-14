@@ -1072,10 +1072,11 @@ class GeminiApiService(
                 Generate 3 to 4 concise, practical Ukrainian tags (2 to 3 words each, NO hashtags, NO emojis) describing this title so a viewer can discover similar movies/series.
                 Balance BOTH categories when applicable:
                 1. Explicit thematic / contextual labels (e.g., "Різдвяний фільм", "Геловін", "Сімейний перегляд", "Зимова атмосфера", "Подорожі в часі", "Антиутопія", "Космічна пригода", "Засновано на реальних подіях").
-                2. Clear mood / pacing tags (e.g., "Затишна комедія", "Напружений трилер", "Психологічний саспенс", "Стильний нуар", "Непередбачуваний фінал").
+                2. Clear mood / pacing tags (e.g., "Затишна комедія", "Напружений трилер", "Психологічний саспенс", "Стильний нуар").
+                3. SPECIAL TWIST RULE: If and ONLY if this movie/series genuinely features a famous twist or genuinely unexpected ending, include the exact Ukrainian tag "Неочікуваний кінець" (do NOT use it for ordinary or predictable endings).
                 Avoid overly abstract poetic phrases and do NOT repeat single bare genre words alone.
                 Return ONLY a valid raw JSON object (no markdown fences or extra text) with key "tags":
-                {"tags": ["Різдвяний фільм", "Сімейний перегляд", "Затишна комедія"]}
+                {"tags": ["Неочікуваний кінець", "Психологічний саспенс", "Стильний нуар"]}
 
                 $wrappedMeta
             """.trimIndent()

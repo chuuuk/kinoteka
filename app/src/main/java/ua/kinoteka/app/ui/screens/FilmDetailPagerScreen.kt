@@ -1,17 +1,24 @@
 package ua.kinoteka.app.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -112,14 +119,12 @@ import ua.kinoteka.app.data.model.ThemedEpisodeItem
 import ua.kinoteka.app.data.model.ThemedEpisodeSerializer
 import ua.kinoteka.app.data.model.TmdbCollectionDetails
 import ua.kinoteka.app.data.model.TmdbSearchResult
-import ua.kinoteka.app.data.model.WatchTargetMode
 import ua.kinoteka.app.data.remote.StreamingSearchResult
 import ua.kinoteka.app.ui.components.ActionBannerModel
 import ua.kinoteka.app.ui.components.FavoriteFlameAccent
 import ua.kinoteka.app.ui.components.FavoriteFlameButton
 import ua.kinoteka.app.ui.components.FilmListsBottomSheet
 import ua.kinoteka.app.ui.components.FullscreenPosterViewer
-import ua.kinoteka.app.ui.components.GeminiRecommendationsBottomSheet
 import ua.kinoteka.app.ui.components.GenreTagChip
 import ua.kinoteka.app.ui.components.ImdbRatingInline
 import ua.kinoteka.app.ui.components.KinotekaActionBannerHost
@@ -128,13 +133,12 @@ import ua.kinoteka.app.ui.components.SharedBadgeChip
 import ua.kinoteka.app.ui.components.TasteCheckCapsuleButton
 import ua.kinoteka.app.ui.components.TasteEvaluationDialog
 import ua.kinoteka.app.ui.components.ThemedEpisodesAccordion
+import ua.kinoteka.app.ui.components.VibeDiscoveryBottomSheet
 import ua.kinoteka.app.ui.components.WhereToWatchBottomSheet
 import ua.kinoteka.app.ui.components.isFilmShared
 import ua.kinoteka.app.ui.util.rememberAdaptiveWindowInfo
 import ua.kinoteka.app.ui.viewmodel.MainViewModel
-import ua.kinoteka.app.util.CloudStreamLauncher
 import ua.kinoteka.app.util.Formatters
-import ua.kinoteka.app.util.ResolvedWatchTarget
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -166,11 +170,7 @@ fun FilmDetailPagerScreen(
     var vibeDiscoveryQuery by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val topBarHaptics = LocalHapticFeedback.current
-    val pagerContext = LocalContext.current
     val isTvPaired = prefs.isTvSyncEnabled && prefs.pairedTvDeviceId.isNotBlank()
-    val hasCloudStreamTarget = remember(pagerContext, prefs.watchTargetMode, isTvPaired) {
-        CloudStreamLauncher.resolveTarget(pagerContext, prefs.watchTargetMode, isTvPaired) != ResolvedWatchTarget.None
-    }
     val currentUid = authState.uid.orEmpty().trim()
     val currentEmail = authState.email.orEmpty().trim().lowercase()
     val selfNames = remember(authState, prefs.displayName, usersByUid) {
@@ -380,10 +380,7 @@ fun FilmDetailPagerScreen(
                         )
                     }
                 },
-                showWhereToWatchButton = prefs.showWhereToWatchButton || isTvPaired || hasCloudStreamTarget,
-                watchTargetMode = prefs.watchTargetMode,
-                localAdbEnabled = prefs.localAdbEnabled,
-                localAdbPort = prefs.localAdbPort,
+                showWhereToWatchButton = prefs.showWhereToWatchButton || isTvPaired,
                 showSpecialEpisodes = prefs.showSpecialEpisodes,
                 showThemedEpisodes = prefs.showThemedEpisodes,
                 showSimilarFilms = prefs.showSimilarFilms,
@@ -391,12 +388,8 @@ fun FilmDetailPagerScreen(
                 watchedSpecialEpisodes = prefs.watchedSpecialEpisodes,
                 isTvReady = isTvPaired,
                 onVibeTagClick = { tag ->
-                    if (!hasGeminiKey) {
-                        activeBanner = ActionBannerModel.Info("Потрібно налаштувати ШІ-провайдер для підбору за вайбом")
-                    } else {
-                        viewModel.resetRecommendationsState()
-                        vibeDiscoveryQuery = "Фільми з вайбом: $tag"
-                    }
+                    viewModel.resetRecommendationsState()
+                    vibeDiscoveryQuery = tag
                 },
                 onRefreshVibeTags = { viewModel.refreshVibeTags(film) },
                 onShowBanner = { msg -> activeBanner = ActionBannerModel.Info(msg) },
@@ -467,13 +460,16 @@ fun FilmDetailPagerScreen(
         }
     }
 
-    vibeDiscoveryQuery?.let { query ->
-        GeminiRecommendationsBottomSheet(
-            personalFilms = allFilms.filter { it.isPersonal },
-            state = recommendationsState,
-            autoRunQuery = query,
+    vibeDiscoveryQuery?.let { selectedTag ->
+        VibeDiscoveryBottomSheet(
+            vibeTag = selectedTag,
+            allFilms = allFilms,
+            aiState = recommendationsState,
+            hasAiConfigured = hasGeminiKey,
             onDismiss = { vibeDiscoveryQuery = null },
-            onRunQuery = { prompt -> viewModel.runGeminiRecommendations(prompt) },
+            onRunAiDiscovery = {
+                viewModel.runGeminiRecommendations("Стрічки з вайбом «$selectedTag»")
+            },
             onOpenLibraryFilm = { recFilm ->
                 vibeDiscoveryQuery = null
                 onOpenOtherFilm(recFilm.tmdbId, recFilm.mediaType)
@@ -512,7 +508,7 @@ fun FilmDetailPagerScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun FilmDetailPage(
     film: FilmEntity,
@@ -544,9 +540,6 @@ private fun FilmDetailPage(
     onOpenCollectionPart: (TmdbSearchResult) -> Unit,
     onAddCollectionPart: (TmdbSearchResult) -> Unit,
     showWhereToWatchButton: Boolean,
-    watchTargetMode: WatchTargetMode,
-    localAdbEnabled: Boolean,
-    localAdbPort: Int,
     showSpecialEpisodes: Boolean,
     showThemedEpisodes: Boolean,
     showSimilarFilms: Boolean,
@@ -834,6 +827,17 @@ private fun FilmDetailPage(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
+                        val copyTitleToClipboard: (String) -> Unit = { titleToCopy ->
+                            val clean = titleToCopy.trim()
+                            if (clean.isNotBlank()) {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                runCatching {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Кінотека", clean))
+                                }
+                                Toast.makeText(context, "Скопійовано: $clean", Toast.LENGTH_SHORT).show()
+                            }
+                        }
                         Text(
                             text = film.titleUk,
                             style = MaterialTheme.typography.titleLarge,
@@ -841,7 +845,13 @@ private fun FilmDetailPage(
                             color = MaterialTheme.colorScheme.onSurface,
                             textAlign = TextAlign.Start,
                             maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.combinedClickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                                onLongClick = { copyTitleToClipboard(film.titleUk) }
+                            )
                         )
                         if (film.originalTitle.isNotBlank() &&
                             !film.originalTitle.equals(film.titleUk, ignoreCase = true)
@@ -852,11 +862,18 @@ private fun FilmDetailPage(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 softWrap = false,
-                                modifier = Modifier.basicMarquee(
-                                    iterations = Int.MAX_VALUE,
-                                    repeatDelayMillis = 3000,
-                                    initialDelayMillis = 2000
-                                )
+                                modifier = Modifier
+                                    .combinedClickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {},
+                                        onLongClick = { copyTitleToClipboard(film.originalTitle) }
+                                    )
+                                    .basicMarquee(
+                                        iterations = Int.MAX_VALUE,
+                                        repeatDelayMillis = 3000,
+                                        initialDelayMillis = 2000
+                                    )
                             )
                         }
                     }
@@ -2323,9 +2340,6 @@ private fun FilmDetailPage(
         WhereToWatchBottomSheet(
             film = film,
             onSearch = onSearchStreaming,
-            watchTargetMode = watchTargetMode,
-            localAdbEnabled = localAdbEnabled,
-            localAdbPort = localAdbPort,
             onOpenOnTv = if (isTvReady) {
                 { directUrl, providerName ->
                     onOpenOnTv(directUrl, providerName)

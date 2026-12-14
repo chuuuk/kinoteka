@@ -208,6 +208,7 @@ import ua.kinoteka.app.ui.components.ReorderableTabRow
 import ua.kinoteka.app.ui.components.ScrollToTopButton
 import ua.kinoteka.app.ui.components.SharedBadgeChip
 import ua.kinoteka.app.ui.components.TabDeleteConfirmDialog
+import ua.kinoteka.app.ui.components.VibeDiscoveryBottomSheet
 import ua.kinoteka.app.ui.components.WhereToWatchBottomSheet
 import ua.kinoteka.app.ui.components.isFilmShared
 import ua.kinoteka.app.ui.theme.ImdbGold
@@ -215,9 +216,7 @@ import ua.kinoteka.app.ui.util.rememberAdaptiveWindowInfo
 import ua.kinoteka.app.ui.viewmodel.LibraryDisplayItem
 import ua.kinoteka.app.ui.viewmodel.LibraryTab
 import ua.kinoteka.app.ui.viewmodel.MainViewModel
-import ua.kinoteka.app.util.CloudStreamLauncher
 import ua.kinoteka.app.util.Formatters
-import ua.kinoteka.app.util.ResolvedWatchTarget
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -276,9 +275,6 @@ fun MainLibraryScreen(
     val isWideListGrid = windowInfo.widthClass.isAtLeastMedium
     val usesGridLayout = prefs.viewMode != ViewMode.LIST || isWideListGrid
     val isTvPaired = prefs.isTvSyncEnabled && prefs.pairedTvDeviceId.isNotBlank()
-    val hasCloudStreamTarget = remember(context, prefs.watchTargetMode, isTvPaired) {
-        CloudStreamLauncher.resolveTarget(context, prefs.watchTargetMode, isTvPaired) != ResolvedWatchTarget.None
-    }
     val density = LocalDensity.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -562,7 +558,7 @@ fun MainLibraryScreen(
     var geminiFillTargetTabId by remember { mutableStateOf<String?>(null) }
     var geminiAutoSortOnlyWatchlist by remember { mutableStateOf(false) }
     var showGeminiRecommendationsSheet by remember { mutableStateOf(false) }
-    var autoRunRecommendationQuery by remember { mutableStateOf<String?>(null) }
+    var activeVibeDiscoveryTag by remember { mutableStateOf<String?>(null) }
     var showGeminiKeyRequiredDialog by remember { mutableStateOf(false) }
     var shareTargetTab by remember { mutableStateOf<LibraryTab?>(null) }
     var renameTargetTab by remember { mutableStateOf<LibraryTab?>(null) }
@@ -3046,13 +3042,8 @@ fun MainLibraryScreen(
                 },
                 onGenreClick = onOpenGenre,
                 onVibeTagClick = { tag ->
-                    if (!hasGeminiKey) {
-                        showGeminiKeyRequiredDialog = true
-                    } else {
-                        viewModel.resetRecommendationsState()
-                        autoRunRecommendationQuery = "Фільми з вайбом: $tag"
-                        showGeminiRecommendationsSheet = true
-                    }
+                    viewModel.resetRecommendationsState()
+                    activeVibeDiscoveryTag = tag
                 },
                 onSendInAppRecommendation = { user ->
                     scope.launch {
@@ -3068,7 +3059,7 @@ fun MainLibraryScreen(
                     }
                 },
                 onOpenFullCard = { onOpenFilmDetail(snapshotIds, previewIndex, true) },
-                onWhereToWatch = if (prefs.showWhereToWatchButton || isTvPaired || hasCloudStreamTarget) {
+                onWhereToWatch = if (prefs.showWhereToWatchButton || isTvPaired) {
                     { whereToWatchFilm = previewFilm }
                 } else null,
                 onEvaluateTaste = if (watchedCount >= 15 && hasGeminiKey) {
@@ -3100,9 +3091,6 @@ fun MainLibraryScreen(
         WhereToWatchBottomSheet(
             film = targetFilm,
             onSearch = { uk, orig, yr -> viewModel.searchStreamingLinks(uk, orig, yr) },
-            watchTargetMode = prefs.watchTargetMode,
-            localAdbEnabled = prefs.localAdbEnabled,
-            localAdbPort = prefs.localAdbPort,
             onOpenOnTv = if (isTvPaired) {
                 { directUrl, providerName ->
                     val res = viewModel.sendFilmToTv(targetFilm, directUrl, providerName)
@@ -3176,11 +3164,7 @@ fun MainLibraryScreen(
         GeminiRecommendationsBottomSheet(
             personalFilms = allFilms.filter { it.isPersonal },
             state = recommendationsState,
-            autoRunQuery = autoRunRecommendationQuery,
-            onDismiss = {
-                showGeminiRecommendationsSheet = false
-                autoRunRecommendationQuery = null
-            },
+            onDismiss = { showGeminiRecommendationsSheet = false },
             onRunQuery = { prompt -> viewModel.runGeminiRecommendations(prompt) },
             onOpenLibraryFilm = { film ->
                 showGeminiRecommendationsSheet = false
@@ -3203,6 +3187,51 @@ fun MainLibraryScreen(
                             activeBanner = ActionBannerModel.AddedFromImdb(
                                 addedFilm = added,
                                 folderName = targetListsForRec.firstOrNull()
+                            )
+                        },
+                        onFailure = { err ->
+                            activeBanner = ActionBannerModel.Info(
+                                err.message ?: "Не вдалося додати стрічку"
+                            )
+                        }
+                    )
+                }
+            }
+        )
+    }
+
+    activeVibeDiscoveryTag?.let { selectedTag ->
+        val targetListsForVibe = if (isCustomTab) listOf(selectedTabId) else emptyList()
+        VibeDiscoveryBottomSheet(
+            vibeTag = selectedTag,
+            allFilms = allFilms,
+            aiState = recommendationsState,
+            hasAiConfigured = hasGeminiKey,
+            onDismiss = { activeVibeDiscoveryTag = null },
+            onRunAiDiscovery = {
+                viewModel.runGeminiRecommendations("Стрічки з вайбом «$selectedTag»")
+            },
+            onOpenLibraryFilm = { film ->
+                activeVibeDiscoveryTag = null
+                onOpenFilmDetail(listOf(film.id), 0, false)
+            },
+            onToggleLibraryFavorite = { film -> viewModel.toggleFavorite(film.id) },
+            onToggleLibraryWatched = { film -> handleToggleWatched(film) },
+            onOpenExternalFilm = { tmdbId, mediaType ->
+                activeVibeDiscoveryTag = null
+                onOpenExternalFilm(tmdbId, mediaType, targetListsForVibe)
+            },
+            onAddExternalRecommendation = { resolved, isFav ->
+                viewModel.addExternalRecommendationToLibrary(
+                    resolved = resolved,
+                    customLists = targetListsForVibe,
+                    isFavorite = isFav
+                ) { res ->
+                    res.fold(
+                        onSuccess = { added ->
+                            activeBanner = ActionBannerModel.AddedFromImdb(
+                                addedFilm = added,
+                                folderName = targetListsForVibe.firstOrNull()
                             )
                         },
                         onFailure = { err ->

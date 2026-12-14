@@ -1,7 +1,7 @@
 {
-    "versionCode":  55,
-    "versionName":  "1.4.4",
-    "apkUrl":  "https://github.com/chuuuk/kinoteka/releases/download/v1.4.4/kinoteka-1.4.4.apk",
+    "versionCode":  56,
+    "versionName":  "1.4.5",
+    "apkUrl":  "https://github.com/chuuuk/kinoteka/releases/download/v1.4.5/kinoteka-1.4.5.apk",
     "tvApkUrl":  "https://github.com/chuuuk/kinoteka/releases/download/v1.3.3/kinoteka-tv-1.3.3.apk",
-    "changelog":  "## ✨ Нове у v1.4.4\n• Додано генерацію й збереження 2048-бітної RSA-пари ключів ADB та повний протокол автентифікації AUTH (0x48545541) для локального ADB (127.0.0.1:\u003cport\u003e): підпис токена й надсилання публічного ключа Android ADB для підтвердження на пристрої.\n• Оновлено «Тест ADB» в Інженерному меню та локальний запуск CloudStream (auth_authenticated / auth_key_sent / auth_required / connection_refused / disabled / timeout) зі збереженням чистого fallback MainActivity + буфер обміну."
+    "changelog":  "## ✨ Нове у v1.4.5\n• Залишено запуск CloudStream виключно для спареного Android TV (прибрано локальний запуск на тому самому пристрої та налаштування локального ADB; кнопка LiveTv у заголовку «Де подивитись» показується лише коли підключено ТБ).\n• Додано копіювання української та оригінальної/англійської назви фільму довгим натисканням на екрані деталей із підтвердженням.\n• Додано спеціальний вайб-тег «Неочікуваний кінець» (для стрічок зі справжнім твістом) та оновлено клікабельні вайб-теги: дотик відкриває шторку пошуку за тегом із миттєвим фільтром власної бібліотеки та кнопкою «Підібрати через ШІ»."
 }

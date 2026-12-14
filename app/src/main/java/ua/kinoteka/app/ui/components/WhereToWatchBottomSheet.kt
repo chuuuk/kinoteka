@@ -53,15 +53,12 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ua.kinoteka.app.data.local.FilmEntity
-import ua.kinoteka.app.data.model.WatchTargetMode
 import ua.kinoteka.app.data.remote.StreamingSearchResult
-import ua.kinoteka.app.util.CloudStreamLauncher
-import ua.kinoteka.app.util.ResolvedWatchTarget
 
 /**
- * ModalBottomSheet for «Де подивитись»: concurrently searches 4 Ukrainian streaming sites
- * and routes CloudStream playback/search dynamically between local on-device CloudStream
- * and remote Android TV CloudStream based on [watchTargetMode].
+ * ModalBottomSheet for «Де подивитись»: concurrently searches 4 Ukrainian streaming sites.
+ * Shows a single header LiveTv action button (left of Refresh, on both tablet and mobile layouts)
+ * strictly when paired Android TV is configured; hidden completely otherwise.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -69,9 +66,6 @@ fun WhereToWatchBottomSheet(
     film: FilmEntity,
     onSearch: suspend (titleUk: String, originalTitle: String?, year: Int?) -> List<StreamingSearchResult>,
     onDismiss: () -> Unit,
-    watchTargetMode: WatchTargetMode = WatchTargetMode.AUTO,
-    localAdbEnabled: Boolean = false,
-    localAdbPort: Int = 5555,
     onOpenOnTv: (suspend (directUrl: String, providerName: String) -> Result<Unit>)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -79,22 +73,11 @@ fun WhereToWatchBottomSheet(
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
-    val resolvedTarget = remember(context, watchTargetMode, onOpenOnTv != null) {
-        CloudStreamLauncher.resolveTarget(
-            context = context,
-            mode = watchTargetMode,
-            isTvPaired = onOpenOnTv != null
-        )
-    }
-
     var isLoading by remember(film.id) { mutableStateOf(true) }
     var results by remember(film.id) { mutableStateOf<List<StreamingSearchResult>>(emptyList()) }
     var retryCounter by remember(film.id) { mutableIntStateOf(0) }
-    var isLaunchingCloudStream by remember(film.id) { mutableStateOf(false) }
-    var cloudStreamSent by remember(film.id) { mutableStateOf(false) }
-
-    val showHeaderLiveTv = resolvedTarget is ResolvedWatchTarget.Local ||
-        (resolvedTarget is ResolvedWatchTarget.Tv && onOpenOnTv != null)
+    var isSendingToTv by remember(film.id) { mutableStateOf(false) }
+    var sentToTv by remember(film.id) { mutableStateOf(false) }
 
     LaunchedEffect(film.id, retryCounter) {
         isLoading = true
@@ -154,23 +137,18 @@ fun WhereToWatchBottomSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (showHeaderLiveTv) {
+                    if (onOpenOnTv != null) {
                         val tvBtnShape = RoundedCornerShape(10.dp)
-                        val actionDesc = when (resolvedTarget) {
-                            is ResolvedWatchTarget.Local -> "Відкрити в CloudStream"
-                            ResolvedWatchTarget.Tv -> "Відкрити на ТБ"
-                            ResolvedWatchTarget.None -> ""
-                        }
                         Surface(
                             shape = tvBtnShape,
-                            color = if (cloudStreamSent) {
+                            color = if (sentToTv) {
                                 MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
                             },
                             border = BorderStroke(
                                 1.dp,
-                                if (cloudStreamSent) MaterialTheme.colorScheme.primary
+                                if (sentToTv) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                             ),
                             tonalElevation = 0.dp,
@@ -178,89 +156,55 @@ fun WhereToWatchBottomSheet(
                             modifier = Modifier
                                 .size(36.dp)
                                 .clip(tvBtnShape)
-                                .clickable(enabled = !isLaunchingCloudStream) {
+                                .clickable(enabled = !isSendingToTv) {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    when (resolvedTarget) {
-                                        is ResolvedWatchTarget.Local -> {
-                                            val launchRes = CloudStreamLauncher.launchLocal(
-                                                context = context,
-                                                titleUk = film.titleUk,
-                                                originalTitle = film.originalTitle,
-                                                localAdbEnabled = localAdbEnabled,
-                                                localAdbPort = localAdbPort
-                                            )
-                                            launchRes.fold(
-                                                onSuccess = { msg ->
-                                                    cloudStreamSent = true
-                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                                    scope.launch {
-                                                        delay(1800)
-                                                        cloudStreamSent = false
-                                                    }
-                                                },
-                                                onFailure = { err ->
-                                                    Toast.makeText(
-                                                        context,
-                                                        err.message ?: "Не вдалося відкрити CloudStream",
-                                                        Toast.LENGTH_LONG
-                                                    ).show()
-                                                }
-                                            )
-                                        }
-
-                                        ResolvedWatchTarget.Tv -> {
-                                            val tvCallback = onOpenOnTv ?: return@clickable
-                                            val preferred = results.firstOrNull { it.isDirectLink } ?: results.firstOrNull()
-                                            isLaunchingCloudStream = true
-                                            cloudStreamSent = false
-                                            scope.launch {
-                                                val res = tvCallback(
-                                                    preferred?.url.orEmpty(),
-                                                    preferred?.serviceName ?: "CloudStream"
-                                                )
-                                                isLaunchingCloudStream = false
-                                                res.fold(
-                                                    onSuccess = {
-                                                        cloudStreamSent = true
-                                                        Toast.makeText(
-                                                            context,
-                                                            "Відправлено на ТБ: ${film.titleUk}",
-                                                            Toast.LENGTH_SHORT
-                                                        ).show()
-                                                        delay(2200)
-                                                        cloudStreamSent = false
-                                                    },
-                                                    onFailure = { err ->
-                                                        Toast.makeText(
-                                                            context,
-                                                            err.message ?: "Помилка відправки на ТБ",
-                                                            Toast.LENGTH_SHORT
-                                                        ).show()
-                                                    }
-                                                )
+                                    val preferred = results.firstOrNull { it.isDirectLink } ?: results.firstOrNull()
+                                    isSendingToTv = true
+                                    sentToTv = false
+                                    scope.launch {
+                                        val res = onOpenOnTv(
+                                            preferred?.url.orEmpty(),
+                                            preferred?.serviceName ?: "CloudStream"
+                                        )
+                                        isSendingToTv = false
+                                        res.fold(
+                                            onSuccess = {
+                                                sentToTv = true
+                                                Toast.makeText(
+                                                    context,
+                                                    "Відправлено на ТБ: ${film.titleUk}",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                                delay(2200)
+                                                sentToTv = false
+                                            },
+                                            onFailure = { err ->
+                                                Toast.makeText(
+                                                    context,
+                                                    err.message ?: "Помилка відправки на ТБ",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
                                             }
-                                        }
-
-                                        ResolvedWatchTarget.None -> Unit
+                                        )
                                     }
                                 }
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 when {
-                                    isLaunchingCloudStream -> CircularProgressIndicator(
+                                    isSendingToTv -> CircularProgressIndicator(
                                         modifier = Modifier.size(16.dp),
                                         strokeWidth = 2.dp,
                                         color = MaterialTheme.colorScheme.primary
                                     )
-                                    cloudStreamSent -> Icon(
+                                    sentToTv -> Icon(
                                         imageVector = Icons.Rounded.Check,
-                                        contentDescription = "Готово",
+                                        contentDescription = "Відправлено на ТБ",
                                         tint = MaterialTheme.colorScheme.onPrimary,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     else -> Icon(
                                         imageVector = Icons.Rounded.LiveTv,
-                                        contentDescription = actionDesc,
+                                        contentDescription = "Відкрити на ТБ",
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(19.dp)
                                     )

@@ -2417,24 +2417,6 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         setSeriesBlockOrder(ua.kinoteka.app.data.model.SeriesAccordionBlock.defaultOrder)
     }
 
-    fun setWatchTargetMode(mode: ua.kinoteka.app.data.model.WatchTargetMode) {
-        viewModelScope.launch {
-            repository.preferencesRepository.setWatchTargetMode(mode)
-        }
-    }
-
-    fun setLocalAdbEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            repository.preferencesRepository.setLocalAdbEnabled(enabled)
-        }
-    }
-
-    fun setLocalAdbPort(port: Int) {
-        viewModelScope.launch {
-            repository.preferencesRepository.setLocalAdbPort(port)
-        }
-    }
-
     suspend fun loadTvSpecialEpisodes(tmdbId: Int): List<SpecialEpisodeItem> =
         repository.getTvSpecialEpisodes(tmdbId)
 

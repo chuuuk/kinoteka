@@ -24,7 +24,6 @@ import ua.kinoteka.app.data.model.ListDensity
 import ua.kinoteka.app.data.model.SeriesAccordionBlock
 import ua.kinoteka.app.data.model.ThemeMode
 import ua.kinoteka.app.data.model.ViewMode
-import ua.kinoteka.app.data.model.WatchTargetMode
 import ua.kinoteka.app.util.AiKeyValidator
 import ua.kinoteka.app.util.NotificationHelper
 import ua.kinoteka.app.util.SecureKeyStore
@@ -51,9 +50,6 @@ class PreferencesRepository(private val context: Context) {
         val HIDDEN_BUILTIN_TABS = stringPreferencesKey("hidden_builtin_tabs_json")
         val BUILTIN_TAB_TITLES = stringPreferencesKey("builtin_tab_titles_json")
         val SHOW_WHERE_TO_WATCH = booleanPreferencesKey("show_where_to_watch_button")
-        val WATCH_TARGET_MODE = stringPreferencesKey("watch_target_mode")
-        val LOCAL_ADB_ENABLED = booleanPreferencesKey("local_adb_enabled")
-        val LOCAL_ADB_PORT = intPreferencesKey("local_adb_port")
         val IS_TV_SYNC_ENABLED = booleanPreferencesKey("is_tv_sync_enabled")
         val PAIRED_TV_DEVICE_ID = stringPreferencesKey("paired_tv_device_id")
         val SHOW_SPECIAL_EPISODES = booleanPreferencesKey("show_special_episodes")
@@ -161,9 +157,6 @@ class PreferencesRepository(private val context: Context) {
             hiddenBuiltInTabs = hiddenBuiltInTabs,
             builtInTabTitles = builtInTabTitles,
             showWhereToWatchButton = prefs[Keys.SHOW_WHERE_TO_WATCH] ?: false,
-            watchTargetMode = WatchTargetMode.fromKey(prefs[Keys.WATCH_TARGET_MODE]),
-            localAdbEnabled = prefs[Keys.LOCAL_ADB_ENABLED] ?: false,
-            localAdbPort = (prefs[Keys.LOCAL_ADB_PORT] ?: UserPreferences.DEFAULT_LOCAL_ADB_PORT).coerceIn(1, 65535),
             isTvSyncEnabled = prefs[Keys.IS_TV_SYNC_ENABLED] ?: false,
             pairedTvDeviceId = prefs[Keys.PAIRED_TV_DEVICE_ID] ?: "",
             showSpecialEpisodes = prefs[Keys.SHOW_SPECIAL_EPISODES] ?: true,
@@ -255,18 +248,6 @@ class PreferencesRepository(private val context: Context) {
         val arr = JSONArray()
         normalized.forEach { arr.put(it.key) }
         context.dataStore.edit { it[Keys.SERIES_BLOCK_ORDER] = arr.toString() }
-    }
-
-    suspend fun setWatchTargetMode(mode: WatchTargetMode) {
-        context.dataStore.edit { it[Keys.WATCH_TARGET_MODE] = mode.key }
-    }
-
-    suspend fun setLocalAdbEnabled(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.LOCAL_ADB_ENABLED] = enabled }
-    }
-
-    suspend fun setLocalAdbPort(port: Int) {
-        context.dataStore.edit { it[Keys.LOCAL_ADB_PORT] = port.coerceIn(1, 65535) }
     }
 
     suspend fun toggleWatchedSpecialEpisode(episodeKey: String): Boolean {
@@ -442,7 +423,6 @@ class PreferencesRepository(private val context: Context) {
             it[Keys.HIDDEN_BUILTIN_TABS] = "[]"
             it[Keys.BUILTIN_TAB_TITLES] = "{}"
             it[Keys.SHOW_WHERE_TO_WATCH] = false
-            it[Keys.WATCH_TARGET_MODE] = WatchTargetMode.AUTO.key
             it[Keys.IS_TV_SYNC_ENABLED] = false
             it[Keys.PAIRED_TV_DEVICE_ID] = ""
             it[Keys.SHOW_SPECIAL_EPISODES] = true

@@ -407,36 +407,6 @@ enum class SeriesAccordionBlock(val key: String, val labelUk: String) {
     }
 }
 
-/**
- * Routing mode for «Де подивитись» CloudStream playback/search launch.
- */
-enum class WatchTargetMode(
-    val key: String,
-    val labelUk: String,
-    val descriptionUk: String
-) {
-    AUTO(
-        key = "auto",
-        labelUk = "Авто",
-        descriptionUk = "Локальний CloudStream на цьому пристрої (якщо встановлено), інакше — запуск на ТБ"
-    ),
-    ALWAYS_TV(
-        key = "tv",
-        labelUk = "Завжди на ТБ",
-        descriptionUk = "Завжди надсилати посилання або назву на підключений телевізор"
-    ),
-    ALWAYS_LOCAL(
-        key = "local",
-        labelUk = "Завжди на цьому пристрої",
-        descriptionUk = "Завжди відкривати в локальному CloudStream на цьому пристрої"
-    );
-
-    companion object {
-        fun fromKey(key: String?): WatchTargetMode =
-            entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) } ?: AUTO
-    }
-}
-
 data class SimilarFilmItem(
     val tmdbResult: TmdbSearchResult,
     val reasonUk: String

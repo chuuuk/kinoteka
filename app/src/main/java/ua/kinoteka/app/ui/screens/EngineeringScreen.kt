@@ -37,7 +37,6 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.AlertDialog
@@ -88,8 +87,6 @@ import ua.kinoteka.app.data.remote.SharedSyncStats
 import ua.kinoteka.app.data.remote.StreamingSearchResult
 import ua.kinoteka.app.ui.components.KinotekaSnackbarHost
 import ua.kinoteka.app.util.AppLogger
-import ua.kinoteka.app.util.CloudStreamLauncher
-import ua.kinoteka.app.util.LocalAdbTestResult
 import ua.kinoteka.app.util.LogLevel
 import ua.kinoteka.app.util.NotificationHelper
 import ua.kinoteka.app.util.TestNotificationType
@@ -100,8 +97,6 @@ fun EngineeringScreen(
     libraryFilms: List<FilmEntity> = emptyList(),
     sharedSyncStats: SharedSyncStats = SharedSyncStats(),
     connectedAiProviders: List<AiProviderSettings> = emptyList(),
-    localAdbEnabled: Boolean = false,
-    localAdbPort: Int = 5555,
     onBack: () -> Unit,
     onTestAiProvider: suspend (AiProviderSettings) -> Result<String>,
     onSearchStreaming: suspend (titleUk: String, originalTitle: String?, year: Int?) -> List<StreamingSearchResult>,
@@ -124,10 +119,6 @@ fun EngineeringScreen(
 
     // Shared lists force-sync diagnostic state
     var isSyncingSharedLists by remember { mutableStateOf(false) }
-
-    // Local ADB connection diagnostic state
-    var isTestingAdb by remember { mutableStateOf(false) }
-    var adbTestResult by remember { mutableStateOf<LocalAdbTestResult?>(null) }
 
     // Streaming search diagnostics state
     var testTitleUk by remember { mutableStateOf("Дюна") }
@@ -204,26 +195,15 @@ fun EngineeringScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "v1.4.4\n" +
-                        "• Додано генерацію й збереження 2048-бітної RSA-пари ключів ADB (у приватному сховищі застосунку filesDir/adb) та повний протокол автентифікації AUTH (0x48545541) для локального ADB (127.0.0.1:<port>): підпис токена (ADB_AUTH_SIGNATURE) і надсилання публічного ключа у форматі Android ADB (ADB_AUTH_RSAPUBLICKEY) для підтвердження на пристрої.\n" +
-                        "• Оновлено «Тест ADB» в Інженерному меню та локальний запуск CloudStream: чіткі статуси українською та детальне діагностичне логування (auth_authenticated, auth_key_sent, auth_required / 0x48545541, connection_refused, disabled, timeout) із миттєвим резервним запуском MainActivity + буфер обміну.\n\n" +
-                        "v1.4.3\n" +
-                        "• Перенесено кнопку CloudStream (LiveTv) із повторюваних рядків джерел на єдину кнопку в заголовку шторки «Де подивитись» ліворуч від оновлення (на планшетах і телефонах): один дотик запускає чистий пошук/відкриття стрічки в CloudStream із копіюванням назви в буфер та опційним локальним ADB.\n" +
-                        "• Додано «Тест ADB» в Інженерному меню (Тестування та діагностика) для перевірки підключення до 127.0.0.1:<port> із зрозумілим статусом українською та детальним логуванням діагностичних кодів (reachable, auth_required / 0x48545541, connection_refused, disabled).\n\n" +
-                        "v1.4.2\n" +
-                        "• Виправлено падіння локального запуску CloudStream у DownloadedPlayerActivity: повністю прибрано Intent.ACTION_SEND, запуск тепер чисто відкриває MainActivity із копіюванням назви в буфер, інженерною діагностикою PackageManager та опційним локальним ADB автопошуком (127.0.0.1:<port>) у Налаштуваннях.\n" +
-                        "• Клікабельні вайб-теги на картках і у швидкому перегляді: натискання на будь-який вайб-тег миттєво відкриває «Рекомендації» із заповненим і запущеним запитом «Фільми з вайбом: <тег>» для пошуку схожих стрічок у бібліотеці та IMDb.\n" +
-                        "• Збалансовано генерацію вайб-тегів (3–4 практичні українські теги: явні тематичні/контекстні на кшталт «Різдвяний фільм», «Геловін», «Сімейний перегляд», «Подорожі в часі» + настрій/темп) та посилено надійність із автоматичним переходом на резервний провайдер при порожній чи некоректній відповіді й детальним діагностичним логуванням причин помилок.\n\n" +
-                        "v1.4.1\n" +
-                        "• Повернуто чистий інтерфейс «Де подивитись?»: прибрано суфікси «· ТБ» / «· CloudStream» із головної кнопки на картках та видалено зайву верхню синю кнопку «Відкрити в CloudStream (...)» усередині шторки.\n" +
-                        "• Уніфіковано іконку перегляду в рядках джерел шторки «Де подивитись»: іконку монітора замінено на LiveTv (телевізор із трикутником Play) з автоматичним пріоритетом — якщо на пристрої встановлено CloudStream (включно з beta/prerelease), кнопка відкриває локальний CloudStream; інакше, якщо підключено ТБ, надсилає на Android TV; якщо нічого не налаштовано — іконка приховується, залишаючи лише посилання у браузер.\n" +
-                        "• Покращено локальний запуск CloudStream: автоматичне копіювання назви в буфер, каскад інтентів ACTION_SEARCH (SearchManager.QUERY) → ACTION_SEND (text/plain) → резервний запуск пакета з детальним діагностичним логуванням маршруту виконання.\n\n" +
+                    text = "v1.4.5\n" +
+                        "• Запуск CloudStream залишено виключно для спареного Android TV: прибрано запуск на тому самому пристрої, налаштування локального ADB та пов'язані діагностичні пункти; кнопка LiveTv у заголовку «Де подивитись» (ліворуч від оновлення, на телефонах і планшетах) показується лише коли підключено ТБ.\n" +
+                        "• Додано копіювання української та оригінальної/англійської назви фільму довгим натисканням на екрані деталей із підтвердженням.\n" +
+                        "• Додано спеціальний вайб-тег «Неочікуваний кінець» (генерується лише для стрічок зі справжнім несподіваним фіналом/твістом) та оновлено клікабельні вайб-теги: дотик відкриває шторку пошуку за тегом із миттєвим фільтром власної бібліотеки та кнопкою «Підібрати через ШІ» для пошуку нових стрічок.\n\n" +
                         "v1.4.0\n" +
                         "• Виправлено контрастність іконок та годинника системного рядка стану у світлій темі на всіх екранах, переходах і модальних шторках (включно з «Рекомендації»): додано динамічну синхронізацію isAppearanceLightStatusBars / isAppearanceLightNavigationBars для вікон активності та ModalBottomSheet.\n" +
-                        "• Відновлено атмосферні вайб-теги на картках фільмів і серіалів: виправлено JSON-схему генерації для всіх налаштованих ШІ-провайдерів, забезпечено неруйнівне злиття під час синхронізації Room/Firestore, додано відображення у швидкому перегляді й на екрані деталей, а також ручну кнопку «Підібрати вайб-теги» / оновлення без видалення стрічки.\n" +
+                        "• Відновлено й покращено атмосферні вайб-теги на картках фільмів і серіалів: збалансовано генерацію 3–4 практичних тегів для всіх налаштованих ШІ-провайдерів із резервним перемиканням при порожній чи некоректній відповіді, неруйнівним злиттям Room/Firestore, відображенням у швидкому перегляді й на екрані деталей та ручною кнопкою «Підібрати вайб-теги» / оновлення.\n" +
                         "• Спрощено файл «Швидкого входу» під хмарну модель: стандартний експорт/імпорт акаунту містить виключно конфігурацію Firebase та Email/Пароль без ШІ-ключів (застарілі поля ключів у старих файлах ігноруються без перезапису app_config/shared_keys), а резервний експорт/імпорт ШІ-конфігу залишено тільки для адміністратора.\n" +
                         "• Кастомізація карток серіалів: додано перемикач «Тематичні серії серіалів» (вимкнено за замовчуванням) та налаштування порядку трьох акордеонів («Спеціальні епізоди», «Тематичні та святкові серії», «Схожі») кнопками ↑/↓ зі скиданням; новий блок «Тематичні та святкові серії» підбирає реальні серії зі звичайних сезонів за пресетами (Різдвяні / Новорічні, Геловінські, Інші святкові) або власною темою з відміткою перегляду оком, лічильником «X з Y» і синхронізацією у Firestore; оновлено метадані спецвипусків (S00E{N} · рік · тривалість та оригінальна назва).\n" +
-                        "• Розділено маршрутизацію «Де подивитись» між локальним CloudStream на цьому пристрої та Android TV: 3 режими в Налаштуваннях («Авто», «Завжди на ТБ», «Завжди на цьому пристрої»), виявлення com.lagradost.cloudstream3, автоматичне копіювання назви й динамічні підписи кнопок.\n" +
                         "• Додано адаптивну підтримку планшетів і альбомної орієнтації (Compact / Medium / Expanded): багатоколонкова сітка бібліотеки на екранах від 600 dp, бокова навігація NavigationRail у широкому альбомному режимі, двоколонковий екран деталей (≥ 840 dp) та центрована максимальна ширина (720 dp) для Налаштувань, Інженерного меню, Експорту й Масового імпорту.\n\n" +
                         "v1.3.9\n" +
                         "• Уніфікована динамічна валідація ключів і моделей для всіх ШІ-провайдерів: прибрано жорсткі клієнтські перевірки префіксів/довжини ключів (AIza, sk-, gsk_ тощо), порожнє поле ключа ніколи не показує помилку, перевіряється саме введений slug у «Основна модель» живим HTTP-запитом із точним статусом (200 із назвою моделі та мс, 429 квота, 401/403 ключ, 404 модель), а збереження в app_config/shared_keys відбувається лише після успішної перевірки або фактичної зміни конфігу.\n" +
@@ -779,102 +759,6 @@ fun EngineeringScreen(
                                 )
                             }
                         }
-                    }
-                }
-
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-                    modifier = Modifier.padding(vertical = 4.dp)
-                )
-
-                Text(
-                    text = "Тест ADB (локальний)",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "Перевіряє підключення до 127.0.0.1:$localAdbPort (" +
-                        (if (localAdbEnabled) "увімкнено в Налаштуваннях" else "вимкнено в Налаштуваннях") +
-                        ") і записує діагностичний статус у журнал.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                OutlinedButton(
-                    onClick = {
-                        if (isTestingAdb) return@OutlinedButton
-                        isTestingAdb = true
-                        scope.launch {
-                            val res = CloudStreamLauncher.testLocalAdbConnection(
-                                context = context,
-                                enabled = localAdbEnabled,
-                                port = localAdbPort
-                            )
-                            adbTestResult = res
-                            isTestingAdb = false
-                            snackbarHostState.showSnackbar(res.messageUk)
-                        }
-                    },
-                    enabled = !isTestingAdb,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (isTestingAdb) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Перевірка 127.0.0.1:$localAdbPort...")
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Terminal,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Тест ADB",
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-                adbTestResult?.let { res ->
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (res.isOk) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                        } else {
-                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
-                        },
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (res.isOk) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-                            } else {
-                                MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-                            }
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "${res.messageUk}\n[${res.diagnosticCode}]",
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = FontFamily.Monospace
-                            ),
-                            color = if (res.isOk) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            },
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                        )
                     }
                 }
 

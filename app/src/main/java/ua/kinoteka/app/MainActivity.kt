@@ -653,8 +653,6 @@ private fun KinotekaNavHost(
                     libraryFilms = libraryFilms,
                     sharedSyncStats = sharedSyncStats,
                     connectedAiProviders = connectedAiProviders,
-                    localAdbEnabled = savedPrefs.localAdbEnabled,
-                    localAdbPort = savedPrefs.localAdbPort,
                     onBack = { navController.popBackStack() },
                     onTestAiProvider = { settings -> viewModel.testAiProvider(settings) },
                     onSearchStreaming = { titleUk, originalTitle, year ->
