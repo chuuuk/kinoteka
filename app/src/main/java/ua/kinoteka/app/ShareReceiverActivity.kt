@@ -12,6 +12,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,12 +22,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
@@ -34,6 +38,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -45,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,14 +59,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
+import ua.kinoteka.app.data.local.FilmEntity
 import ua.kinoteka.app.data.model.GeminiExtractionResult
 import ua.kinoteka.app.data.model.TmdbSearchResult
 import ua.kinoteka.app.data.repository.KinotekaRepository
 import ua.kinoteka.app.ui.components.FavoriteFlameButton
+import ua.kinoteka.app.ui.components.GenreTagChip
 import ua.kinoteka.app.ui.components.ImdbRatingInline
 import ua.kinoteka.app.ui.components.PosterImage
 import ua.kinoteka.app.ui.theme.KinotekaTheme
@@ -242,6 +253,8 @@ private fun ShareReceiverBottomSheet(
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var favoriteIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedCustomList by remember { mutableStateOf<String?>(null) }
+    var previewItem by remember { mutableStateOf<TmdbSearchResult?>(null) }
+    val previewDetailsCache = remember { mutableStateMapOf<String, FilmEntity>() }
 
     var isSaving by remember { mutableStateOf(false) }
     var savingProgressCurrent by remember { mutableIntStateOf(0) }
@@ -531,12 +544,8 @@ private fun ShareReceiverBottomSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(cardShape)
-                                .clickable(enabled = !alreadySaved && !isSaving) {
-                                    selectedIds = if (isChecked) {
-                                        selectedIds - item.compositeId
-                                    } else {
-                                        selectedIds + item.compositeId
-                                    }
+                                .clickable(enabled = !isSaving) {
+                                    previewItem = item
                                 },
                             shape = cardShape,
                             color = if (isChecked && !alreadySaved) {
@@ -751,6 +760,406 @@ private fun ShareReceiverBottomSheet(
                                 Text(
                                     if (itemsToSave.size > 1) "Додати (${itemsToSave.size})" else "Додати"
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    previewItem?.let { activePreview ->
+        val alreadySaved = existingIds.contains(activePreview.compositeId)
+        val existingFilm = existingById[activePreview.compositeId]
+        val cachedDetails = existingFilm ?: previewDetailsCache[activePreview.compositeId]
+        val isPreviewFavorite = existingFilm?.isFavorite ?: favoriteIds.contains(activePreview.compositeId)
+
+        ShareSearchItemPreviewDialog(
+            item = activePreview,
+            cachedDetails = cachedDetails,
+            alreadySaved = alreadySaved,
+            isFavorite = isPreviewFavorite,
+            customListNames = customLists.map { it.name },
+            initialSelectedList = selectedCustomList,
+            onLoadDetails = {
+                repository.getOrFetchFilmForView(
+                    tmdbId = activePreview.tmdbId,
+                    mediaType = activePreview.mediaType
+                ).getOrNull()?.first?.also { loaded ->
+                    previewDetailsCache[activePreview.compositeId] = loaded
+                }
+            },
+            onToggleFavorite = {
+                if (existingFilm != null) {
+                    scope.launch { repository.toggleFavorite(existingFilm) }
+                } else {
+                    val nextFav = !favoriteIds.contains(activePreview.compositeId)
+                    favoriteIds = if (nextFav) {
+                        favoriteIds + activePreview.compositeId
+                    } else {
+                        favoriteIds - activePreview.compositeId
+                    }
+                }
+            },
+            onAddToList = { chosenList ->
+                selectedCustomList = chosenList
+                val targetLists = listOfNotNull(chosenList)
+                val saveRes = repository.addFilmFromTmdb(
+                    tmdbId = activePreview.tmdbId,
+                    mediaType = activePreview.mediaType,
+                    isWatched = false,
+                    isRewatch = false,
+                    isFavorite = favoriteIds.contains(activePreview.compositeId),
+                    customLists = targetLists
+                )
+                saveRes.fold(
+                    onSuccess = { added ->
+                        selectedIds = selectedIds - activePreview.compositeId
+                        previewDetailsCache[activePreview.compositeId] = added
+                        Toast.makeText(
+                            context,
+                            "Додано в Кінотеку: ${added.titleUk}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        previewItem = null
+                        Result.success(Unit)
+                    },
+                    onFailure = { err ->
+                        Result.failure(err)
+                    }
+                )
+            },
+            onDismiss = { previewItem = null }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ShareSearchItemPreviewDialog(
+    item: TmdbSearchResult,
+    cachedDetails: FilmEntity?,
+    alreadySaved: Boolean,
+    isFavorite: Boolean,
+    customListNames: List<String>,
+    initialSelectedList: String?,
+    onLoadDetails: suspend () -> FilmEntity?,
+    onToggleFavorite: () -> Unit,
+    onAddToList: suspend (selectedList: String?) -> Result<Unit>,
+    onDismiss: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var details by remember(item.compositeId, cachedDetails) { mutableStateOf(cachedDetails) }
+    var isLoadingDetails by remember(item.compositeId) { mutableStateOf(cachedDetails == null) }
+    var selectedList by remember(item.compositeId, initialSelectedList) { mutableStateOf(initialSelectedList) }
+    var isAdding by remember(item.compositeId) { mutableStateOf(false) }
+    var addError by remember(item.compositeId) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(item.compositeId) {
+        if (details == null) {
+            isLoadingDetails = true
+            val loaded = runCatching { onLoadDetails() }.getOrNull()
+            if (loaded != null) {
+                details = loaded
+            }
+            isLoadingDetails = false
+        }
+    }
+
+    val displayTitle = details?.titleUk?.takeIf { it.isNotBlank() } ?: item.title
+    val displayOrig = (details?.originalTitle ?: item.originalTitle)
+        .trim()
+        .takeIf { it.isNotBlank() && !it.equals(displayTitle, ignoreCase = true) }
+    val displayYear = details?.year ?: item.year
+    val displayRating = Formatters.formatImdbRating(details?.displayRating ?: item.voteAverage)
+    val displayDuration = details?.let { d ->
+        if (d.mediaType.equals("tv", ignoreCase = true)) {
+            Formatters.formatSeasons(d.seasonsCount) ?: Formatters.formatRuntime(d.runtimeMinutes)
+        } else {
+            Formatters.formatRuntime(d.runtimeMinutes)
+        }
+    }
+    val displayGenres = details?.genres.orEmpty()
+    val displayPoster = details?.posterUrl ?: item.posterUrl
+    val resolvedOverview = details?.overview?.takeIf { it.isNotBlank() }
+        ?: details?.overviewEn?.takeIf { it.isNotBlank() }
+        ?: item.overview.takeIf { it.isNotBlank() }
+
+    Dialog(
+        onDismissRequest = { if (!isAdding) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 24.dp)
+                .widthIn(max = 520.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            tonalElevation = 0.dp,
+            shadowElevation = 6.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Header: Poster + Metadata + Close / Favorite
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    PosterImage(
+                        posterUrl = displayPoster,
+                        title = displayTitle,
+                        cornerRadius = 12.dp,
+                        modifier = Modifier.width(92.dp)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = displayTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (displayOrig != null) {
+                                    Text(
+                                        text = displayOrig,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            FavoriteFlameButton(
+                                isFavorite = isFavorite,
+                                onToggle = { if (!isAdding) onToggleFavorite() },
+                                buttonSize = 34.dp
+                            )
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (displayRating != null) {
+                                ImdbRatingInline(ratingText = displayRating, labelSuffix = "IMDb")
+                            }
+                            val tail = listOfNotNull(
+                                displayYear?.toString(),
+                                item.category.labelUk,
+                                displayDuration
+                            ).joinToString(" · ")
+                            if (displayRating != null && tail.isNotBlank()) {
+                                Text(
+                                    text = "·",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (tail.isNotBlank()) {
+                                Text(
+                                    text = tail,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        if (displayGenres.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(top = 2.dp)
+                            ) {
+                                displayGenres.take(4).forEach { genre ->
+                                    GenreTagChip(
+                                        genre = genre,
+                                        enabled = false,
+                                        onClick = {}
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                // Scrollable Full Synopsis / Description
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Опис",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (isLoadingDetails && resolvedOverview.isNullOrBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = "Завантаження опису...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else if (!resolvedOverview.isNullOrBlank()) {
+                        Text(
+                            text = resolvedOverview,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    } else {
+                        Text(
+                            text = "Опис відсутній",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontStyle = FontStyle.Italic,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // Target List Selector Chips (when not already in library)
+                if (!alreadySaved) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Додати до списку",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            TargetListChip(
+                                label = "Подивитись",
+                                selected = selectedList == null,
+                                onClick = { if (!isAdding) selectedList = null }
+                            )
+                            customListNames.forEach { listName ->
+                                TargetListChip(
+                                    label = listName,
+                                    selected = selectedList == listName,
+                                    onClick = { if (!isAdding) selectedList = listName }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (!addError.isNullOrBlank()) {
+                    Text(
+                        text = addError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                // Bottom Actions: «Закрити» + «+ Додати»
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        enabled = !isAdding,
+                        onClick = onDismiss
+                    ) {
+                        Text("Закрити")
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    if (alreadySaved) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "У бібліотеці",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    } else {
+                        Button(
+                            enabled = !isAdding,
+                            onClick = {
+                                if (isAdding) return@Button
+                                isAdding = true
+                                addError = null
+                                scope.launch {
+                                    val res = onAddToList(selectedList)
+                                    isAdding = false
+                                    res.onFailure { err ->
+                                        addError = err.message ?: "Не вдалося додати стрічку"
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                        ) {
+                            if (isAdding) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Додавання...")
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Додати")
                             }
                         }
                     }
