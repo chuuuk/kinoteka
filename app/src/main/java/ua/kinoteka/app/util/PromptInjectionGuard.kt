@@ -176,13 +176,20 @@ object PromptInjectionGuard {
         "<external_metadata>\n${escapeXml(sanitized)}\n</external_metadata>"
 
     /**
-     * Checks whether a parsed JSON object from Gemini indicates a policy refusal (`{"blocked": true}`).
+     * Checks whether a parsed JSON object from Gemini indicates an explicit policy refusal (`{"blocked": true}`).
+     * Ignores `blocked` key if a valid output payload (`episodes`, `candidates`, `results`, `items`) is present.
      */
     fun checkModelBlockedResponse(jsonObj: JSONObject?, context: String) {
-        if (jsonObj != null && jsonObj.optBoolean("blocked", false)) {
-            val reason = "model_refusal:$context"
-            logBlocked(reason)
-            throw PromptInjectionException(reason)
+        if (jsonObj != null) {
+            val hasValidPayload = jsonObj.has("episodes") ||
+                jsonObj.has("candidates") ||
+                jsonObj.has("results") ||
+                jsonObj.has("items")
+            if (jsonObj.optBoolean("blocked", false) && !hasValidPayload) {
+                val reason = "model_refusal:$context"
+                logBlocked(reason)
+                throw PromptInjectionException(reason)
+            }
         }
     }
 

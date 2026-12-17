@@ -40,8 +40,8 @@ android {
         applicationId = "ua.kinoteka.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 58
-        versionName = "1.4.7"
+        versionCode = 60
+        versionName = "1.3.9"
 
         buildConfigField("String", "DEFAULT_TMDB_API_KEY", "\"${localProp("TMDB_API_KEY")}\"")
         buildConfigField("String", "DEFAULT_OMDB_API_KEY", "\"${localProp("OMDB_API_KEY")}\"")
@@ -51,11 +51,12 @@ android {
     }
 
     val releaseKeystorePath = signingProp("KEYSTORE_FILE").ifBlank { "kinoteka-release.jks" }
-    val releaseKeystoreFile = file(releaseKeystorePath)
+    val releaseKeystoreFile = rootProject.file(releaseKeystorePath).takeIf { it.exists() }
+        ?: file(releaseKeystorePath).takeIf { it.exists() }
     val releaseStorePassword = signingProp("KEYSTORE_PASSWORD")
     val releaseKeyAlias = signingProp("KEY_ALIAS")
     val releaseKeyPassword = signingProp("KEY_PASSWORD")
-    val hasReleaseSigning = releaseKeystoreFile.exists() &&
+    val hasReleaseSigning = releaseKeystoreFile != null &&
         releaseStorePassword.isNotBlank() &&
         releaseKeyAlias.isNotBlank() &&
         releaseKeyPassword.isNotBlank()
@@ -78,6 +79,8 @@ android {
             isDebuggable = false
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
+            } else {
+                signingConfig = signingConfigs.getByName("debug")
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

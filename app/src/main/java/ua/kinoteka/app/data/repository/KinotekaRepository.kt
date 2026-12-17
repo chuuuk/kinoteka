@@ -145,7 +145,12 @@ class KinotekaRepository(
     val sharedListFilmIds: StateFlow<Set<String>> = _sharedListFilmIds.asStateFlow()
 
     private val isCurrentUserAdminNow: Boolean
-        get() = FirebaseManager.isAdminEmail(firebaseManager.authState.value.email)
+        get() {
+            val auth = firebaseManager.authState.value
+            val meUid = auth.uid.orEmpty()
+            val meDoc = registeredUsers.value.firstOrNull { it.uid == meUid }
+            return (meDoc?.isAdmin == true) || FirebaseManager.isAdminEmail(auth.email)
+        }
 
     fun syncVisiblePeerLibraries(visiblePeers: List<AppUser>) {
         firebaseManager.syncVisiblePeerLibraries(visiblePeers)

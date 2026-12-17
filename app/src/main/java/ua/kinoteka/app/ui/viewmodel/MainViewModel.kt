@@ -224,9 +224,14 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         .map { list -> list.associateBy { it.uid } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
-    val isCurrentUserAdmin: StateFlow<Boolean> = authState
-        .map { auth -> auth.isSignedIn && FirebaseManager.isAdminEmail(auth.email) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val isCurrentUserAdmin: StateFlow<Boolean> = combine(
+        registeredUsers,
+        authState
+    ) { users, auth ->
+        val meUid = auth.uid.orEmpty()
+        val meDoc = users.firstOrNull { it.uid == meUid }
+        auth.isSignedIn && ((meDoc?.isAdmin == true) || FirebaseManager.isAdminEmail(auth.email))
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     /** All users (excluding self) for Admin management UI — active first, then pending, alphabetically. */
     val adminManagedUsers: StateFlow<List<AppUser>> = combine(

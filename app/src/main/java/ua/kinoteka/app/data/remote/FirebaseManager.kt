@@ -296,11 +296,17 @@ class FirebaseManager(private val context: Context) {
             .ifBlank { "Користувач" }
 
         try {
+            val currentDoc = runCatching {
+                db.collection(COLLECTION_USERS).document(user.uid).get().await()
+            }.getOrNull()
+            val existingIsAdmin = currentDoc?.getBoolean("isAdmin") == true
+            val isAdmin = existingIsAdmin || isAdminEmail(email)
+
             val payload = hashMapOf<String, Any>(
                 "uid" to user.uid,
                 "displayName" to resolvedName,
                 "email" to email,
-                "isAdmin" to isAdminEmail(email),
+                "isAdmin" to isAdmin,
                 "isPending" to false,
                 "updatedAt" to System.currentTimeMillis()
             )
@@ -326,10 +332,10 @@ class FirebaseManager(private val context: Context) {
         val uid = user.uid
         val email = user.email.orEmpty().trim()
         val normEmail = email.lowercase()
-        val isAdmin = isAdminEmail(normEmail)
 
         var existingDisplayName: String? = null
         var existingHasAllowedContacts = false
+        var existingIsAdmin = false
         try {
             val currentDoc = runCatching {
                 db.collection(COLLECTION_USERS).document(uid).get(Source.SERVER).await()
@@ -339,10 +345,13 @@ class FirebaseManager(private val context: Context) {
             if (currentDoc.exists()) {
                 existingDisplayName = currentDoc.getString("displayName")?.trim()?.takeIf { it.isNotBlank() }
                 existingHasAllowedContacts = currentDoc.contains("allowedContacts")
+                existingIsAdmin = currentDoc.getBoolean("isAdmin") == true
             }
         } catch (e: Exception) {
             AppLogger.warn(LogSource.FIREBASE, "Не вдалося прочитати $COLLECTION_USERS/$uid: ${e.message}")
         }
+
+        val isAdmin = existingIsAdmin || isAdminEmail(normEmail)
 
         // Check for pre-created pending document matching this email (`users/pending_{normalizedEmail}`)
         var migratedAllowedContacts: List<String>? = null

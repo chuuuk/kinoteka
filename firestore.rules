@@ -8,24 +8,34 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isSignedIn() && (
+      return isSignedIn() &&
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isAdmin == true
-      );
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isAdmin == true;
     }
 
     // User directory + isolated personal libraries
     match /users/{userId} {
       allow read: if isSignedIn();
-      allow write: if isSignedIn();
+
+      // Only the account owner or an Admin can create/update. Non-admins cannot self-grant isAdmin rights.
+      allow create: if isSignedIn() && (
+        request.auth.uid == userId || isAdmin()
+      ) && (!request.resource.data.keys().hasAny(['isAdmin']) || request.resource.data.isAdmin == false || isAdmin());
+
+      allow update: if isSignedIn() && (
+        (request.auth.uid == userId && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['isAdmin']) || request.resource.data.isAdmin == resource.data.isAdmin)) ||
+        isAdmin()
+      );
+
+      allow delete: if isAdmin();
 
       match /films/{filmId} {
         allow read: if isSignedIn();
-        allow write: if isSignedIn() && request.auth.uid == userId;
+        allow write: if isSignedIn() && (request.auth.uid == userId || isAdmin());
       }
 
       match /lists/{listId} {
-        allow read, write: if isSignedIn() && request.auth.uid == userId;
+        allow read, write: if isSignedIn() && (request.auth.uid == userId || isAdmin());
       }
     }
 
