@@ -928,11 +928,18 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                 val normOrig = SearchQueryParser.normalize(film.originalTitle)
                 val normOverview = SearchQueryParser.normalize(film.overview)
                 val normOverviewEn = film.overviewEn?.let { SearchQueryParser.normalize(it) }.orEmpty()
+                val normDirector = film.director?.let { SearchQueryParser.normalize(it) }.orEmpty()
+                val phoneticDirector = film.director?.let { SearchQueryParser.toPhoneticLatin(it) }.orEmpty()
+                val phoneticQ = SearchQueryParser.toPhoneticLatin(parsed.cleanQuery)
+
                 val textMatched = if (normQ.isEmpty()) true else {
                     normTitle.contains(normQ) ||
                         normOrig.contains(normQ) ||
+                        (normDirector.isNotEmpty() && normDirector.contains(normQ)) ||
                         film.titleUk.lowercase().contains(parsed.cleanQuery.lowercase()) ||
                         film.originalTitle.lowercase().contains(parsed.cleanQuery.lowercase()) ||
+                        (film.director?.lowercase()?.contains(parsed.cleanQuery.lowercase()) == true) ||
+                        (phoneticDirector.isNotEmpty() && phoneticQ.isNotEmpty() && phoneticDirector.contains(phoneticQ)) ||
                         normOverview.contains(normQ) ||
                         normOverviewEn.contains(normQ) ||
                         film.genres.any { SearchQueryParser.normalize(it).contains(normQ) } ||
@@ -1184,34 +1191,69 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     }
 
     /**
-     * Groups 2+ movies sharing the same TMDB [FilmEntity.collectionId] into a chronological [LibraryDisplayItem.Stack]
-     * at the first film's position in the current sort order.
+     * Groups 2+ movies sharing the same TMDB [FilmEntity.collectionId] or TV/animated series specials
+     * belonging to the same show into a chronological [LibraryDisplayItem.Stack] at the first item's
+     * position in the current sort order.
      */
     fun groupFilmsWithStacks(films: List<FilmEntity>): List<LibraryDisplayItem> {
-        val groupedByCol = mutableMapOf<Int, MutableList<Pair<Int, FilmEntity>>>()
+        val grouped = mutableMapOf<String, MutableList<Pair<Int, FilmEntity>>>()
+
+        // 1. First pass: group by collectionId (movie franchise) or by tmdbId when specials are present
         films.forEachIndexed { idx, film ->
-            val cid = film.collectionId
-            if (cid != null && cid > 0) {
-                groupedByCol.getOrPut(cid) { mutableListOf() }.add(idx to film)
+            val groupKey = when {
+                film.collectionId != null && film.collectionId > 0 -> "col_${film.collectionId}"
+                film.id.startsWith("special_") -> "special_tv_${film.tmdbId}"
+                else -> null
+            }
+            if (groupKey != null) {
+                grouped.getOrPut(groupKey) { mutableListOf() }.add(idx to film)
             }
         }
-        val emittedCollections = mutableSetOf<Int>()
+
+        // 2. Include non-special parent series entries that share tmdbId with a specials group
+        films.forEachIndexed { idx, film ->
+            if (!film.id.startsWith("special_") && (film.collectionId == null || film.collectionId <= 0)) {
+                val specialKey = "special_tv_${film.tmdbId}"
+                val bucket = grouped[specialKey]
+                if (bucket != null && bucket.none { it.first == idx }) {
+                    bucket.add(idx to film)
+                }
+            }
+        }
+
+        val emittedGroups = mutableSetOf<String>()
         val result = mutableListOf<LibraryDisplayItem>()
 
         films.forEachIndexed { idx, film ->
-            val cid = film.collectionId
-            val bucket = if (cid != null) groupedByCol[cid] else null
-            if (cid != null && bucket != null && bucket.size >= 2) {
-                if (emittedCollections.add(cid)) {
+            val groupKey = when {
+                film.collectionId != null && film.collectionId > 0 -> "col_${film.collectionId}"
+                grouped.containsKey("special_tv_${film.tmdbId}") -> "special_tv_${film.tmdbId}"
+                else -> null
+            }
+            val bucket = if (groupKey != null) grouped[groupKey] else null
+            if (groupKey != null && bucket != null && bucket.size >= 2) {
+                if (emittedGroups.add(groupKey)) {
                     val chronological = bucket.sortedWith(
                         compareBy<Pair<Int, FilmEntity>> { it.second.year ?: Int.MAX_VALUE }
-                            .thenBy { it.second.tmdbId }
+                            .thenBy { it.second.addedAt }
                     )
-                    val colName = chronological.firstNotNullOfOrNull { it.second.collectionName?.takeIf { n -> n.isNotBlank() } }
-                        ?: chronological.first().second.titleUk
+                    val numericColId = if (groupKey.startsWith("col_")) {
+                        film.collectionId ?: (groupKey.substringAfter("col_").toIntOrNull() ?: -film.tmdbId)
+                    } else {
+                        -film.tmdbId
+                    }
+                    val baseSeriesName = chronological.firstNotNullOfOrNull { it.second.collectionName?.takeIf { n -> n.isNotBlank() } }
+                        ?: chronological.first().second.titleUk.substringBefore(":")
+                    val isSpecialsGroup = groupKey.startsWith("special_tv_")
+                    val colName = if (isSpecialsGroup && !baseSeriesName.contains("Спецвипуски", ignoreCase = true)) {
+                        "$baseSeriesName (Спецвипуски)"
+                    } else {
+                        baseSeriesName
+                    }
+
                     result.add(
                         LibraryDisplayItem.Stack(
-                            collectionId = cid,
+                            collectionId = numericColId,
                             collectionName = colName,
                             films = chronological.map { it.second },
                             flatIndices = chronological.map { it.first }
@@ -1219,7 +1261,10 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                     )
                 }
             } else {
-                result.add(LibraryDisplayItem.Single(film = film, flatIndex = idx))
+                val inEmittedGroup = groupKey != null && emittedGroups.contains(groupKey)
+                if (!inEmittedGroup) {
+                    result.add(LibraryDisplayItem.Single(film = film, flatIndex = idx))
+                }
             }
         }
         return result
@@ -2347,6 +2392,59 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
             _tmdbSearchState.update { it.copy(addingIds = it.addingIds - id) }
             onResult(res)
         }
+    }
+
+    /**
+     * Persists an individual TV/animated series special or themed episode directly as a distinct [FilmEntity]
+     * in Room and Firestore, ensuring it appears in Watchlist or custom lists without overwriting parent show.
+     */
+    fun addSpecialEpisodeToLibrary(
+        item: ua.kinoteka.app.ui.components.SpecialDisplayItem,
+        parentFilm: FilmEntity? = null,
+        customLists: List<String> = emptyList(),
+        onSaved: (FilmEntity) -> Unit = {}
+    ) {
+        val safeKey = item.id.replace(Regex("[^a-zA-Z0-9_]"), "_")
+        val specialId = "special_${item.tvTmdbId}_$safeKey"
+        val cleanTitle = if (parentFilm != null && !item.title.startsWith(parentFilm.titleUk, ignoreCase = true)) {
+            "${parentFilm.titleUk}: ${item.title}"
+        } else {
+            item.title
+        }
+        val now = System.currentTimeMillis()
+        val specialEntity = FilmEntity(
+            id = specialId,
+            tmdbId = item.tvTmdbId,
+            mediaType = "tv",
+            category = MediaCategory.TV.key,
+            titleUk = cleanTitle,
+            originalTitle = item.originalTitle.ifBlank { item.title },
+            overview = item.overview,
+            overviewEn = null,
+            posterUrl = parentFilm?.posterUrl,
+            year = item.year ?: parentFilm?.year,
+            imdbId = parentFilm?.imdbId,
+            imdbRating = parentFilm?.imdbRating,
+            tmdbRating = parentFilm?.tmdbRating,
+            genres = parentFilm?.genres ?: emptyList(),
+            genreIds = parentFilm?.genreIds ?: emptyList(),
+            countries = parentFilm?.countries ?: emptyList(),
+            runtimeMinutes = parentFilm?.runtimeMinutes,
+            seasonsCount = parentFilm?.seasonsCount,
+            trailerKey = parentFilm?.trailerKey,
+            isWatched = item.isWatched,
+            isRewatch = false,
+            isFavorite = false,
+            customLists = customLists,
+            addedBy = "",
+            addedByUid = "",
+            addedAt = now,
+            updatedAt = now,
+            isPersonal = true,
+            collectionId = parentFilm?.collectionId,
+            collectionName = parentFilm?.collectionName
+        )
+        saveTransientFilmToLibrary(specialEntity, customLists = customLists, onSaved = onSaved)
     }
 
     // --- Admin User Management & Unified AI Routing ---

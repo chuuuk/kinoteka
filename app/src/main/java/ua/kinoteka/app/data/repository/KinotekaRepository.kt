@@ -1458,6 +1458,7 @@ class KinotekaRepository(
                             collectionName = details.collectionName ?: latest.collectionName,
                             theatricalReleaseDate = details.theatricalReleaseDate ?: latest.theatricalReleaseDate,
                             digitalReleaseDate = details.digitalReleaseDate ?: latest.digitalReleaseDate,
+                            director = details.director ?: latest.director,
                             updatedAt = System.currentTimeMillis()
                         )
                         filmDao.upsert(hydrated)
@@ -1552,7 +1553,8 @@ class KinotekaRepository(
                 collectionId = details.collectionId,
                 collectionName = cleanCollectionName,
                 theatricalReleaseDate = details.theatricalReleaseDate,
-                digitalReleaseDate = details.digitalReleaseDate
+                digitalReleaseDate = details.digitalReleaseDate,
+                director = details.director
             )
             transient to false
         }
@@ -1709,7 +1711,8 @@ class KinotekaRepository(
             collectionId = details.collectionId,
             collectionName = cleanCollectionName,
             theatricalReleaseDate = details.theatricalReleaseDate,
-            digitalReleaseDate = details.digitalReleaseDate
+            digitalReleaseDate = details.digitalReleaseDate,
+            director = details.director
         )
 
         syncMergeMutex.withLock {
@@ -3093,7 +3096,8 @@ class KinotekaRepository(
                             collectionId = details.collectionId,
                             collectionName = cleanCollectionName,
                             theatricalReleaseDate = details.theatricalReleaseDate,
-                            digitalReleaseDate = details.digitalReleaseDate
+                            digitalReleaseDate = details.digitalReleaseDate,
+                            director = details.director
                         )
                         filmDao.upsert(entity)
                         syncFilmToCloudDestinations(entity)

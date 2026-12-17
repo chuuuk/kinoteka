@@ -38,10 +38,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -54,7 +57,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -181,6 +186,7 @@ fun LibraryListStackCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            val isSpecialsStack = stack.collectionId < 0 || stack.films.any { it.id.startsWith("special_") }
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
                                 color = MaterialTheme.colorScheme.primaryContainer
@@ -191,13 +197,13 @@ fun LibraryListStackCard(
                                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Layers,
+                                        imageVector = if (isSpecialsStack) Icons.Rounded.AutoAwesome else Icons.Rounded.Layers,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(12.dp)
                                     )
                                     Text(
-                                        text = "Серія · ${stack.films.size}",
+                                        text = if (isSpecialsStack) "Спецвипуски · ${stack.films.size}" else "Серія · ${stack.films.size}",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
@@ -494,13 +500,18 @@ fun LibraryStackBottomSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Column {
+                val isSpecialsStack = stack.collectionId < 0 || stack.films.any { it.id.startsWith("special_") }
                 Text(
                     text = stack.collectionName,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Частини серії · переглянуто $watchedCount з ${stack.films.size}",
+                    text = if (isSpecialsStack) {
+                        "Спецвипуски · переглянуто $watchedCount з ${stack.films.size}"
+                    } else {
+                        "Частини серії · переглянуто $watchedCount з ${stack.films.size}"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -851,6 +862,424 @@ fun InlineImdbCollectionCard(
                                                     contentDescription = "Додати",
                                                     tint = MaterialTheme.colorScheme.primary,
                                                     modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Unified display item wrapper for TV / animated series specials and themed episodes.
+ */
+sealed class SpecialDisplayItem {
+    abstract val id: String
+    abstract val title: String
+    abstract val originalTitle: String
+    abstract val subtitle: String
+    abstract val overview: String
+    abstract val isWatched: Boolean
+    abstract val tvTmdbId: Int
+    abstract val year: Int?
+
+    data class Special(
+        val episode: ua.kinoteka.app.data.model.SpecialEpisodeItem,
+        override val isWatched: Boolean
+    ) : SpecialDisplayItem() {
+        override val id: String get() = episode.stableKey
+        override val title: String get() = episode.title
+        override val originalTitle: String get() = episode.originalTitle
+        override val subtitle: String get() = episode.formatSubtitle("uk")
+        override val overview: String get() = episode.overview
+        override val tvTmdbId: Int get() = episode.tvTmdbId
+        override val year: Int? get() = episode.airDate?.take(4)?.toIntOrNull()
+    }
+
+    data class Themed(
+        val episode: ua.kinoteka.app.data.model.ThemedEpisodeItem,
+        val seriesTmdbId: Int = 0
+    ) : SpecialDisplayItem() {
+        override val id: String get() = episode.stableKey
+        override val title: String get() = episode.titleUk
+        override val originalTitle: String get() = episode.originalTitle
+        override val subtitle: String get() = "${episode.codeLabel} · ${episode.ukEpisodeLabel}"
+        override val overview: String get() = episode.reasonUk
+        override val isWatched: Boolean get() = episode.isWatched
+        override val tvTmdbId: Int get() = seriesTmdbId
+        override val year: Int? get() = episode.year
+    }
+}
+
+/**
+ * Reusable Material Design 3 stacked-bar UI component for displaying TV series / animated series specials
+ * and themed episodes. Uses a physical peeking card deck behind the main header card when collapsed,
+ * and reveals individual specials with watched toggle and 1-tap/custom list add actions when expanded.
+ */
+@Composable
+fun SpecialsStackedBarCard(
+    title: String,
+    subtitle: String? = null,
+    posterUrl: String? = null,
+    items: List<SpecialDisplayItem>,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onToggleWatched: (SpecialDisplayItem) -> Unit,
+    onAddSpecial: (item: SpecialDisplayItem, targetList: String?) -> Unit,
+    modifier: Modifier = Modifier,
+    customLists: List<String> = emptyList(),
+    addingItemIds: Set<String> = emptySet(),
+    addedItemIds: Set<String> = emptySet()
+) {
+    val cardShape = RoundedCornerShape(12.dp)
+    val watchedCount = items.count { it.isWatched }
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(220, easing = FastOutSlowInEasing),
+        label = "specialsStackArrow"
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = tween(240, easing = FastOutSlowInEasing))
+    ) {
+        // Stacked deck peeking layers underneath when collapsed
+        Box(modifier = Modifier.fillMaxWidth()) {
+            if (!expanded) {
+                // Layer 2 (deepest peeking layer)
+                Surface(
+                    shape = cardShape,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
+                        .padding(top = 10.dp)
+                        .height(72.dp)
+                        .align(Alignment.BottomCenter)
+                ) {}
+                // Layer 1 (middle peeking layer)
+                Surface(
+                    shape = cardShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.78f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 7.dp)
+                        .padding(top = 5.dp, bottom = 4.dp)
+                        .height(72.dp)
+                        .align(Alignment.BottomCenter)
+                ) {}
+            }
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = if (expanded) 0.dp else 8.dp)
+                    .clip(cardShape)
+                    .clickable(onClick = onToggleExpand),
+                shape = cardShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(
+                    1.dp,
+                    if (expanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                    else MaterialTheme.colorScheme.outlineVariant
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (posterUrl != null) {
+                        PosterImage(
+                            posterUrl = posterUrl,
+                            title = title,
+                            cornerRadius = 10.dp,
+                            modifier = Modifier.width(50.dp)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(46.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = androidx.compose.material.icons.Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = androidx.compose.material.icons.Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = "Спецвипуски · ${items.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                            if (subtitle != null) {
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (watchedCount > 0) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "Переглянуто $watchedCount з ${items.size}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.width(8.dp))
+
+                    Surface(
+                        shape = CircleShape,
+                        color = if (expanded) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onToggleExpand)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = if (expanded) "Згорнути" else "Розгорнути",
+                                tint = if (expanded) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .rotate(arrowRotation)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Expanded list of individual special items
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(tween(240, easing = FastOutSlowInEasing)) +
+                fadeIn(tween(200, easing = FastOutSlowInEasing)),
+            exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) +
+                fadeOut(tween(150, easing = FastOutSlowInEasing))
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.85f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, start = 8.dp, bottom = 8.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items.forEachIndexed { idx, item ->
+                        if (idx > 0) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                        }
+                        val isAdding = addingItemIds.contains(item.id)
+                        val isAdded = addedItemIds.contains(item.id)
+                        val itemShape = RoundedCornerShape(10.dp)
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(itemShape)
+                                .padding(vertical = 4.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (item.isWatched) MaterialTheme.colorScheme.onSurfaceVariant
+                                    else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (item.originalTitle.isNotBlank() &&
+                                    !item.originalTitle.equals(item.title, ignoreCase = true)
+                                ) {
+                                    Text(
+                                        text = item.originalTitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = item.subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                if (item.overview.isNotBlank()) {
+                                    Text(
+                                        text = item.overview,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.width(8.dp))
+
+                            // Eye toggle button for watched state
+                            val eyeShape = CircleShape
+                            Surface(
+                                shape = eyeShape,
+                                color = if (item.isWatched) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (item.isWatched) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                                    else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(eyeShape)
+                                    .clickable { onToggleWatched(item) }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (item.isWatched) androidx.compose.material.icons.Icons.Rounded.Visibility
+                                        else androidx.compose.material.icons.Icons.Rounded.VisibilityOff,
+                                        contentDescription = if (item.isWatched) "Переглянуто" else "Позначити переглянутим",
+                                        tint = if (item.isWatched) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.width(6.dp))
+
+                            // Add button for adding individual special to Watchlist / custom collections
+                            if (isAdded) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Додано",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            } else {
+                                var showListMenu by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+                                Box {
+                                    val addBtnShape = RoundedCornerShape(8.dp)
+                                    Surface(
+                                        shape = addBtnShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(addBtnShape)
+                                            .clickable(enabled = !isAdding) {
+                                                if (customLists.isNotEmpty()) {
+                                                    showListMenu = true
+                                                } else {
+                                                    onAddSpecial(item, null)
+                                                }
+                                            }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            if (isAdding) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(14.dp),
+                                                    strokeWidth = 2.dp
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Add,
+                                                    contentDescription = "Додати спецвипуск",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (showListMenu && customLists.isNotEmpty()) {
+                                        androidx.compose.material3.DropdownMenu(
+                                            expanded = showListMenu,
+                                            onDismissRequest = { showListMenu = false }
+                                        ) {
+                                            androidx.compose.material3.DropdownMenuItem(
+                                                text = { Text("В «Подивитись» (Watchlist)") },
+                                                onClick = {
+                                                    showListMenu = false
+                                                    onAddSpecial(item, null)
+                                                }
+                                            )
+                                            customLists.forEach { listName ->
+                                                androidx.compose.material3.DropdownMenuItem(
+                                                    text = { Text(listName) },
+                                                    onClick = {
+                                                        showListMenu = false
+                                                        onAddSpecial(item, listName)
+                                                    }
                                                 )
                                             }
                                         }

@@ -263,6 +263,12 @@ class TmdbApiService(private val client: OkHttpClient) {
                     }
                 }
 
+                val personDirectorDef = async {
+                    runCatching {
+                        searchPersonDirector(cleanQuery, apiKey)
+                    }.getOrDefault(emptyList())
+                }
+
                 val ukMultiRes = ukMultiDef.await()
                 val enMultiRes = enMultiDef.await()
                 if (ukMultiRes.isFailure && enMultiRes.isFailure) {
@@ -279,6 +285,10 @@ class TmdbApiService(private val client: OkHttpClient) {
                 enYearMovieDef?.await()?.let { mergeInto(it, isEnglishPass = true) }
                 enYearTvDef?.await()?.let { mergeInto(it, isEnglishPass = true) }
                 mergeInto(enMultiRes.getOrDefault(emptyList()), isEnglishPass = true)
+
+                // Merge TMDB person director credits search results
+                val personDirectorRes = personDirectorDef.await()
+                mergeInto(personDirectorRes, isEnglishPass = false)
             }
 
             // Rank results: exact year boost + exact/prefix title match across uk/en/original + popularity/voteCount
@@ -318,7 +328,144 @@ class TmdbApiService(private val client: OkHttpClient) {
         score += popBoost + votesBoost
 
         if (item.posterPath != null) score += 25.0
+
+        // Base boost for items with non-zero popularity/vote count so director credits rank prominently when title matching is 0
+        if (titleScore == 0.0 && (item.popularity > 5.0 || item.voteCount > 50)) {
+            score += 800.0
+        }
         return score
+    }
+
+    /**
+     * Searches TMDB person database (`/search/person`), then fetches `/person/{id}/combined_credits`
+     * filtering for crew items where `job == "Director"`, `department == "Directing"`, or TV `created_by` / `Creator`.
+     */
+    suspend fun searchPersonDirector(
+        query: String,
+        apiKey: String
+    ): List<TmdbSearchResult> = withContext(Dispatchers.IO) {
+        val parsed = SearchQueryParser.parse(query)
+        val cleanQuery = parsed.cleanQuery
+        if (cleanQuery.isBlank() || apiKey.isBlank()) return@withContext emptyList()
+
+        runCatching {
+            var personJson = executeGet(
+                path = "/search/person",
+                params = mapOf(
+                    "query" to cleanQuery,
+                    "language" to "uk-UA",
+                    "include_adult" to "false"
+                ),
+                apiKey = apiKey
+            )
+            var personArr = personJson.optJSONArray("results")
+            if (personArr == null || personArr.length() == 0) {
+                personJson = executeGet(
+                    path = "/search/person",
+                    params = mapOf(
+                        "query" to cleanQuery,
+                        "language" to "en-US",
+                        "include_adult" to "false"
+                    ),
+                    apiKey = apiKey
+                )
+                personArr = personJson.optJSONArray("results")
+            }
+            if (personArr == null || personArr.length() == 0) return@runCatching emptyList()
+
+            val normQ = SearchQueryParser.normalize(cleanQuery)
+            val phoneticQ = SearchQueryParser.toPhoneticLatin(cleanQuery)
+            val targetPersonIds = mutableListOf<Int>()
+
+            for (i in 0 until minOf(personArr.length(), 4)) {
+                val pObj = personArr.optJSONObject(i) ?: continue
+                val pId = pObj.optInt("id", -1)
+                if (pId <= 0) continue
+
+                val pName = pObj.optString("name", "").trim()
+                val pDept = pObj.optString("known_for_department", "").trim()
+                val normPName = SearchQueryParser.normalize(pName)
+                val phoneticPName = SearchQueryParser.toPhoneticLatin(pName)
+
+                val isNameMatch = normPName.contains(normQ) ||
+                    (phoneticQ.isNotBlank() && (phoneticPName.contains(phoneticQ) || phoneticQ.contains(phoneticPName)))
+                val isDirectorDept = pDept.equals("Directing", ignoreCase = true) || pDept.equals("Writing", ignoreCase = true)
+
+                if (isNameMatch || isDirectorDept || i == 0) {
+                    targetPersonIds.add(pId)
+                }
+            }
+
+            if (targetPersonIds.isEmpty()) return@runCatching emptyList()
+
+            val resultsMap = linkedMapOf<String, TmdbSearchResult>()
+
+            for (pId in targetPersonIds.take(2)) {
+                val ukCreditsJson = runCatching {
+                    executeGet(
+                        path = "/person/$pId/combined_credits",
+                        params = mapOf("language" to "uk-UA"),
+                        apiKey = apiKey
+                    )
+                }.getOrNull()
+
+                val enCreditsJson = runCatching {
+                    executeGet(
+                        path = "/person/$pId/combined_credits",
+                        params = mapOf("language" to "en-US"),
+                        apiKey = apiKey
+                    )
+                }.getOrNull()
+
+                fun processCrewArray(crewArr: JSONArray?, isEn: Boolean) {
+                    if (crewArr == null) return
+                    for (k in 0 until crewArr.length()) {
+                        val itemObj = crewArr.optJSONObject(k) ?: continue
+                        val mediaType = itemObj.optString("media_type", "")
+                        if (mediaType != "movie" && mediaType != "tv") continue
+
+                        val job = itemObj.optString("job", "").trim()
+                        val dept = itemObj.optString("department", "").trim()
+                        val isDirector = job.equals("Director", ignoreCase = true) ||
+                            (mediaType == "movie" && dept.equals("Directing", ignoreCase = true)) ||
+                            (mediaType == "tv" && (job.equals("Creator", ignoreCase = true) || job.equals("Created by", ignoreCase = true)))
+
+                        if (!isDirector) continue
+
+                        val parsedList = parseSearchResults(JSONArray().put(itemObj), forcedMediaType = mediaType)
+                        val item = parsedList.firstOrNull() ?: continue
+                        val key = item.compositeId
+                        val existing = resultsMap[key]
+
+                        if (existing == null) {
+                            resultsMap[key] = if (isEn) item.copy(englishTitle = item.title) else item
+                        } else if (isEn) {
+                            resultsMap[key] = existing.copy(
+                                englishTitle = item.title,
+                                originalTitle = existing.originalTitle.ifBlank { item.originalTitle },
+                                overview = existing.overview.ifBlank { item.overview },
+                                posterPath = existing.posterPath ?: item.posterPath,
+                                year = existing.year ?: item.year,
+                                voteAverage = existing.voteAverage ?: item.voteAverage,
+                                popularity = maxOf(existing.popularity, item.popularity),
+                                voteCount = maxOf(existing.voteCount, item.voteCount)
+                            )
+                        } else {
+                            resultsMap[key] = existing.copy(
+                                title = item.title.ifBlank { existing.title },
+                                overview = item.overview.ifBlank { existing.overview },
+                                posterPath = item.posterPath ?: existing.posterPath
+                            )
+                        }
+                    }
+                }
+
+                processCrewArray(ukCreditsJson?.optJSONArray("crew"), isEn = false)
+                processCrewArray(enCreditsJson?.optJSONArray("crew"), isEn = true)
+            }
+
+            resultsMap.values.toList()
+        }.getOrDefault(emptyList())
     }
 
     suspend fun searchTyped(
@@ -470,9 +617,9 @@ class TmdbApiService(private val client: OkHttpClient) {
 
         AppLogger.info(LogSource.TMDB, "Деталі $normalizedType/$tmdbId (uk-UA)")
         val appendFields = if (normalizedType == "movie") {
-            "external_ids,videos,release_dates"
+            "external_ids,videos,release_dates,credits"
         } else {
-            "external_ids,videos"
+            "external_ids,videos,credits"
         }
         val ukJson = executeGet(
             path = path,
@@ -493,6 +640,7 @@ class TmdbApiService(private val client: OkHttpClient) {
         val belongsToCol = ukJson.optJSONObject("belongs_to_collection")
         val collectionId = belongsToCol?.optInt("id", -1)?.takeIf { it > 0 }
         var collectionName = belongsToCol?.optString("name", "")?.trim()?.takeIf { it.isNotBlank() }
+        var director = extractDirectorName(ukJson, normalizedType)
 
         val needsEnTitle = !TitleLocalizationHelper.isValidDisplayTitle(titleUk)
         val needsEnCollectionName = collectionName != null && !TitleLocalizationHelper.isValidDisplayTitle(collectionName)
@@ -505,7 +653,7 @@ class TmdbApiService(private val client: OkHttpClient) {
                     path = path,
                     params = mapOf(
                         "language" to "en-US",
-                        "append_to_response" to "videos"
+                        "append_to_response" to "videos,credits"
                     ),
                     apiKey = apiKey
                 )
@@ -536,6 +684,9 @@ class TmdbApiService(private val client: OkHttpClient) {
                 }
                 if (trailerKey == null) {
                     trailerKey = pickBestTrailerKey(enJson.optJSONObject("videos")?.optJSONArray("results"))
+                }
+                if (director == null) {
+                    director = extractDirectorName(enJson, normalizedType)
                 }
             }
         }
@@ -636,7 +787,8 @@ class TmdbApiService(private val client: OkHttpClient) {
             collectionId = collectionId,
             collectionName = collectionName,
             theatricalReleaseDate = theatricalDate,
-            digitalReleaseDate = digitalDate
+            digitalReleaseDate = digitalDate,
+            director = director
         )
     }
 
@@ -1450,5 +1602,43 @@ class TmdbApiService(private val client: OkHttpClient) {
             candidates.add(Triple(priority, official, key))
         }
         return candidates.minByOrNull { it.first }?.third
+    }
+
+    private fun extractDirectorName(obj: JSONObject, type: String): String? {
+        if (type == "tv") {
+            val createdByArr = obj.optJSONArray("created_by")
+            if (createdByArr != null && createdByArr.length() > 0) {
+                val creators = mutableListOf<String>()
+                for (i in 0 until createdByArr.length()) {
+                    val creator = createdByArr.optJSONObject(i) ?: continue
+                    val name = creator.optString("name", "").trim()
+                    if (name.isNotBlank() && !creators.contains(name)) {
+                        creators.add(name)
+                    }
+                }
+                if (creators.isNotEmpty()) {
+                    return creators.joinToString(", ")
+                }
+            }
+        }
+        val creditsObj = obj.optJSONObject("credits")
+        val crewArr = creditsObj?.optJSONArray("crew")
+        if (crewArr != null && crewArr.length() > 0) {
+            val directors = mutableListOf<String>()
+            for (i in 0 until crewArr.length()) {
+                val member = crewArr.optJSONObject(i) ?: continue
+                val job = member.optString("job", "").trim()
+                if (job.equals("Director", ignoreCase = true)) {
+                    val name = member.optString("name", "").trim()
+                    if (name.isNotBlank() && !directors.contains(name)) {
+                        directors.add(name)
+                    }
+                }
+            }
+            if (directors.isNotEmpty()) {
+                return directors.joinToString(", ")
+            }
+        }
+        return null
     }
 }

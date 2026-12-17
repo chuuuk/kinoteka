@@ -66,6 +66,70 @@ object SearchQueryParser {
             .replace(nonWordRegex, " ")
             .replace(multiSpaceRegex, " ")
             .trim()
+
+    /**
+     * Converts text to normalized phonetic Latin representation to enable bidirectional
+     * Cyrillic <-> Latin matching for names (e.g. "нолан" <-> "Nolan", "спілберг" <-> "Spielberg",
+     * "тарантіно" <-> "Tarantino", "кубрик" <-> "Kubrick").
+     */
+    fun toPhoneticLatin(text: String): String {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return ""
+        val lower = trimmed.lowercase()
+        val sb = StringBuilder()
+        for (ch in lower) {
+            when (ch) {
+                'а' -> sb.append('a')
+                'б' -> sb.append('b')
+                'в' -> sb.append('v')
+                'г', 'ґ' -> sb.append('g')
+                'д' -> sb.append('d')
+                'е', 'э' -> sb.append('e')
+                'є' -> sb.append("ye")
+                'ж' -> sb.append("zh")
+                'з' -> sb.append('z')
+                'и', 'ы' -> sb.append('y')
+                'і' -> sb.append('i')
+                'ї' -> sb.append("yi")
+                'й' -> sb.append('y')
+                'к' -> sb.append('k')
+                'л' -> sb.append('l')
+                'м' -> sb.append('m')
+                'н' -> sb.append('n')
+                'о', 'ё' -> sb.append('o')
+                'п' -> sb.append('p')
+                'р' -> sb.append('r')
+                'с' -> sb.append('s')
+                'т' -> sb.append('t')
+                'у' -> sb.append('u')
+                'ф' -> sb.append('f')
+                'х' -> sb.append("kh")
+                'ц' -> sb.append("ts")
+                'ч' -> sb.append("ch")
+                'ш' -> sb.append("sh")
+                'щ' -> sb.append("shch")
+                'ь', 'ъ', '\'', '`', '’' -> {}
+                'ю' -> sb.append("yu")
+                'я' -> sb.append("ya")
+                else -> sb.append(ch)
+            }
+        }
+        val rawLatin = sb.toString()
+        val normalized = normalize(rawLatin)
+        return normalized
+            .replace("ph", "f")
+            .replace("ck", "k")
+            .replace("tch", "ch")
+            .replace("sch", "sh")
+            .replace("kh", "h")
+            .replace("ie", "i")
+            .replace("ee", "i")
+            .replace("c", "k")
+            .replace("w", "v")
+            .replace("y", "i")
+            .replace(multiSpaceRegex, " ")
+            .trim()
+    }
 }
 
 data class TmdbDetailedItem(
@@ -88,7 +152,8 @@ data class TmdbDetailedItem(
     val collectionId: Int? = null,
     val collectionName: String? = null,
     val theatricalReleaseDate: String? = null,
-    val digitalReleaseDate: String? = null
+    val digitalReleaseDate: String? = null,
+    val director: String? = null
 )
 
 data class TmdbCollectionSearchResult(

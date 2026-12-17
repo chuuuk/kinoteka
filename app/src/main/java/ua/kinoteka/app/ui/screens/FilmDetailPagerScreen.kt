@@ -130,6 +130,8 @@ import ua.kinoteka.app.ui.components.ImdbRatingInline
 import ua.kinoteka.app.ui.components.KinotekaActionBannerHost
 import ua.kinoteka.app.ui.components.PosterImage
 import ua.kinoteka.app.ui.components.SharedBadgeChip
+import ua.kinoteka.app.ui.components.SpecialDisplayItem
+import ua.kinoteka.app.ui.components.SpecialsStackedBarCard
 import ua.kinoteka.app.ui.components.TasteCheckCapsuleButton
 import ua.kinoteka.app.ui.components.TasteEvaluationDialog
 import ua.kinoteka.app.ui.components.ThemedEpisodesAccordion
@@ -380,6 +382,14 @@ fun FilmDetailPagerScreen(
                         )
                     }
                 },
+                onAddSpecialEpisode = { item, targetLists ->
+                    viewModel.addSpecialEpisodeToLibrary(item, film, customLists = targetLists) { saved ->
+                        activeBanner = ActionBannerModel.AddedFromImdb(
+                            addedFilm = saved,
+                            folderName = targetLists.firstOrNull()
+                        )
+                    }
+                },
                 showWhereToWatchButton = prefs.showWhereToWatchButton || isTvPaired,
                 showSpecialEpisodes = prefs.showSpecialEpisodes,
                 showThemedEpisodes = prefs.showThemedEpisodes,
@@ -539,6 +549,7 @@ private fun FilmDetailPage(
     onGenreClick: (String) -> Unit,
     onOpenCollectionPart: (TmdbSearchResult) -> Unit,
     onAddCollectionPart: (TmdbSearchResult) -> Unit,
+    onAddSpecialEpisode: (SpecialDisplayItem, List<String>) -> Unit,
     showWhereToWatchButton: Boolean,
     showSpecialEpisodes: Boolean,
     showThemedEpisodes: Boolean,
@@ -1718,192 +1729,32 @@ private fun FilmDetailPage(
             specialEpisodes.isNotEmpty()
         if (showSpecialsCard) {
             Spacer(Modifier.height(12.dp))
-            val watchedSpecialCount = specialEpisodes.count { watchedSpecialEpisodes.contains(it.stableKey) }
-            val groupedSpecials = remember(specialEpisodes) {
-                SpecialEpisodeTheme.entries
-                    .sortedBy { it.sortOrder }
-                    .mapNotNull { theme ->
-                        val items = specialEpisodes.filter { it.theme == theme }
-                        if (items.isNotEmpty()) theme to items else null
-                    }
-            }
-            val specialsShape = RoundedCornerShape(16.dp)
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = specialsShape,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                tonalElevation = 0.dp,
-                shadowElevation = 0.dp
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(specialsShape)
-                            .clickable { specialsExpanded = !specialsExpanded }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Спеціальні епізоди",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = groupedSpecials.joinToString(" · ") { "${it.first.labelUk} (${it.second.size})" },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                        ) {
-                            Text(
-                                text = "$watchedSpecialCount з ${specialEpisodes.size}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                        Icon(
-                            imageVector = if (specialsExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = if (specialsExpanded) "Згорнути" else "Розгорнути",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    AnimatedVisibility(
-                        visible = specialsExpanded,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                            if (isEnrichingSpecials) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.padding(vertical = 2.dp)
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(14.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                    Text(
-                                        text = "Локалізація спецвипусків...",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            groupedSpecials.forEachIndexed { groupIdx, (theme, eps) ->
-                                if (groupIdx > 0) {
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                                }
-                                Text(
-                                    text = theme.labelUk,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                eps.forEach { ep ->
-                                    val isWatchedEp = watchedSpecialEpisodes.contains(ep.stableKey)
-                                    val epMeta = ep.formatSubtitle(appLanguage = "uk")
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 2.dp),
-                                        verticalAlignment = Alignment.Top,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Text(
-                                                text = ep.title,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.Medium,
-                                                color = if (isWatchedEp) MaterialTheme.colorScheme.onSurfaceVariant
-                                                else MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            if (ep.originalTitle.isNotBlank() &&
-                                                !ep.originalTitle.equals(ep.title, ignoreCase = true)
-                                            ) {
-                                                Text(
-                                                    text = ep.originalTitle,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            Text(
-                                                text = epMeta,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                            if (ep.overview.isNotBlank()) {
-                                                Text(
-                                                    text = ep.overview,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 3,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                        val eyeShape = CircleShape
-                                        Surface(
-                                            shape = eyeShape,
-                                            color = if (isWatchedEp) MaterialTheme.colorScheme.primaryContainer
-                                            else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (isWatchedEp) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                                                else MaterialTheme.colorScheme.outlineVariant
-                                            ),
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(eyeShape)
-                                                .clickable {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    onToggleWatchedSpecialEpisode(ep.stableKey)
-                                                }
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = if (isWatchedEp) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                                                    contentDescription = if (isWatchedEp) "Переглянуто" else "Позначити переглянутим",
-                                                    tint = if (isWatchedEp) MaterialTheme.colorScheme.primary
-                                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(17.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+            val specialItems = remember(specialEpisodes, watchedSpecialEpisodes) {
+                specialEpisodes.map { ep ->
+                    SpecialDisplayItem.Special(
+                        episode = ep,
+                        isWatched = watchedSpecialEpisodes.contains(ep.stableKey)
+                    )
                 }
             }
+
+            SpecialsStackedBarCard(
+                title = "Спеціальні епізоди",
+                subtitle = film.titleUk,
+                posterUrl = film.posterUrl,
+                items = specialItems,
+                expanded = specialsExpanded,
+                onToggleExpand = { specialsExpanded = !specialsExpanded },
+                onToggleWatched = { item ->
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onToggleWatchedSpecialEpisode(item.id)
+                },
+                onAddSpecial = { item, targetList ->
+                    val targetLists = if (targetList != null) listOf(targetList) else emptyList()
+                    onAddSpecialEpisode(item, targetLists)
+                },
+                customLists = availableCustomLists
+            )
         }
     }
 

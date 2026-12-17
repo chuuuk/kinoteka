@@ -207,6 +207,8 @@ import ua.kinoteka.app.ui.components.PosterImage
 import ua.kinoteka.app.ui.components.ReorderableTabRow
 import ua.kinoteka.app.ui.components.ScrollToTopButton
 import ua.kinoteka.app.ui.components.SharedBadgeChip
+import ua.kinoteka.app.ui.components.SpecialDisplayItem
+import ua.kinoteka.app.ui.components.SpecialsStackedBarCard
 import ua.kinoteka.app.ui.components.TabDeleteConfirmDialog
 import ua.kinoteka.app.ui.components.VibeDiscoveryBottomSheet
 import ua.kinoteka.app.ui.components.WhereToWatchBottomSheet
