@@ -11,6 +11,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -92,6 +94,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -104,6 +107,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.launch
@@ -2022,59 +2026,131 @@ private fun FilmDetailPage(
         }
     }
 
-    // Adaptive Layout: Two-Column Pane on Expanded (>= 840dp), Single Column on Compact / Medium
-    if (windowInfo.useTwoPaneDetail) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .imePadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(20.dp)
-        ) {
-            Column(
+    val showFloatingHeader = remember(scrollState.value, rightPaneScrollState.value, windowInfo.useTwoPaneDetail) {
+        val currentScroll = if (windowInfo.useTwoPaneDetail) rightPaneScrollState.value else scrollState.value
+        currentScroll > 120
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Adaptive Layout: Two-Column Pane on Expanded (>= 840dp), Single Column on Compact / Medium
+        if (windowInfo.useTwoPaneDetail) {
+            Row(
                 modifier = Modifier
-                    .width(380.dp)
-                    .fillMaxHeight()
-                    .verticalScroll(scrollState)
-                    .padding(bottom = 16.dp)
+                    .fillMaxSize()
+                    .imePadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                headerBlock(false)
-                actionControlsBlock()
-                footerAndTasteBlock()
+                Column(
+                    modifier = Modifier
+                        .width(380.dp)
+                        .fillMaxHeight()
+                        .verticalScroll(scrollState)
+                        .padding(bottom = 16.dp)
+                ) {
+                    headerBlock(false)
+                    actionControlsBlock()
+                    footerAndTasteBlock()
+                }
+                VerticalDivider(
+                    modifier = Modifier.fillMaxHeight(),
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .verticalScroll(rightPaneScrollState)
+                        .padding(bottom = 24.dp)
+                ) {
+                    vibeTagsBlock(true)
+                    descriptionCardBlock()
+                    watchOrderCardBlock()
+                    reorderableAccordionsBlock()
+                }
             }
-            VerticalDivider(
-                modifier = Modifier.fillMaxHeight(),
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-            )
+        } else {
             Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .verticalScroll(rightPaneScrollState)
-                    .padding(bottom = 24.dp)
+                    .fillMaxSize()
+                    .imePadding()
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 18.dp, vertical = 8.dp)
             ) {
-                vibeTagsBlock(true)
+                headerBlock(true)
+                actionControlsBlock()
+                Spacer(Modifier.height(14.dp))
                 descriptionCardBlock()
                 watchOrderCardBlock()
                 reorderableAccordionsBlock()
+                footerAndTasteBlock()
             }
         }
-    } else {
-        Column(
+
+        AnimatedVisibility(
+            visible = showFloatingHeader,
+            enter = slideInVertically { -it } + fadeIn(),
+            exit = slideOutVertically { -it } + fadeOut(),
             modifier = Modifier
-                .fillMaxSize()
-                .imePadding()
-                .verticalScroll(scrollState)
-                .padding(horizontal = 18.dp, vertical = 8.dp)
+                .align(Alignment.TopCenter)
+                .zIndex(10f)
         ) {
-            headerBlock(true)
-            actionControlsBlock()
-            Spacer(Modifier.height(14.dp))
-            descriptionCardBlock()
-            watchOrderCardBlock()
-            reorderableAccordionsBlock()
-            footerAndTasteBlock()
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.95f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                shadowElevation = 4.dp
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    MaterialTheme.colorScheme.primaryContainer,
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                )
+                            )
+                        )
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    PosterImage(
+                        posterUrl = film.posterUrl,
+                        title = film.titleUk,
+                        cornerRadius = 8.dp,
+                        modifier = Modifier.width(36.dp)
+                    )
+                    Text(
+                        text = film.titleUk,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .weight(1f)
+                            .basicMarquee(
+                                iterations = Int.MAX_VALUE,
+                                repeatDelayMillis = 3000,
+                                initialDelayMillis = 1500,
+                                velocity = 30.dp
+                            )
+                    )
+                    if (isInLibrary) {
+                        FavoriteFlameButton(
+                            isFavorite = film.isFavorite,
+                            onToggle = onToggleFavorite,
+                            buttonSize = 30.dp
+                        )
+                    }
+                }
+            }
         }
     }
 
