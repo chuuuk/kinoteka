@@ -1770,7 +1770,13 @@ private fun FilmDetailPage(
                 episodes = themedEpisodes,
                 hasAiConfigured = hasGeminiKey,
                 onFindThemedEpisodes = onFindThemedEpisodes,
-                onToggleWatched = onToggleThemedEpisodeWatched
+                onToggleWatched = onToggleThemedEpisodeWatched,
+                onAddThemedEpisode = { ep, targetList ->
+                    val specialItem = SpecialDisplayItem.Themed(ep, film.tmdbId)
+                    val targetLists = if (targetList != null) listOf(targetList) else emptyList()
+                    onAddSpecialEpisode(specialItem, targetLists)
+                },
+                availableCustomLists = availableCustomLists
             )
         }
     }
@@ -2097,15 +2103,12 @@ private fun FilmDetailPage(
                 .zIndex(10f)
         ) {
             Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.95f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.96f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                 shadowElevation = 4.dp
             ) {
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(
@@ -2116,16 +2119,9 @@ private fun FilmDetailPage(
                                 )
                             )
                         )
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.CenterStart
                 ) {
-                    PosterImage(
-                        posterUrl = film.posterUrl,
-                        title = film.titleUk,
-                        cornerRadius = 8.dp,
-                        modifier = Modifier.width(36.dp)
-                    )
                     Text(
                         text = film.titleUk,
                         style = MaterialTheme.typography.titleMedium,
@@ -2134,7 +2130,7 @@ private fun FilmDetailPage(
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .basicMarquee(
                                 iterations = Int.MAX_VALUE,
                                 repeatDelayMillis = 3000,
@@ -2142,13 +2138,6 @@ private fun FilmDetailPage(
                                 velocity = 30.dp
                             )
                     )
-                    if (isInLibrary) {
-                        FavoriteFlameButton(
-                            isFavorite = film.isFavorite,
-                            onToggle = onToggleFavorite,
-                            buttonSize = 30.dp
-                        )
-                    }
                 }
             }
         }

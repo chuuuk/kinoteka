@@ -3,5 +3,5 @@
     "versionName":  "1.3.9",
     "apkUrl":  "https://github.com/chuuuk/kinoteka/releases/download/v1.3.9/kinoteka-1.3.9.apk",
     "tvApkUrl":  "https://github.com/chuuuk/kinoteka/releases/download/v1.3.3/kinoteka-tv-1.3.3.apk",
-    "changelog":  "## ✨ Нове у v1.3.9\n• Додано плавний анімований плаваючий заголовок з біжучим рядком на екрані деталей фільму, збереження `isAdmin == true` при порожньому ADMIN_EMAIL та виправлено помилкові відхилення `model_refusal` при підборі тематичних серій."
+    "changelog":  "## ✨ Нове у v1.3.9\n• Повноширинна верхня панель із біжучим рядком на екрані деталей, Material 3 стекові картки та додавання в колекції для тематичних серій, збереження `isAdmin == true` при порожньому ADMIN_EMAIL та виправлення помилкових відхилень `model_refusal`."
 }

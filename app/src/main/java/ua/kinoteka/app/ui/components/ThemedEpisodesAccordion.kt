@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -33,6 +35,8 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,7 +80,9 @@ fun ThemedEpisodesAccordion(
     episodes: List<ThemedEpisodeItem>,
     hasAiConfigured: Boolean,
     onFindThemedEpisodes: suspend (themeQuery: String, append: Boolean) -> Result<List<ThemedEpisodeItem>>,
-    onToggleWatched: (episodeStableKey: String) -> Unit
+    onToggleWatched: (episodeStableKey: String) -> Unit,
+    onAddThemedEpisode: ((ThemedEpisodeItem, String?) -> Unit)? = null,
+    availableCustomLists: List<String> = emptyList()
 ) {
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -87,6 +93,7 @@ fun ThemedEpisodesAccordion(
     var isSearching by remember(filmId) { mutableStateOf(false) }
     var errorMessage by remember(filmId) { mutableStateOf<String?>(null) }
     var emptySearchNote by remember(filmId) { mutableStateOf<String?>(null) }
+    var showMenuForEpKey by remember { mutableStateOf<String?>(null) }
 
     val watchedCount = episodes.count { it.isWatched }
     val cardShape = RoundedCornerShape(16.dp)
@@ -114,14 +121,48 @@ fun ThemedEpisodesAccordion(
         }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = cardShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp
-    ) {
+    Box(modifier = Modifier.fillMaxWidth()) {
+        if (!expanded) {
+            // Layer 2 (back peeking card)
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp)
+                    .padding(top = 9.dp)
+                    .height(60.dp)
+                    .align(Alignment.BottomCenter)
+            ) {}
+            // Layer 1 (middle peeking card)
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 7.dp)
+                    .padding(top = 5.dp)
+                    .height(64.dp)
+                    .align(Alignment.BottomCenter)
+            ) {}
+        }
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = if (expanded) 0.dp else 8.dp),
+            shape = cardShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(
+                1.dp,
+                if (expanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                else MaterialTheme.colorScheme.outlineVariant
+            ),
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp
+        ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
@@ -401,6 +442,58 @@ fun ThemedEpisodesAccordion(
                                     }
                                 }
 
+                                if (onAddThemedEpisode != null) {
+                                    Box {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    if (availableCustomLists.isNotEmpty()) {
+                                                        showMenuForEpKey = ep.stableKey
+                                                    } else {
+                                                        onAddThemedEpisode.invoke(ep, null)
+                                                    }
+                                                }
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Add,
+                                                    contentDescription = "Додати серію",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                        if (showMenuForEpKey == ep.stableKey && availableCustomLists.isNotEmpty()) {
+                                            DropdownMenu(
+                                                expanded = true,
+                                                onDismissRequest = { showMenuForEpKey = null }
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Подивитись (Watchlist)") },
+                                                    onClick = {
+                                                        showMenuForEpKey = null
+                                                        onAddThemedEpisode.invoke(ep, null)
+                                                    }
+                                                )
+                                                availableCustomLists.forEach { folder ->
+                                                    DropdownMenuItem(
+                                                        text = { Text(folder) },
+                                                        onClick = {
+                                                            showMenuForEpKey = null
+                                                            onAddThemedEpisode.invoke(ep, folder)
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 Surface(
                                     shape = CircleShape,
                                     color = if (ep.isWatched) MaterialTheme.colorScheme.primaryContainer
@@ -436,4 +529,5 @@ fun ThemedEpisodesAccordion(
             }
         }
     }
+}
 }

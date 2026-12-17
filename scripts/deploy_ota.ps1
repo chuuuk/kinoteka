@@ -70,7 +70,7 @@ if ([string]::IsNullOrWhiteSpace($DirectTvApkUrl)) {
 }
 
 if ([string]::IsNullOrWhiteSpace($Changelog)) {
-    $Changelog = "## ✨ Нове у v1.3.9`n• Додано плавний анімований плаваючий заголовок з біжучим рядком на екрані деталей фільму, збереження isAdmin == true при порожньому ADMIN_EMAIL та виправлено помилкові відхилення model_refusal при підборі тематичних серій."
+    $Changelog = "## ✨ Нове у v1.3.9`n• Повноширинна верхня панель із біжучим рядком на екрані деталей, Material 3 стекові картки та додавання в колекції для тематичних серій, збереження isAdmin == true при порожньому ADMIN_EMAIL та виправлення помилкових відхилень model_refusal."
 }
 
 # 3. Prepare hosting/public (strictly JSON-only, never .apk to remain Spark-plan compatible)
