@@ -1,7 +1,7 @@
 {
-    "versionCode":  60,
-    "versionName":  "1.3.9",
-    "apkUrl":  "https://github.com/chuuuk/kinoteka/releases/download/v1.3.9/kinoteka-1.3.9.apk",
+    "versionCode":  61,
+    "versionName":  "1.4.8",
+    "apkUrl":  "https://github.com/chuuuk/kinoteka/releases/download/v1.4.8/kinoteka-1.4.8.apk",
     "tvApkUrl":  "https://github.com/chuuuk/kinoteka/releases/download/v1.3.3/kinoteka-tv-1.3.3.apk",
-    "changelog":  "## ✨ Нове у v1.3.9\n• Повноширинна верхня панель із біжучим рядком на екрані деталей, Material 3 стекові картки та додавання в колекції для тематичних серій, збереження `isAdmin == true` при порожньому ADMIN_EMAIL та виправлення помилкових відхилень `model_refusal`."
+    "changelog":  "## ✨ Нове у v1.4.8\n• Плавна зміна верхньої панелі на екрані деталей: назва фільму з біжучим рядком поруч зі стрілкою назад замість лічильника.\n• «Тематичні та святкові серії»: Material 3 стекові картки з лічильником та додаванням окремих серій у колекції з AppSnackbar.\n• Режисери: збереження режисерів у бібліотеці та гнучкий пошук із двомовною транслітерацією й розпізнаванням через TMDB Person Credits.\n• Безпека Firestore: оновлені правила та збереження `isAdmin == true` у профілі `users/{uid}` при порожньому ADMIN_EMAIL."
 }

@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -13,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -87,6 +89,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -215,6 +218,7 @@ fun FilmDetailPagerScreen(
         initialPage = safeInitial,
         pageCount = { activeEntries.size }
     )
+    val pageScrollStates = remember { mutableStateMapOf<Int, androidx.compose.foundation.ScrollState>() }
 
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
@@ -222,12 +226,45 @@ fun FilmDetailPagerScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    if (activeEntries.size > 1) {
-                        Text(
-                            text = "${pagerState.currentPage + 1} / ${activeEntries.size}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    val currentFilm = activeEntries.getOrNull(pagerState.currentPage)?.first
+                    val currentScroll = pageScrollStates[pagerState.currentPage]?.value ?: 0
+                    val isScrolled = currentScroll > 120 && currentFilm != null
+
+                    AnimatedContent(
+                        targetState = isScrolled,
+                        transitionSpec = {
+                            if (targetState) {
+                                (slideInVertically { height -> height } + fadeIn()).togetherWith(slideOutVertically { height -> -height } + fadeOut())
+                            } else {
+                                (slideInVertically { height -> -height } + fadeIn()).togetherWith(slideOutVertically { height -> height } + fadeOut())
+                            }
+                        },
+                        label = "topBarTitleTransition"
+                    ) { scrolled ->
+                        if (scrolled && currentFilm != null) {
+                            Text(
+                                text = currentFilm.titleUk,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .basicMarquee(
+                                        iterations = Int.MAX_VALUE,
+                                        repeatDelayMillis = 3000,
+                                        initialDelayMillis = 1500,
+                                        velocity = 30.dp
+                                    )
+                            )
+                        } else if (activeEntries.size > 1) {
+                            Text(
+                                text = "${pagerState.currentPage + 1} / ${activeEntries.size}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 },
                 navigationIcon = {
@@ -250,6 +287,7 @@ fun FilmDetailPagerScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) { page ->
+            val pageScrollState = pageScrollStates.getOrPut(page) { rememberScrollState() }
             val (film, isInLibrary) = activeEntries[page]
             val collectionId = film.collectionId
             val resolvedAuthorName = usersByUid[film.addedByUid]?.label?.takeIf { it.isNotBlank() }
