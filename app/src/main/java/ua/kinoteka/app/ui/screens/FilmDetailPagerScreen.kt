@@ -8,6 +8,9 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -104,6 +107,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -245,48 +249,24 @@ fun FilmDetailPagerScreen(
                 }
             }
 
-            val barBackground = if (isTitleScrolled) {
-                Brush.horizontalGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.primaryContainer,
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    )
-                )
-            } else {
-                Brush.horizontalGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.background
-                    )
-                )
-            }
+            val scrolledHeaderColor = lerp(
+                MaterialTheme.colorScheme.surfaceContainer,
+                MaterialTheme.colorScheme.primary,
+                0.04f
+            )
 
-            val borderLineColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            val barColor by animateColorAsState(
+                targetValue = if (isTitleScrolled) scrolledHeaderColor else MaterialTheme.colorScheme.background,
+                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                label = "topBarBgAnim"
+            )
 
             Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(
-                        if (isTitleScrolled) {
-                            Modifier.drawWithContent {
-                                drawContent()
-                                drawLine(
-                                    color = borderLineColor,
-                                    start = Offset(0f, size.height),
-                                    end = Offset(size.width, size.height),
-                                    strokeWidth = 1.dp.toPx()
-                                )
-                            }
-                        } else Modifier
-                    ),
-                color = if (isTitleScrolled) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.background,
-                shadowElevation = if (isTitleScrolled) 4.dp else 0.dp
+                modifier = Modifier.fillMaxWidth(),
+                color = barColor,
+                shadowElevation = if (isTitleScrolled) 2.dp else 0.dp
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(barBackground)
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     TopAppBar(
                         title = {
                             AnimatedContent(
@@ -305,7 +285,7 @@ fun FilmDetailPagerScreen(
                                         text = currentFilm.titleUk,
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         softWrap = false,
                                         modifier = Modifier
@@ -331,7 +311,7 @@ fun FilmDetailPagerScreen(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                     contentDescription = "Назад",
-                                    tint = if (isTitleScrolled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                    tint = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         },
@@ -340,6 +320,12 @@ fun FilmDetailPagerScreen(
                             scrolledContainerColor = Color.Transparent
                         )
                     )
+                    if (isTitleScrolled) {
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                            thickness = 1.dp
+                        )
+                    }
                 }
             }
         }

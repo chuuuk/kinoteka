@@ -2361,6 +2361,7 @@ fun MainLibraryScreen(
                                                     val stackIds = displayItem.films.map { it.id }
                                                     val allInStackSelected = stackIds.isNotEmpty() &&
                                                         stackIds.all { selectedFilmIds.contains(it) }
+                                                    val isSpecialsOrTvStack = displayItem.collectionId < 0 || displayItem.films.any { it.mediaType.equals("tv", ignoreCase = true) || it.id.startsWith("special_") }
                                                     LibraryGridStackCard(
                                                         stack = displayItem,
                                                         isEditMode = pageInEdit,
@@ -2373,6 +2374,9 @@ fun MainLibraryScreen(
                                                                 } else {
                                                                     selectedFilmIds + stackIds
                                                                 }
+                                                            } else if (isSpecialsOrTvStack && displayItem.films.size == 1) {
+                                                                val flatIdx = displayItem.flatIndices.firstOrNull() ?: 0
+                                                                onOpenFilmDetail(pageFilmIds, flatIdx, false, true)
                                                             } else {
                                                                 activeGridStackSheet = displayItem
                                                             }
