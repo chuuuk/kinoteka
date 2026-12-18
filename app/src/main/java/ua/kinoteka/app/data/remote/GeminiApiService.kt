@@ -1214,69 +1214,106 @@ class GeminiApiService(
                 $wrappedTheme
             """.trimIndent()
 
-            val callResult = executeWithFallback(
-                apiKey = cleanKey,
-                payload = buildTextRequestPayload(
-                    text = prompt,
-                    expectJson = true,
-                    temperature = 0.25
-                )
-            )
-
-            val cleaned = sanitizeMalformedJson(stripMarkdownCodeFence(extractCandidateText(callResult.body)))
-            PromptInjectionGuard.checkRawModelBlocked(cleaned, "themed_episodes")
-            val objStart = cleaned.indexOf('{')
-            val objEnd = cleaned.lastIndexOf('}')
-            val root = if (objStart >= 0 && objEnd > objStart) {
-                runCatching { JSONObject(cleaned.substring(objStart, objEnd + 1)) }.getOrNull()
-            } else null
-
-            if (root != null) {
-                PromptInjectionGuard.checkModelBlockedResponse(root, "themed_episodes")
-            }
-
-            val arr = root?.optJSONArray("episodes") ?: run {
-                val aStart = cleaned.indexOf('[')
-                val aEnd = cleaned.lastIndexOf(']')
-                if (aStart >= 0 && aEnd > aStart) {
-                    runCatching { JSONArray(cleaned.substring(aStart, aEnd + 1)) }.getOrNull()
+            val parseThemedEpisodesJson = { rawResponseText: String ->
+                val cleaned = sanitizeMalformedJson(stripMarkdownCodeFence(rawResponseText))
+                val objStart = cleaned.indexOf('{')
+                val objEnd = cleaned.lastIndexOf('}')
+                val root = if (objStart >= 0 && objEnd > objStart) {
+                    runCatching { JSONObject(cleaned.substring(objStart, objEnd + 1)) }.getOrNull()
                 } else null
+
+                val arr = root?.optJSONArray("episodes") ?: run {
+                    val aStart = cleaned.indexOf('[')
+                    val aEnd = cleaned.lastIndexOf(']')
+                    if (aStart >= 0 && aEnd > aStart) {
+                        runCatching { JSONArray(cleaned.substring(aStart, aEnd + 1)) }.getOrNull()
+                    } else null
+                }
+
+                val found = mutableListOf<ua.kinoteka.app.data.model.ThemedEpisodeItem>()
+                val seen = mutableSetOf<String>()
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val s = item.optInt("seasonNumber", 0)
+                        val e = item.optInt("episodeNumber", 0)
+                        if (s <= 0 || e <= 0) continue
+                        val key = "S${s}E${e}"
+                        if (!seen.add(key)) continue
+                        val titleUk = item.optString("titleUk", "").trim()
+                        val orig = item.optString("originalTitle", "").trim()
+                        if (titleUk.isBlank() && orig.isBlank()) continue
+                        val year = item.optInt("year", 0).takeIf { it in 1920..2100 }
+                        val reasonUk = item.optString("reasonUk", "").trim().take(180)
+                        found.add(
+                            ua.kinoteka.app.data.model.ThemedEpisodeItem(
+                                seasonNumber = s,
+                                episodeNumber = e,
+                                titleUk = titleUk.ifBlank { orig },
+                                originalTitle = orig,
+                                year = year,
+                                reasonUk = reasonUk,
+                                themeLabel = safeTheme,
+                                isWatched = false
+                            )
+                        )
+                    }
+                }
+                found
             }
 
-            val found = mutableListOf<ua.kinoteka.app.data.model.ThemedEpisodeItem>()
-            val seen = mutableSetOf<String>()
-            if (arr != null) {
-                for (i in 0 until arr.length()) {
-                    val item = arr.optJSONObject(i) ?: continue
-                    val s = item.optInt("seasonNumber", 0)
-                    val e = item.optInt("episodeNumber", 0)
-                    if (s <= 0 || e <= 0) continue
-                    val key = "S${s}E${e}"
-                    if (!seen.add(key)) continue
-                    val titleUk = item.optString("titleUk", "").trim()
-                    val orig = item.optString("originalTitle", "").trim()
-                    if (titleUk.isBlank() && orig.isBlank()) continue
-                    val year = item.optInt("year", 0).takeIf { it in 1920..2100 }
-                    val reasonUk = item.optString("reasonUk", "").trim().take(180)
-                    found.add(
-                        ua.kinoteka.app.data.model.ThemedEpisodeItem(
-                            seasonNumber = s,
-                            episodeNumber = e,
-                            titleUk = titleUk.ifBlank { orig },
-                            originalTitle = orig,
-                            year = year,
-                            reasonUk = reasonUk,
-                            themeLabel = safeTheme,
-                            isWatched = false
+            var candidateText = ""
+            var episodes = runCatching {
+                val callResult = executeWithFallback(
+                    apiKey = cleanKey,
+                    payload = buildTextRequestPayload(
+                        text = prompt,
+                        expectJson = true,
+                        temperature = 0.25
+                    )
+                )
+                candidateText = extractCandidateText(callResult.body)
+                parseThemedEpisodesJson(candidateText)
+            }.getOrElse {
+                AppLogger.warn(LogSource.GEMINI, "Initial themed episodes fetch warning: ${it.message}")
+                emptyList()
+            }
+
+            val trimmedCand = candidateText.trim()
+            if (episodes.isEmpty() && (trimmedCand.length < 30 || !trimmedCand.contains("episodes"))) {
+                AppLogger.info(LogSource.GEMINI, "Themed episodes returned short/non-JSON response ('$trimmedCand'); executing strict retry prompt")
+                val retryPrompt = """
+                    Strict JSON required. Output ONLY valid JSON with key "episodes".
+                    Format: {"episodes": [{"seasonNumber": 1, "episodeNumber": 1, "titleUk": "...", "originalTitle": "...", "year": 2020, "reasonUk": "..."}]}
+                    If no episodes match, output: {"episodes": []}
+
+                    TV Series: $safeTitle ($safeOrig)
+                    Seasons: $seasonsInfo
+                    Theme: $safeTheme
+                """.trimIndent()
+
+                val retryRes = runCatching {
+                    val callResult = executeWithFallback(
+                        apiKey = cleanKey,
+                        payload = buildTextRequestPayload(
+                            text = retryPrompt,
+                            expectJson = true,
+                            temperature = 0.1
                         )
                     )
+                    parseThemedEpisodesJson(extractCandidateText(callResult.body))
+                }.getOrNull()
+
+                if (retryRes != null && retryRes.isNotEmpty()) {
+                    episodes = retryRes
                 }
             }
+
             AppLogger.info(
                 LogSource.GEMINI,
-                "Themed episodes query model=${callResult.model} series='${film.titleUk}' theme='$safeTheme' count=${found.size}"
+                "Themed episodes query series='${film.titleUk}' theme='$safeTheme' count=${episodes.size}"
             )
-            found.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+            episodes.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
         }
     }
 

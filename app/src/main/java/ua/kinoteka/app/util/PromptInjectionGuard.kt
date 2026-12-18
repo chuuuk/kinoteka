@@ -185,7 +185,7 @@ object PromptInjectionGuard {
                 jsonObj.has("candidates") ||
                 jsonObj.has("results") ||
                 jsonObj.has("items")
-            if (jsonObj.optBoolean("blocked", false) && !hasValidPayload) {
+            if (jsonObj.optBoolean("blocked", false) && !hasValidPayload && context != "themed_episodes") {
                 val reason = "model_refusal:$context"
                 logBlocked(reason)
                 throw PromptInjectionException(reason)

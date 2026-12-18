@@ -100,6 +100,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -226,66 +227,97 @@ fun FilmDetailPagerScreen(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = {
-                    val currentFilm = activeEntries.getOrNull(pagerState.currentPage)?.first
-                    val activeScrollState = pageScrollStates[pagerState.currentPage]
-                    val isScrolled by remember(pagerState.currentPage, activeScrollState, currentFilm) {
-                        derivedStateOf {
-                            val currentScroll = activeScrollState?.value ?: 0
-                            currentScroll > 120 && currentFilm != null
-                        }
-                    }
+            val currentFilm = activeEntries.getOrNull(pagerState.currentPage)?.first
+            val activeScrollState = pageScrollStates[pagerState.currentPage]
+            val isTitleScrolled by remember(pagerState.currentPage, activeScrollState, currentFilm) {
+                derivedStateOf {
+                    val currentScroll = activeScrollState?.value ?: 0
+                    currentScroll > 120 && currentFilm != null
+                }
+            }
 
-                    AnimatedContent(
-                        targetState = isScrolled,
-                        transitionSpec = {
-                            if (targetState) {
-                                (slideInVertically { height -> height } + fadeIn()).togetherWith(slideOutVertically { height -> -height } + fadeOut())
-                            } else {
-                                (slideInVertically { height -> -height } + fadeIn()).togetherWith(slideOutVertically { height -> height } + fadeOut())
+            val barBackground = if (isTitleScrolled) {
+                Brush.horizontalGradient(
+                    colors = listOf(
+                        MaterialTheme.colorScheme.primaryContainer,
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    )
+                )
+            } else {
+                Brush.horizontalGradient(
+                    colors = listOf(
+                        MaterialTheme.colorScheme.background,
+                        MaterialTheme.colorScheme.background
+                    )
+                )
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = if (isTitleScrolled) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.background,
+                border = if (isTitleScrolled) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)) else null,
+                shadowElevation = if (isTitleScrolled) 4.dp else 0.dp
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(barBackground)
+                ) {
+                    TopAppBar(
+                        title = {
+                            AnimatedContent(
+                                targetState = isTitleScrolled,
+                                transitionSpec = {
+                                    if (targetState) {
+                                        (slideInVertically { height -> height } + fadeIn()).togetherWith(slideOutVertically { height -> -height } + fadeOut())
+                                    } else {
+                                        (slideInVertically { height -> -height } + fadeIn()).togetherWith(slideOutVertically { height -> height } + fadeOut())
+                                    }
+                                },
+                                label = "topBarTitleTransition"
+                            ) { scrolled ->
+                                if (scrolled && currentFilm != null) {
+                                    Text(
+                                        text = currentFilm.titleUk,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .basicMarquee(
+                                                iterations = Int.MAX_VALUE,
+                                                repeatDelayMillis = 3000,
+                                                initialDelayMillis = 1500,
+                                                velocity = 30.dp
+                                            )
+                                    )
+                                } else if (activeEntries.size > 1) {
+                                    Text(
+                                        text = "${pagerState.currentPage + 1} / ${activeEntries.size}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         },
-                        label = "topBarTitleTransition"
-                    ) { scrolled ->
-                        if (scrolled && currentFilm != null) {
-                            Text(
-                                text = currentFilm.titleUk,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .basicMarquee(
-                                        iterations = Int.MAX_VALUE,
-                                        repeatDelayMillis = 3000,
-                                        initialDelayMillis = 1500,
-                                        velocity = 30.dp
-                                    )
-                            )
-                        } else if (activeEntries.size > 1) {
-                            Text(
-                                text = "${pagerState.currentPage + 1} / ${activeEntries.size}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Назад"
+                        navigationIcon = {
+                            IconButton(onClick = onBack) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Назад",
+                                    tint = if (isTitleScrolled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = Color.Transparent,
+                            scrolledContainerColor = Color.Transparent
                         )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
-            )
+                    )
+                }
+            }
         }
     ) { innerPadding ->
         HorizontalPager(
