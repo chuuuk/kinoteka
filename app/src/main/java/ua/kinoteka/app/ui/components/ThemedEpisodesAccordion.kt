@@ -82,12 +82,13 @@ fun ThemedEpisodesAccordion(
     onFindThemedEpisodes: suspend (themeQuery: String, append: Boolean) -> Result<List<ThemedEpisodeItem>>,
     onToggleWatched: (episodeStableKey: String) -> Unit,
     onAddThemedEpisode: ((ThemedEpisodeItem, String?) -> Unit)? = null,
-    availableCustomLists: List<String> = emptyList()
+    availableCustomLists: List<String> = emptyList(),
+    initialExpanded: Boolean = false
 ) {
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
-    var expanded by remember(filmId) { mutableStateOf(false) }
+    var expanded by remember(filmId, initialExpanded) { mutableStateOf(initialExpanded) }
     var customThemeInput by remember(filmId) { mutableStateOf("") }
     var activeQueryLabel by remember(filmId) { mutableStateOf<String?>(null) }
     var isSearching by remember(filmId) { mutableStateOf(false) }
@@ -238,6 +239,13 @@ fun ThemedEpisodesAccordion(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else if (hasAiConfigured) {
+                        if (episodes.isEmpty() && !isSearching && errorMessage == null && emptySearchNote == null) {
+                            Text(
+                                text = "Натисніть на пресет або введіть власну тему, щоб підібрати тематичні серії зі звичайних сезонів.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         // Quick preset chips
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),

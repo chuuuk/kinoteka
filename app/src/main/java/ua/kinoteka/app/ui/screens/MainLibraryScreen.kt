@@ -224,7 +224,7 @@ import ua.kinoteka.app.util.Formatters
 @Composable
 fun MainLibraryScreen(
     viewModel: MainViewModel,
-    onOpenFilmDetail: (filmIds: List<String>, index: Int, fromPreview: Boolean) -> Unit,
+    onOpenFilmDetail: (filmIds: List<String>, index: Int, fromPreview: Boolean, scrollToThemedEpisodes: Boolean) -> Unit = { _, _, _, _ -> },
     onOpenNotificationFilm: (FilmNotification) -> Unit,
     onOpenGenre: (String) -> Unit,
     onOpenExternalFilm: (tmdbId: Int, mediaType: String, preselectedLists: List<String>) -> Unit,
@@ -1472,7 +1472,7 @@ fun MainLibraryScreen(
                                     LibraryRecommendationSolidCard(
                                         film = savedFilm,
                                         reason = resolved.match.matchReason,
-                                        onClick = { onOpenFilmDetail(listOf(savedFilm.id), 0, false) },
+                                        onClick = { onOpenFilmDetail(listOf(savedFilm.id), 0, false, savedFilm.mediaType.equals("tv", ignoreCase = true) && savedFilm.themedEpisodesJson != "[]") },
                                         onToggleFavorite = { viewModel.toggleFavorite(savedFilm.id) },
                                         onToggleWatched = { handleToggleWatched(savedFilm) }
                                     )
@@ -1816,7 +1816,7 @@ fun MainLibraryScreen(
                                                             if (pageInEdit) {
                                                                 toggleFilmSelection(filmItem.id)
                                                             } else {
-                                                                onOpenFilmDetail(pageFilmIds, displayItem.flatIndex, false)
+                                                                onOpenFilmDetail(pageFilmIds, displayItem.flatIndex, false, filmItem.mediaType.equals("tv", ignoreCase = true) && filmItem.themedEpisodesJson != "[]")
                                                             }
                                                         },
                                                         onLongClick = {
@@ -1854,7 +1854,9 @@ fun MainLibraryScreen(
                                                             expandedLibraryStacks[displayItem.collectionId] = !isStackExpanded
                                                         },
                                                         onFilmClick = { flatIdx ->
-                                                            onOpenFilmDetail(pageFilmIds, flatIdx, false)
+                                                            val clickedFilm = pageFilms.getOrNull(flatIdx)
+                                                            val scrollToThemed = displayItem.collectionId < 0 || (clickedFilm != null && (clickedFilm.mediaType.equals("tv", ignoreCase = true) || clickedFilm.themedEpisodesJson != "[]"))
+                                                            onOpenFilmDetail(pageFilmIds, flatIdx, false, scrollToThemed)
                                                         },
                                                         onFilmLongClick = { f ->
                                                             closeNotificationsPopover()
@@ -2090,7 +2092,7 @@ fun MainLibraryScreen(
                                                             if (pageInEdit) {
                                                                 toggleFilmSelection(filmItem.id)
                                                             } else {
-                                                                onOpenFilmDetail(pageFilmIds, displayItem.flatIndex, false)
+                                                                onOpenFilmDetail(pageFilmIds, displayItem.flatIndex, false, filmItem.mediaType.equals("tv", ignoreCase = true) && filmItem.themedEpisodesJson != "[]")
                                                             }
                                                         },
                                                         onLongClick = {
@@ -2122,7 +2124,9 @@ fun MainLibraryScreen(
                                                             expandedLibraryStacks[displayItem.collectionId] = !isStackExpanded
                                                         },
                                                         onFilmClick = { flatIdx ->
-                                                            onOpenFilmDetail(pageFilmIds, flatIdx, false)
+                                                            val clickedFilm = pageFilms.getOrNull(flatIdx)
+                                                            val scrollToThemed = displayItem.collectionId < 0 || (clickedFilm != null && (clickedFilm.mediaType.equals("tv", ignoreCase = true) || clickedFilm.themedEpisodesJson != "[]"))
+                                                            onOpenFilmDetail(pageFilmIds, flatIdx, false, scrollToThemed)
                                                         },
                                                         onFilmLongClick = { f ->
                                                             closeNotificationsPopover()
@@ -2332,7 +2336,7 @@ fun MainLibraryScreen(
                                                             if (pageInEdit) {
                                                                 toggleFilmSelection(filmItem.id)
                                                             } else {
-                                                                onOpenFilmDetail(pageFilmIds, displayItem.flatIndex, false)
+                                                                onOpenFilmDetail(pageFilmIds, displayItem.flatIndex, false, filmItem.mediaType.equals("tv", ignoreCase = true) && filmItem.themedEpisodesJson != "[]")
                                                             }
                                                         },
                                                         onLongClick = {
@@ -2988,7 +2992,11 @@ fun MainLibraryScreen(
                 stack = stack.copy(films = latestFilms, flatIndices = latestIndices),
                 isCustomTab = isCustomTab,
                 onDismiss = { activeGridStackSheet = null },
-                onFilmClick = { flatIdx -> onOpenFilmDetail(snapshotIds, flatIdx, false) },
+                onFilmClick = { flatIdx ->
+                    val clickedFilm = latestFilms.getOrNull(flatIdx)
+                    val scrollToThemed = stack.collectionId < 0 || (clickedFilm != null && (clickedFilm.mediaType.equals("tv", ignoreCase = true) || clickedFilm.themedEpisodesJson != "[]"))
+                    onOpenFilmDetail(snapshotIds, flatIdx, false, scrollToThemed)
+                },
                 onToggleWatched = { f -> handleToggleWatched(f) }
             )
         } else {
@@ -3060,7 +3068,7 @@ fun MainLibraryScreen(
                         )
                     }
                 },
-                onOpenFullCard = { onOpenFilmDetail(snapshotIds, previewIndex, true) },
+                onOpenFullCard = { onOpenFilmDetail(snapshotIds, previewIndex, true, previewFilm.mediaType.equals("tv", ignoreCase = true) && previewFilm.themedEpisodesJson != "[]") },
                 onWhereToWatch = if (prefs.showWhereToWatchButton || isTvPaired) {
                     { whereToWatchFilm = previewFilm }
                 } else null,
@@ -3170,7 +3178,7 @@ fun MainLibraryScreen(
             onRunQuery = { prompt -> viewModel.runGeminiRecommendations(prompt) },
             onOpenLibraryFilm = { film ->
                 showGeminiRecommendationsSheet = false
-                onOpenFilmDetail(listOf(film.id), 0, false)
+                onOpenFilmDetail(listOf(film.id), 0, false, film.mediaType.equals("tv", ignoreCase = true) && film.themedEpisodesJson != "[]")
             },
             onToggleLibraryFavorite = { film -> viewModel.toggleFavorite(film.id) },
             onToggleLibraryWatched = { film -> handleToggleWatched(film) },
@@ -3215,7 +3223,7 @@ fun MainLibraryScreen(
             },
             onOpenLibraryFilm = { film ->
                 activeVibeDiscoveryTag = null
-                onOpenFilmDetail(listOf(film.id), 0, false)
+                onOpenFilmDetail(listOf(film.id), 0, false, film.mediaType.equals("tv", ignoreCase = true) && film.themedEpisodesJson != "[]")
             },
             onToggleLibraryFavorite = { film -> viewModel.toggleFavorite(film.id) },
             onToggleLibraryWatched = { film -> handleToggleWatched(film) },

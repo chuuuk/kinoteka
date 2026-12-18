@@ -87,6 +87,7 @@ private data class DetailOverlayEntry(
     val filmIds: List<String>,
     val initialIndex: Int,
     val fromPreview: Boolean,
+    val scrollToThemedEpisodes: Boolean = false,
     val id: Long = System.nanoTime()
 )
 
@@ -407,11 +408,12 @@ private fun KinotekaNavHost(
                                     listStates = mainListStates,
                                     gridStates = mainGridStates,
                                     discoverListState = mainDiscoverListState,
-                                    onOpenFilmDetail = { filmIds, index, fromPreview ->
+                                    onOpenFilmDetail = { filmIds, index, fromPreview, scrollToThemed ->
                                         mainDetailOverlayStack = mainDetailOverlayStack + DetailOverlayEntry(
                                             filmIds = filmIds,
                                             initialIndex = index,
-                                            fromPreview = fromPreview
+                                            fromPreview = fromPreview,
+                                            scrollToThemedEpisodes = scrollToThemed
                                         )
                                     },
                                     onOpenNotificationFilm = { notif ->

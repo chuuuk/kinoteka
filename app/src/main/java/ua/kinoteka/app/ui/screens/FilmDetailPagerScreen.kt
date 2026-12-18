@@ -91,6 +91,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -99,8 +100,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -160,7 +165,8 @@ fun FilmDetailPagerScreen(
     viewModel: MainViewModel,
     onBack: () -> Unit,
     onOpenGenre: (String) -> Unit,
-    onOpenOtherFilm: (tmdbId: Int, mediaType: String) -> Unit = { _, _ -> }
+    onOpenOtherFilm: (tmdbId: Int, mediaType: String) -> Unit = { _, _ -> },
+    scrollToThemedEpisodes: Boolean = false
 ) {
     val allFilms by viewModel.allFilms.collectAsState()
     val authState by viewModel.authState.collectAsState()
@@ -222,6 +228,9 @@ fun FilmDetailPagerScreen(
         pageCount = { activeEntries.size }
     )
     val pageScrollStates = remember { mutableStateMapOf<Int, androidx.compose.foundation.ScrollState>() }
+    var pendingScrollToThemed by remember(filmIdsSnapshot, initialIndex, scrollToThemedEpisodes) {
+        mutableStateOf(scrollToThemedEpisodes)
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
@@ -252,10 +261,25 @@ fun FilmDetailPagerScreen(
                 )
             }
 
+            val borderLineColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+
             Surface(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (isTitleScrolled) {
+                            Modifier.drawWithContent {
+                                drawContent()
+                                drawLine(
+                                    color = borderLineColor,
+                                    start = Offset(0f, size.height),
+                                    end = Offset(size.width, size.height),
+                                    strokeWidth = 1.dp.toPx()
+                                )
+                            }
+                        } else Modifier
+                    ),
                 color = if (isTitleScrolled) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.background,
-                border = if (isTitleScrolled) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)) else null,
                 shadowElevation = if (isTitleScrolled) 4.dp else 0.dp
             ) {
                 Box(
@@ -390,6 +414,8 @@ fun FilmDetailPagerScreen(
             FilmDetailPage(
                 film = film,
                 scrollState = pageScrollState,
+                scrollToThemedEpisodes = page == pagerState.currentPage && pendingScrollToThemed,
+                onClearScrollToThemedEpisodes = { pendingScrollToThemed = false },
                 resolvedAuthorName = resolvedAuthorName,
                 currentPagerPage = pagerState.currentPage,
                 isActivePage = page == pagerState.currentPage,
@@ -605,6 +631,8 @@ fun FilmDetailPagerScreen(
 private fun FilmDetailPage(
     film: FilmEntity,
     scrollState: ScrollState,
+    scrollToThemedEpisodes: Boolean = false,
+    onClearScrollToThemedEpisodes: () -> Unit = {},
     resolvedAuthorName: String,
     currentPagerPage: Int,
     isActivePage: Boolean,
@@ -694,6 +722,16 @@ private fun FilmDetailPage(
     val density = LocalDensity.current
 
     val listsModified = draftLists != film.customLists.toSet()
+    var themedYPosition by remember(film.id) { mutableFloatStateOf(-1f) }
+
+    LaunchedEffect(scrollToThemedEpisodes, themedYPosition, isActivePage) {
+        if (scrollToThemedEpisodes && isActivePage && themedYPosition >= 0f) {
+            val topBarHeightPx = with(density) { 64.dp.toPx() }
+            val targetScroll = (themedYPosition - topBarHeightPx).coerceAtLeast(0f).toInt()
+            scrollState.animateScrollTo(targetScroll)
+            onClearScrollToThemedEpisodes()
+        }
+    }
 
     LaunchedEffect(film.id) {
         if (resolvedTrailerKey.isNullOrBlank()) {
@@ -1843,19 +1881,31 @@ private fun FilmDetailPage(
     val themedAccordionBlock: @Composable () -> Unit = {
         if (showThemedEpisodes && film.mediaType.equals("tv", ignoreCase = true)) {
             Spacer(Modifier.height(12.dp))
-            ThemedEpisodesAccordion(
-                filmId = film.id,
-                episodes = themedEpisodes,
-                hasAiConfigured = hasGeminiKey,
-                onFindThemedEpisodes = onFindThemedEpisodes,
-                onToggleWatched = onToggleThemedEpisodeWatched,
-                onAddThemedEpisode = { ep, targetList ->
-                    val specialItem = SpecialDisplayItem.Themed(ep, film.tmdbId)
-                    val targetLists = if (targetList != null) listOf(targetList) else emptyList()
-                    onAddSpecialEpisode(specialItem, targetLists)
-                },
-                availableCustomLists = availableCustomLists
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        val parentCoords = coords.parentCoordinates
+                        if (parentCoords != null) {
+                            themedYPosition = coords.positionInRoot().y - parentCoords.positionInRoot().y
+                        }
+                    }
+            ) {
+                ThemedEpisodesAccordion(
+                    filmId = film.id,
+                    episodes = themedEpisodes,
+                    hasAiConfigured = hasGeminiKey,
+                    onFindThemedEpisodes = onFindThemedEpisodes,
+                    onToggleWatched = onToggleThemedEpisodeWatched,
+                    onAddThemedEpisode = { ep, targetList ->
+                        val specialItem = SpecialDisplayItem.Themed(ep, film.tmdbId)
+                        val targetLists = if (targetList != null) listOf(targetList) else emptyList()
+                        onAddSpecialEpisode(specialItem, targetLists)
+                    },
+                    availableCustomLists = availableCustomLists,
+                    initialExpanded = scrollToThemedEpisodes
+                )
+            }
         }
     }
 
