@@ -2447,7 +2447,9 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
             updatedAt = now,
             isPersonal = true,
             collectionId = parentFilm?.collectionId,
-            collectionName = parentFilm?.collectionName
+            collectionName = parentFilm?.collectionName,
+            seasonNumber = item.seasonNumber,
+            episodeNumber = item.episodeNumber
         )
         saveTransientFilmToLibrary(specialEntity, customLists = customLists, onSaved = onSaved)
     }

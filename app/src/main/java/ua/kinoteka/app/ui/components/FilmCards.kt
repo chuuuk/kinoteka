@@ -385,6 +385,15 @@ fun FilmListCard(
                                 )
                             )
                         }
+
+                        if (film.seasonNumber > 0 && film.episodeNumber > 0) {
+                            Text(
+                                text = "S${film.seasonNumber}E${film.episodeNumber}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
 
                     Box(
@@ -635,6 +644,15 @@ fun FilmShelfCard(
             )
         )
 
+        if (film.seasonNumber > 0 && film.episodeNumber > 0) {
+            Text(
+                text = "S${film.seasonNumber}E${film.episodeNumber}",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+
         val ratingStr = Formatters.formatImdbRating(film.displayRating)
         if (ratingStr != null || film.year != null) {
             Row(
@@ -874,6 +892,14 @@ fun FilmQuickPreviewSheet(
                                         repeatDelayMillis = 3000,
                                         initialDelayMillis = 2000
                                     )
+                                )
+                            }
+                            if (film.seasonNumber > 0 && film.episodeNumber > 0) {
+                                Text(
+                                    text = "S${film.seasonNumber}E${film.episodeNumber}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }

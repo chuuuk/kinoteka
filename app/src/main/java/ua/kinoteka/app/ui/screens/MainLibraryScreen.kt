@@ -2361,7 +2361,14 @@ fun MainLibraryScreen(
                                                     val stackIds = displayItem.films.map { it.id }
                                                     val allInStackSelected = stackIds.isNotEmpty() &&
                                                         stackIds.all { selectedFilmIds.contains(it) }
-                                                    val isSpecialsOrTvStack = displayItem.collectionId < 0 || displayItem.films.any { it.mediaType.equals("tv", ignoreCase = true) || it.id.startsWith("special_") }
+                                                    val leadFilm = remember(displayItem.films) {
+                                                        displayItem.films.minWithOrNull(
+                                                            compareBy<FilmEntity> { it.year ?: Int.MAX_VALUE }
+                                                                .thenBy { it.addedAt }
+                                                        ) ?: displayItem.films.first()
+                                                    }
+                                                    val leadIdx = displayItem.films.indexOf(leadFilm).coerceAtLeast(0)
+                                                    val flatIdx = displayItem.flatIndices.getOrNull(leadIdx) ?: displayItem.flatIndices.firstOrNull() ?: 0
                                                     LibraryGridStackCard(
                                                         stack = displayItem,
                                                         isEditMode = pageInEdit,
@@ -2374,11 +2381,8 @@ fun MainLibraryScreen(
                                                                 } else {
                                                                     selectedFilmIds + stackIds
                                                                 }
-                                                            } else if (isSpecialsOrTvStack && displayItem.films.size == 1) {
-                                                                val flatIdx = displayItem.flatIndices.firstOrNull() ?: 0
-                                                                onOpenFilmDetail(pageFilmIds, flatIdx, false, true)
                                                             } else {
-                                                                activeGridStackSheet = displayItem
+                                                                onOpenFilmDetail(pageFilmIds, flatIdx, false, true)
                                                             }
                                                         },
                                                         modifier = Modifier.animateItem(

@@ -88,7 +88,10 @@ fun ThemedEpisodesAccordion(
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
-    var expanded by remember(filmId, initialExpanded) { mutableStateOf(initialExpanded) }
+    var expanded by remember(filmId) { mutableStateOf(initialExpanded) }
+    androidx.compose.runtime.LaunchedEffect(filmId, initialExpanded) {
+        if (initialExpanded) expanded = true
+    }
     var customThemeInput by remember(filmId) { mutableStateOf("") }
     var activeQueryLabel by remember(filmId) { mutableStateOf<String?>(null) }
     var isSearching by remember(filmId) { mutableStateOf(false) }
@@ -123,7 +126,7 @@ fun ThemedEpisodesAccordion(
     }
 
     Box(modifier = Modifier.fillMaxWidth()) {
-        if (!expanded) {
+        if (!expanded && episodes.isNotEmpty()) {
             // Layer 2 (back peeking card)
             Surface(
                 shape = RoundedCornerShape(12.dp),

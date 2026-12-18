@@ -10,6 +10,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -249,22 +250,28 @@ fun FilmDetailPagerScreen(
                 }
             }
 
-            val scrolledHeaderColor = lerp(
+            val themeHeaderColor = lerp(
                 MaterialTheme.colorScheme.surfaceContainer,
                 MaterialTheme.colorScheme.primary,
                 0.04f
             )
 
             val barColor by animateColorAsState(
-                targetValue = if (isTitleScrolled) scrolledHeaderColor else MaterialTheme.colorScheme.background,
+                targetValue = if (isTitleScrolled) themeHeaderColor else Color.Transparent,
                 animationSpec = tween(220, easing = FastOutSlowInEasing),
                 label = "topBarBgAnim"
+            )
+
+            val dividerAlpha by animateFloatAsState(
+                targetValue = if (isTitleScrolled) 0.55f else 0f,
+                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                label = "topBarDividerAnim"
             )
 
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = barColor,
-                shadowElevation = if (isTitleScrolled) 2.dp else 0.dp
+                shadowElevation = 0.dp
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     TopAppBar(
@@ -281,22 +288,46 @@ fun FilmDetailPagerScreen(
                                 label = "topBarTitleTransition"
                             ) { scrolled ->
                                 if (scrolled && currentFilm != null) {
-                                    Text(
-                                        text = currentFilm.titleUk,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .basicMarquee(
-                                                iterations = Int.MAX_VALUE,
-                                                repeatDelayMillis = 3000,
-                                                initialDelayMillis = 1500,
-                                                velocity = 30.dp
+                                    Column(
+                                        verticalArrangement = Arrangement.Center,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = currentFilm.titleUk,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .basicMarquee(
+                                                    iterations = Int.MAX_VALUE,
+                                                    repeatDelayMillis = 3000,
+                                                    initialDelayMillis = 1500,
+                                                    velocity = 30.dp
+                                                )
+                                        )
+                                        if (currentFilm.originalTitle.isNotBlank() &&
+                                            !currentFilm.originalTitle.equals(currentFilm.titleUk, ignoreCase = true)
+                                        ) {
+                                            Text(
+                                                text = currentFilm.originalTitle,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .basicMarquee(
+                                                        iterations = Int.MAX_VALUE,
+                                                        repeatDelayMillis = 3000,
+                                                        initialDelayMillis = 1500,
+                                                        velocity = 30.dp
+                                                    )
                                             )
-                                    )
+                                        }
+                                    }
                                 } else if (activeEntries.size > 1) {
                                     Text(
                                         text = "${pagerState.currentPage + 1} / ${activeEntries.size}",
@@ -320,9 +351,9 @@ fun FilmDetailPagerScreen(
                             scrolledContainerColor = Color.Transparent
                         )
                     )
-                    if (isTitleScrolled) {
+                    if (dividerAlpha > 0f) {
                         HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = dividerAlpha),
                             thickness = 1.dp
                         )
                     }
@@ -713,7 +744,7 @@ private fun FilmDetailPage(
     LaunchedEffect(scrollToThemedEpisodes, themedYPosition, isActivePage) {
         if (scrollToThemedEpisodes && isActivePage && themedYPosition >= 0f) {
             val topBarHeightPx = with(density) { 64.dp.toPx() }
-            val targetScroll = (themedYPosition - topBarHeightPx).coerceAtLeast(0f).toInt()
+            val targetScroll = (themedYPosition + scrollState.value - topBarHeightPx).coerceAtLeast(0f).toInt()
             scrollState.animateScrollTo(targetScroll)
             onClearScrollToThemedEpisodes()
         }

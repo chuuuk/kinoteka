@@ -344,6 +344,8 @@ fun LibraryGridStackCard(
         label = "gridStackSelBorder"
     )
 
+    val cardShape = RoundedCornerShape(12.dp)
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -351,7 +353,7 @@ fun LibraryGridStackCard(
                 scaleX = pressScale
                 scaleY = pressScale
             }
-            .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = 4.dp, bottomEnd = 4.dp))
+            .clip(cardShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
@@ -888,6 +890,8 @@ sealed class SpecialDisplayItem {
     abstract val isWatched: Boolean
     abstract val tvTmdbId: Int
     abstract val year: Int?
+    abstract val seasonNumber: Int
+    abstract val episodeNumber: Int
 
     data class Special(
         val episode: ua.kinoteka.app.data.model.SpecialEpisodeItem,
@@ -900,6 +904,8 @@ sealed class SpecialDisplayItem {
         override val overview: String get() = episode.overview
         override val tvTmdbId: Int get() = episode.tvTmdbId
         override val year: Int? get() = episode.airDate?.take(4)?.toIntOrNull()
+        override val seasonNumber: Int get() = episode.seasonNumber
+        override val episodeNumber: Int get() = episode.episodeNumber
     }
 
     data class Themed(
@@ -914,6 +920,8 @@ sealed class SpecialDisplayItem {
         override val isWatched: Boolean get() = episode.isWatched
         override val tvTmdbId: Int get() = seriesTmdbId
         override val year: Int? get() = episode.year
+        override val seasonNumber: Int get() = episode.seasonNumber
+        override val episodeNumber: Int get() = episode.episodeNumber
     }
 }
 
