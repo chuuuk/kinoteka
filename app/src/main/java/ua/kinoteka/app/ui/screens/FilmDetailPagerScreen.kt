@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -108,6 +107,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -243,12 +243,18 @@ fun FilmDetailPagerScreen(
         topBar = {
             val currentFilm = activeEntries.getOrNull(pagerState.currentPage)?.first
             val activeScrollState = pageScrollStates[pagerState.currentPage]
-            val isTitleScrolled by remember(pagerState.currentPage, activeScrollState, currentFilm) {
+            val isTitleScrolled by remember(pagerState.currentPage, activeScrollState) {
                 derivedStateOf {
                     val currentScroll = activeScrollState?.value ?: 0
-                    currentScroll > 120 && currentFilm != null
+                    currentScroll > 100
                 }
             }
+
+            val headerAlpha by animateFloatAsState(
+                targetValue = if (isTitleScrolled && currentFilm != null) 1f else 0f,
+                animationSpec = tween(200, easing = FastOutSlowInEasing),
+                label = "topBarHeaderAlpha"
+            )
 
             val themeHeaderColor = lerp(
                 MaterialTheme.colorScheme.surfaceContainer,
@@ -256,104 +262,114 @@ fun FilmDetailPagerScreen(
                 0.04f
             )
 
-            val barColor by animateColorAsState(
-                targetValue = if (isTitleScrolled) themeHeaderColor else Color.Transparent,
-                animationSpec = tween(220, easing = FastOutSlowInEasing),
-                label = "topBarBgAnim"
-            )
-
-            val dividerAlpha by animateFloatAsState(
-                targetValue = if (isTitleScrolled) 0.55f else 0f,
-                animationSpec = tween(220, easing = FastOutSlowInEasing),
-                label = "topBarDividerAnim"
-            )
-
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = barColor,
+                color = Color.Transparent,
                 shadowElevation = 0.dp
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    TopAppBar(
-                        title = {
-                            AnimatedContent(
-                                targetState = isTitleScrolled,
-                                transitionSpec = {
-                                    if (targetState) {
-                                        (slideInVertically { height -> height } + fadeIn()).togetherWith(slideOutVertically { height -> -height } + fadeOut())
-                                    } else {
-                                        (slideInVertically { height -> -height } + fadeIn()).togetherWith(slideOutVertically { height -> height } + fadeOut())
-                                    }
-                                },
-                                label = "topBarTitleTransition"
-                            ) { scrolled ->
-                                if (scrolled && currentFilm != null) {
-                                    Column(
-                                        verticalArrangement = Arrangement.Center,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = currentFilm.titleUk,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            softWrap = false,
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer { alpha = headerAlpha }
+                            .background(themeHeaderColor)
+                    )
+
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        TopAppBar(
+                            navigationIcon = {
+                                IconButton(onClick = onBack) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = "Назад",
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            },
+                            title = {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(42.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (activeEntries.size > 1) {
+                                        Box(
                                             modifier = Modifier
-                                                .fillMaxWidth()
-                                                .basicMarquee(
-                                                    iterations = Int.MAX_VALUE,
-                                                    repeatDelayMillis = 3000,
-                                                    initialDelayMillis = 1500,
-                                                    velocity = 30.dp
-                                                )
-                                        )
-                                        if (currentFilm.originalTitle.isNotBlank() &&
-                                            !currentFilm.originalTitle.equals(currentFilm.titleUk, ignoreCase = true)
+                                                .fillMaxSize()
+                                                .graphicsLayer { alpha = (1f - headerAlpha).coerceIn(0f, 1f) },
+                                            contentAlignment = Alignment.CenterStart
                                         ) {
                                             Text(
-                                                text = currentFilm.originalTitle,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .basicMarquee(
-                                                        iterations = Int.MAX_VALUE,
-                                                        repeatDelayMillis = 3000,
-                                                        initialDelayMillis = 1500,
-                                                        velocity = 30.dp
-                                                    )
+                                                text = "${pagerState.currentPage + 1} / ${activeEntries.size}",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                     }
-                                } else if (activeEntries.size > 1) {
-                                    Text(
-                                        text = "${pagerState.currentPage + 1} / ${activeEntries.size}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+
+                                    if (currentFilm != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .graphicsLayer { alpha = headerAlpha },
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            androidx.compose.runtime.key(currentFilm.id) {
+                                                Column(
+                                                    verticalArrangement = Arrangement.Center,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Text(
+                                                        text = currentFilm.titleUk,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        overflow = TextOverflow.Clip,
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .basicMarquee(
+                                                                iterations = Int.MAX_VALUE,
+                                                                repeatDelayMillis = 3000,
+                                                                initialDelayMillis = 1500,
+                                                                velocity = 30.dp
+                                                            )
+                                                    )
+                                                    if (currentFilm.originalTitle.isNotBlank() &&
+                                                        !currentFilm.originalTitle.equals(currentFilm.titleUk, ignoreCase = true)
+                                                    ) {
+                                                        Text(
+                                                            text = currentFilm.originalTitle,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                            overflow = TextOverflow.Clip,
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .basicMarquee(
+                                                                    iterations = Int.MAX_VALUE,
+                                                                    repeatDelayMillis = 3000,
+                                                                    initialDelayMillis = 1500,
+                                                                    velocity = 30.dp
+                                                                )
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
-                            }
-                        },
-                        navigationIcon = {
-                            IconButton(onClick = onBack) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "Назад",
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = Color.Transparent,
-                            scrolledContainerColor = Color.Transparent
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = Color.Transparent,
+                                scrolledContainerColor = Color.Transparent
+                            )
                         )
-                    )
-                    if (dividerAlpha > 0f) {
                         HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = dividerAlpha),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f * headerAlpha),
                             thickness = 1.dp
                         )
                     }
