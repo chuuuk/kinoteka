@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -88,6 +89,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -227,8 +229,13 @@ fun FilmDetailPagerScreen(
             TopAppBar(
                 title = {
                     val currentFilm = activeEntries.getOrNull(pagerState.currentPage)?.first
-                    val currentScroll = pageScrollStates[pagerState.currentPage]?.value ?: 0
-                    val isScrolled = currentScroll > 120 && currentFilm != null
+                    val activeScrollState = pageScrollStates[pagerState.currentPage]
+                    val isScrolled by remember(pagerState.currentPage, activeScrollState, currentFilm) {
+                        derivedStateOf {
+                            val currentScroll = activeScrollState?.value ?: 0
+                            currentScroll > 120 && currentFilm != null
+                        }
+                    }
 
                     AnimatedContent(
                         targetState = isScrolled,
@@ -350,6 +357,7 @@ fun FilmDetailPagerScreen(
             }
             FilmDetailPage(
                 film = film,
+                scrollState = pageScrollState,
                 resolvedAuthorName = resolvedAuthorName,
                 currentPagerPage = pagerState.currentPage,
                 isActivePage = page == pagerState.currentPage,
@@ -564,6 +572,7 @@ fun FilmDetailPagerScreen(
 @Composable
 private fun FilmDetailPage(
     film: FilmEntity,
+    scrollState: ScrollState,
     resolvedAuthorName: String,
     currentPagerPage: Int,
     isActivePage: Boolean,
@@ -616,7 +625,6 @@ private fun FilmDetailPage(
     val haptics = LocalHapticFeedback.current
     val context = LocalContext.current
     val windowInfo = rememberAdaptiveWindowInfo()
-    val scrollState = rememberScrollState()
     val rightPaneScrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
 
@@ -2070,12 +2078,6 @@ private fun FilmDetailPage(
         }
     }
 
-    val showFloatingHeader = remember(scrollState.value, rightPaneScrollState.value, windowInfo.useTwoPaneDetail) {
-        val currentScroll = if (windowInfo.useTwoPaneDetail) rightPaneScrollState.value else scrollState.value
-        currentScroll > 120
-    }
-
-    Box(modifier = Modifier.fillMaxSize()) {
         // Adaptive Layout: Two-Column Pane on Expanded (>= 840dp), Single Column on Compact / Medium
         if (windowInfo.useTwoPaneDetail) {
             Row(
@@ -2131,55 +2133,6 @@ private fun FilmDetailPage(
                 footerAndTasteBlock()
             }
         }
-
-        AnimatedVisibility(
-            visible = showFloatingHeader,
-            enter = slideInVertically { -it } + fadeIn(),
-            exit = slideOutVertically { -it } + fadeOut(),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .zIndex(10f)
-        ) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.96f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                shadowElevation = 4.dp
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.horizontalGradient(
-                                colors = listOf(
-                                    MaterialTheme.colorScheme.primaryContainer,
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                )
-                            )
-                        )
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    Text(
-                        text = film.titleUk,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .basicMarquee(
-                                iterations = Int.MAX_VALUE,
-                                repeatDelayMillis = 3000,
-                                initialDelayMillis = 1500,
-                                velocity = 30.dp
-                            )
-                    )
-                }
-            }
-        }
-    }
 
     // Personalized Taste Evaluation Dialog («Чи підійде мені?»)
     if (showTasteDialog) {
