@@ -125,44 +125,14 @@ fun ThemedEpisodesAccordion(
         }
     }
 
-    Box(modifier = Modifier.fillMaxWidth()) {
-        if (!expanded && episodes.isNotEmpty()) {
-            // Layer 2 (back peeking card)
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp)
-                    .padding(top = 9.dp)
-                    .height(60.dp)
-                    .align(Alignment.BottomCenter)
-            ) {}
-            // Layer 1 (middle peeking card)
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 7.dp)
-                    .padding(top = 5.dp)
-                    .height(64.dp)
-                    .align(Alignment.BottomCenter)
-            ) {}
-        }
-
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = if (expanded) 0.dp else 8.dp),
-            shape = cardShape,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(
-                1.dp,
-                if (expanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                else MaterialTheme.colorScheme.outlineVariant
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = cardShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            1.dp,
+            if (expanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            else MaterialTheme.colorScheme.outlineVariant
             ),
             tonalElevation = 0.dp,
             shadowElevation = 0.dp
@@ -540,5 +510,4 @@ fun ThemedEpisodesAccordion(
             }
         }
     }
-}
 }

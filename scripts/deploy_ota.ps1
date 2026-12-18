@@ -70,7 +70,7 @@ if ([string]::IsNullOrWhiteSpace($DirectTvApkUrl)) {
 }
 
 if ([string]::IsNullOrWhiteSpace($Changelog)) {
-    $Changelog = "## ✨ Нове у v1.4.8`n• Плавна зміна верхньої панелі на екрані деталей: назва фільму з біжучим рядком поруч зі стрілкою назад.`n• «Тематичні та святкові серії»: Material 3 стекові картки з лічильником та додаванням у колекції через AppSnackbar.`n• Режисери: збереження режисерів у бібліотеці та гнучкий пошук з транслітерацією й TMDB Person Credits.`n• Безпека Firestore: оновлені правила та збереження isAdmin == true у профілі users/{uid}."
+    $Changelog = "## ✨ Нове у v1.4.8`n• Плавна зміна верхньої панелі на екрані деталей: назва фільму з біжучим рядком поруч зі стрілкою назад.`n• «Тематичні та святкові серії»: лаконічний спойлер-акордеон у ThemedEpisodesAccordion.kt без стекового зміщення задніх карток (запобігання накладанню на «Схожі»), збережено стекове відображення для колекцій у FranchiseStackComponents.kt.`n• Режисери: збереження режисерів у бібліотеці та гнучкий пошук з транслітерацією й TMDB Person Credits.`n• Безпека Firestore: оновлені правила та збереження isAdmin == true у профілі users/{uid}."
 }
 
 # 3. Prepare hosting/public (strictly JSON-only, never .apk to remain Spark-plan compatible)
