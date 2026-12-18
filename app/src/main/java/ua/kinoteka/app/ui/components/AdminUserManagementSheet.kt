@@ -394,7 +394,7 @@ fun AdminUserManagementSheet(
                         val effectiveContactsCount = if (user.isAdmin) {
                             othersForUser.size
                         } else if (user.allowedContacts == null) {
-                            othersForUser.count { it.isAdmin || FirebaseManager.isAdminEmail(it.email) }
+                            othersForUser.count { it.isAdmin }
                         } else {
                             othersForUser.count { candidate ->
                                 user.allowedContacts.any { candidate.matchesIdentifier(it) }
@@ -565,7 +565,7 @@ fun AdminUserManagementSheet(
                         Text("Експорт швидкого входу (.json)")
                     }
 
-                    if (!activeSelectedUser.isAdmin && !FirebaseManager.isAdminEmail(activeSelectedUser.email)) {
+                    if (!activeSelectedUser.isAdmin) {
                         OutlinedButton(
                             onClick = {
                                 val target = activeSelectedUser
@@ -608,7 +608,7 @@ fun AdminUserManagementSheet(
         val candidates = remember(allUsers, editingVisibilityUser.uid) {
             allUsers.filter { it.uid != editingVisibilityUser.uid }
                 .sortedWith(
-                    compareByDescending<AppUser> { it.isAdmin || FirebaseManager.isAdminEmail(it.email) }
+                    compareByDescending<AppUser> { it.isAdmin }
                         .thenBy { it.isPending }
                         .thenBy { it.label.lowercase() }
                 )
@@ -909,7 +909,7 @@ private fun UserVisibilityMatrixDialog(
     val initialSelected = remember(targetUser.uid, targetUser.allowedContacts, candidates) {
         candidates.filter { candidate ->
             if (targetUser.allowedContacts == null) {
-                candidate.isAdmin || FirebaseManager.isAdminEmail(candidate.email)
+                candidate.isAdmin
             } else {
                 targetUser.allowedContacts.any { entry -> candidate.matchesIdentifier(entry) }
             }
@@ -1000,7 +1000,7 @@ private fun UserVisibilityMatrixDialog(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        if (candidate.isAdmin || FirebaseManager.isAdminEmail(candidate.email)) {
+                                        if (candidate.isAdmin) {
                                             Text(
                                                 text = "• Адмін",
                                                 style = MaterialTheme.typography.labelSmall,

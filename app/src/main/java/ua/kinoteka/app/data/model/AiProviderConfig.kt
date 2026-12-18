@@ -43,7 +43,7 @@ enum class AiProviderType(
         labelUk = "OpenRouter (безкоштовний резерв)",
         defaultBaseUrl = "https://openrouter.ai/api/v1",
         defaultModel = "openrouter/free",
-        defaultFallbackModels = listOf("meta/muse-ember-1.1:free"),
+        defaultFallbackModels = listOf("nvidia/nemotron-3.5-super-vl:free"),
         supportsVision = true,
         guideUrl = "https://openrouter.ai/keys",
         guideInstructionsUk = "Відкрийте openrouter.ai/keys та створіть API-ключ.",

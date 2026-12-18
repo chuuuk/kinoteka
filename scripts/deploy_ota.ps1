@@ -70,7 +70,7 @@ if ([string]::IsNullOrWhiteSpace($DirectTvApkUrl)) {
 }
 
 if ([string]::IsNullOrWhiteSpace($Changelog)) {
-    $Changelog = "## ✨ Нове у v1.4.9`n• Епізоди та серії: замінено компактний текст «S{s}E{e}» на виразні підписи «Сезон {s} • Серія {e}» на картках, спецвипусках та тематичних добірках.`n• Тема за замовчуванням: перше встановлення автоматично адаптується до системної світлої/темної та динамічної палітри OS («Як у системи»).`n• Оптимізація плавності: стабілізація recomposition-ключів, derivedStateOf для порогів скролу, запобігання перезапуску basicMarquee під час скролу та оптимізація розмірів кешу постерів."
+    $Changelog = "## 🛠️ Гаряче виправлення v1.4.9.1`n• Синхронізація прав адміністратора: єдиним джерелом правди для `isAdmin` у клієнті стало значення `users/{uid}.isAdmin` у Firestore.`n• Правила безпеки Firestore: оновлено `firestore.rules`.`n• ШІ-резерв OpenRouter: оновлено на `nvidia/nemotron-3.5-super-vl:free`."
 }
 
 # 3. Prepare hosting/public (strictly JSON-only, never .apk to remain Spark-plan compatible)

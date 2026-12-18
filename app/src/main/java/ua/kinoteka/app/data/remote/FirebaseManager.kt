@@ -72,8 +72,7 @@ class FirebaseManager(private val context: Context) {
         const val DOC_LEGACY_MIGRATION = "legacy_migration"
         private const val CUSTOM_APP_PREFIX = "kinoteka_custom_"
 
-        fun isAdminEmail(email: String?): Boolean =
-            ADMIN_EMAIL.isNotBlank() && email?.trim().equals(ADMIN_EMAIL, ignoreCase = true)
+        fun isAdminEmail(email: String?): Boolean = false
 
         fun pendingDocId(email: String): String {
             val normalized = email.trim().lowercase().replace(Regex("[^a-z0-9._-]"), "_")
@@ -300,16 +299,17 @@ class FirebaseManager(private val context: Context) {
                 db.collection(COLLECTION_USERS).document(user.uid).get().await()
             }.getOrNull()
             val existingIsAdmin = currentDoc?.getBoolean("isAdmin") == true
-            val isAdmin = existingIsAdmin || isAdminEmail(email)
 
             val payload = hashMapOf<String, Any>(
                 "uid" to user.uid,
                 "displayName" to resolvedName,
                 "email" to email,
-                "isAdmin" to isAdmin,
                 "isPending" to false,
                 "updatedAt" to System.currentTimeMillis()
             )
+            if (existingIsAdmin) {
+                payload["isAdmin"] = true
+            }
             db.collection(COLLECTION_USERS)
                 .document(user.uid)
                 .set(payload, SetOptions.merge())
@@ -350,8 +350,6 @@ class FirebaseManager(private val context: Context) {
         } catch (e: Exception) {
             AppLogger.warn(LogSource.FIREBASE, "Не вдалося прочитати $COLLECTION_USERS/$uid: ${e.message}")
         }
-
-        val isAdmin = existingIsAdmin || isAdminEmail(normEmail)
 
         // Check for pre-created pending document matching this email (`users/pending_{normalizedEmail}`)
         var migratedAllowedContacts: List<String>? = null
@@ -445,10 +443,12 @@ class FirebaseManager(private val context: Context) {
                 "uid" to uid,
                 "displayName" to resolvedName,
                 "email" to email,
-                "isAdmin" to isAdmin,
                 "isPending" to false,
                 "updatedAt" to System.currentTimeMillis()
             )
+            if (existingIsAdmin) {
+                payload["isAdmin"] = true
+            }
             if (!existingHasAllowedContacts && migratedAllowedContacts != null) {
                 payload["allowedContacts"] = migratedAllowedContacts
             }
@@ -458,7 +458,7 @@ class FirebaseManager(private val context: Context) {
                 .await()
             AppLogger.info(
                 LogSource.FIREBASE,
-                "Профіль синхронізовано ($COLLECTION_USERS/$uid, isAdmin=$isAdmin, mergedPending=${migratedAllowedContacts != null})"
+                "Профіль синхронізовано ($COLLECTION_USERS/$uid, isAdmin=$existingIsAdmin, mergedPending=${migratedAllowedContacts != null})"
             )
         } catch (e: Exception) {
             AppLogger.warn(LogSource.FIREBASE, "Помилка оновлення $COLLECTION_USERS/$uid: ${e.message}")
@@ -942,7 +942,7 @@ class FirebaseManager(private val context: Context) {
                     val docUid = doc.id.ifBlank { doc.getString("uid").orEmpty() }
                     if (docUid.isBlank()) return@mapNotNull null
                     val docEmail = doc.getString("email").orEmpty().trim()
-                    val docIsAdmin = (doc.getBoolean("isAdmin") == true) || isAdminEmail(docEmail)
+                    val docIsAdmin = doc.getBoolean("isAdmin") == true
                     val docIsPending = doc.getBoolean("isPending") ?: docUid.startsWith("pending_")
                     val allowedContacts: List<String>? = if (doc.contains("allowedContacts")) {
                         (doc.get("allowedContacts") as? List<*>)
@@ -1640,8 +1640,9 @@ class FirebaseManager(private val context: Context) {
     ) {
         val db = activeFirestore ?: return
         if (!isSignedIn) return
-        val currentEmail = activeAuth?.currentUser?.email
-        if (!isAdminEmail(currentEmail)) {
+        val uid = currentUid ?: return
+        val isUserAdmin = _registeredUsers.value.firstOrNull { it.uid == uid }?.isAdmin == true
+        if (!isUserAdmin) {
             AppLogger.warn(LogSource.FIREBASE, "Ігноровано спробу запису $COLLECTION_APP_CONFIG/$DOC_SHARED_KEYS не-адміном")
             return
         }
@@ -1778,8 +1779,9 @@ class FirebaseManager(private val context: Context) {
         displayName: String
     ): Result<AppUser> {
         val db = activeFirestore ?: return Result.failure(IllegalStateException("Firebase не підключено"))
-        val currentEmail = activeAuth?.currentUser?.email
-        if (!isAdminEmail(currentEmail)) {
+        val meUid = currentUid ?: return Result.failure(IllegalStateException("Доступ лише для адміністратора"))
+        val isUserAdmin = _registeredUsers.value.firstOrNull { it.uid == meUid }?.isAdmin == true
+        if (!isUserAdmin) {
             return Result.failure(IllegalStateException("Доступ лише для адміністратора"))
         }
 
@@ -1854,7 +1856,6 @@ class FirebaseManager(private val context: Context) {
                 "uid" to createdUid,
                 "email" to normEmail,
                 "displayName" to cleanName,
-                "isAdmin" to isAdminEmail(normEmail),
                 "isPending" to false,
                 "allowedContacts" to contacts,
                 "createdAt" to now,
@@ -1877,7 +1878,7 @@ class FirebaseManager(private val context: Context) {
                     uid = createdUid,
                     displayName = cleanName,
                     email = normEmail,
-                    isAdmin = isAdminEmail(normEmail),
+                    isAdmin = false,
                     isPending = false,
                     allowedContacts = contacts
                 )
@@ -1894,8 +1895,9 @@ class FirebaseManager(private val context: Context) {
      */
     suspend fun adminAddPendingUser(email: String, displayName: String): Result<AppUser> {
         val db = activeFirestore ?: return Result.failure(IllegalStateException("Firebase не підключено"))
-        val currentEmail = activeAuth?.currentUser?.email
-        if (!isAdminEmail(currentEmail)) {
+        val meUid = currentUid ?: return Result.failure(IllegalStateException("Доступ лише для адміністратора"))
+        val isUserAdmin = _registeredUsers.value.firstOrNull { it.uid == meUid }?.isAdmin == true
+        if (!isUserAdmin) {
             return Result.failure(IllegalStateException("Доступ лише для адміністратора"))
         }
 
@@ -1934,7 +1936,6 @@ class FirebaseManager(private val context: Context) {
                 "uid" to docId,
                 "email" to normEmail,
                 "displayName" to cleanName,
-                "isAdmin" to isAdminEmail(normEmail),
                 "isPending" to true,
                 "allowedContacts" to contactsToKeep,
                 "updatedAt" to now
@@ -1954,7 +1955,7 @@ class FirebaseManager(private val context: Context) {
                     uid = docId,
                     displayName = cleanName,
                     email = normEmail,
-                    isAdmin = isAdminEmail(normEmail),
+                    isAdmin = false,
                     isPending = true,
                     allowedContacts = contactsToKeep
                 )
@@ -1973,8 +1974,9 @@ class FirebaseManager(private val context: Context) {
         allowedContacts: List<String>
     ): Result<Unit> {
         val db = activeFirestore ?: return Result.failure(IllegalStateException("Firebase не підключено"))
-        val currentEmail = activeAuth?.currentUser?.email
-        if (!isAdminEmail(currentEmail)) {
+        val meUid = currentUid ?: return Result.failure(IllegalStateException("Доступ лише для адміністратора"))
+        val isUserAdmin = _registeredUsers.value.firstOrNull { it.uid == meUid }?.isAdmin == true
+        if (!isUserAdmin) {
             return Result.failure(IllegalStateException("Доступ лише для адміністратора"))
         }
 
@@ -2021,8 +2023,9 @@ class FirebaseManager(private val context: Context) {
         newPassword: String
     ): Result<String> {
         val db = activeFirestore ?: return Result.failure(IllegalStateException("Firebase не підключено"))
-        val adminEmail = activeAuth?.currentUser?.email
-        if (!isAdminEmail(adminEmail)) {
+        val meUid = currentUid ?: return Result.failure(IllegalStateException("Доступ лише для адміністратора"))
+        val isUserAdmin = _registeredUsers.value.firstOrNull { it.uid == meUid }?.isAdmin == true
+        if (!isUserAdmin) {
             return Result.failure(IllegalStateException("Доступ лише для адміністратора"))
         }
 
@@ -2065,7 +2068,6 @@ class FirebaseManager(private val context: Context) {
                         "uid" to newDocId,
                         "email" to cleanNewEmail,
                         "displayName" to cleanName,
-                        "isAdmin" to isAdminEmail(cleanNewEmail),
                         "isPending" to true,
                         "updatedAt" to now
                     )
@@ -2173,7 +2175,9 @@ class FirebaseManager(private val context: Context) {
      */
     suspend fun adminSendPasswordReset(email: String): Result<Unit> {
         val auth = activeAuth ?: return Result.failure(IllegalStateException("Firebase не підключено"))
-        if (!isAdminEmail(auth.currentUser?.email)) {
+        val meUid = currentUid ?: return Result.failure(IllegalStateException("Доступ лише для адміністратора"))
+        val isUserAdmin = _registeredUsers.value.firstOrNull { it.uid == meUid }?.isAdmin == true
+        if (!isUserAdmin) {
             return Result.failure(IllegalStateException("Доступ лише для адміністратора"))
         }
         val clean = email.trim()
@@ -2196,11 +2200,12 @@ class FirebaseManager(private val context: Context) {
      */
     suspend fun adminDeleteUserPreservingHistory(targetUser: AppUser): Result<Unit> {
         val db = activeFirestore ?: return Result.failure(IllegalStateException("Firebase не підключено"))
-        val currentEmail = activeAuth?.currentUser?.email
-        if (!isAdminEmail(currentEmail)) {
+        val meUid = currentUid ?: return Result.failure(IllegalStateException("Доступ лише для адміністратора"))
+        val isUserAdmin = _registeredUsers.value.firstOrNull { it.uid == meUid }?.isAdmin == true
+        if (!isUserAdmin) {
             return Result.failure(IllegalStateException("Доступ лише для адміністратора"))
         }
-        if (targetUser.isAdmin || isAdminEmail(targetUser.email) || targetUser.uid == currentUid) {
+        if (targetUser.isAdmin || targetUser.uid == currentUid) {
             return Result.failure(IllegalStateException("Неможливо видалити акаунт адміністратора"))
         }
 

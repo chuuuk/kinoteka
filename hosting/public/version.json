@@ -1,7 +1,7 @@
 {
-    "versionCode":  62,
-    "versionName":  "1.4.9",
-    "apkUrl":  "https://github.com/chuuuk/kinoteka/releases/download/v1.4.9/kinoteka-1.4.9.apk",
+    "versionCode":  63,
+    "versionName":  "1.4.9.1",
+    "apkUrl":  "https://github.com/chuuuk/kinoteka/releases/download/v1.4.9.1/kinoteka-1.4.9.1.apk",
     "tvApkUrl":  "https://github.com/chuuuk/kinoteka/releases/download/v1.3.3/kinoteka-tv-1.3.3.apk",
-    "changelog":  "## ✨ Нове у v1.4.9\n• Епізоди та серії: замінено компактний текст «S{s}E{e}» на виразні підписи «Сезон {s} • Серія {e}» на картках, спецвипусках та тематичних добірках.\n• Тема за замовчуванням: перше встановлення автоматично адаптується до системної світлої/темної та динамічної палітри OS («Як у системи»).\n• Оптимізація плавності: стабілізація recomposition-ключів, derivedStateOf для порогів скролу, запобігання перезапуску basicMarquee під час скролу та оптимізація розмірів кешу постерів."
+    "changelog":  "## 🛠️ Гаряче виправлення v1.4.9.1\n• Синхронізація прав адміністратора: єдиним джерелом правди для `isAdmin` у клієнті стало значення `users/{uid}.isAdmin` у Firestore (усунено перезапис `isAdmin = false` під час синхронізації та вилучено перевірки за хардкоженим email/UID перед записом `app_config/shared_keys`).\n• Правила безпеки Firestore: оновлено `firestore.rules` — запис у `app_config/{docId}` вимагає `isAdmin == true`, заборонено створення профілів з `isAdmin` та зміну поля `isAdmin` користувачами при оновленні.\n• ШІ-резерв OpenRouter: замінено застарілу модель `meta/muse-ember-1.1:free` на `nvidia/nemotron-3.5-super-vl:free`."
 }

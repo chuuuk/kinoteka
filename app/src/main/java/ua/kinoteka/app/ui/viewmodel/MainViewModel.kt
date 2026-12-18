@@ -230,7 +230,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     ) { users, auth ->
         val meUid = auth.uid.orEmpty()
         val meDoc = users.firstOrNull { it.uid == meUid }
-        auth.isSignedIn && ((meDoc?.isAdmin == true) || FirebaseManager.isAdminEmail(auth.email))
+        auth.isSignedIn && meDoc?.isAdmin == true
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     /** All users (excluding self) for Admin management UI — active first, then pending, alphabetically. */
@@ -245,7 +245,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
 
     /**
      * Visibility-filtered user list for list sharing & in-app recommendations:
-     * - Admin (configured via `ADMIN_EMAIL` in `local.properties`) sees all users.
+     * - Admin (synced `users/{uid}.isAdmin == true`) sees all users.
      * - Non-admin users only see users in their `allowedContacts`.
      * - Legacy accounts with uninitialized (`null`) `allowedContacts` default to seeing Admin.
      */
@@ -273,18 +273,13 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
             }
             true
         }
-        if (FirebaseManager.isAdminEmail(auth.email)) {
-            return@combine others
-        }
         if (meDoc?.isAdmin == true) {
             return@combine others
         }
         val allowed = meDoc?.allowedContacts
         if (allowed == null) {
             // Backward compatibility: preserve visibility with Admin by default for existing accounts
-            others.filter {
-                it.isAdmin || FirebaseManager.isAdminEmail(it.email)
-            }
+            others.filter { it.isAdmin }
         } else {
             others.filter { candidate ->
                 allowed.any { entry -> candidate.matchesIdentifier(entry) }
