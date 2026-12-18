@@ -21,7 +21,7 @@ enum class ColorPalette(val key: String, val labelUk: String) {
     CUSTOM("custom", "Власний колір");
 
     companion object {
-        fun fromKey(key: String?): ColorPalette = entries.find { it.key == key } ?: SKY_BLUE
+        fun fromKey(key: String?): ColorPalette = entries.find { it.key == key } ?: SYSTEM
     }
 }
 

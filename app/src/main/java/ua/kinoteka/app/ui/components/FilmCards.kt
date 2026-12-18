@@ -347,6 +347,14 @@ fun FilmListCard(
                             .padding(end = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
+                        val marqueeModifier = remember {
+                            Modifier.basicMarquee(
+                                iterations = Int.MAX_VALUE,
+                                repeatDelayMillis = 3000,
+                                initialDelayMillis = 2000
+                            )
+                        }
+
                         Text(
                             text = film.titleUk,
                             style = if (isMini) MaterialTheme.typography.titleSmall
@@ -357,15 +365,7 @@ fun FilmListCard(
                             maxLines = if (isMini) 1 else 2,
                             softWrap = !isMini,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = if (isMini) {
-                                Modifier.basicMarquee(
-                                    iterations = Int.MAX_VALUE,
-                                    repeatDelayMillis = 3000,
-                                    initialDelayMillis = 2000
-                                )
-                            } else {
-                                Modifier
-                            }
+                            modifier = if (isMini) marqueeModifier else Modifier
                         )
 
                         if (!isMini &&
@@ -378,19 +378,15 @@ fun FilmListCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 softWrap = false,
-                                modifier = Modifier.basicMarquee(
-                                    iterations = Int.MAX_VALUE,
-                                    repeatDelayMillis = 3000,
-                                    initialDelayMillis = 2000
-                                )
+                                modifier = marqueeModifier
                             )
                         }
 
                         if (film.seasonNumber > 0 && film.episodeNumber > 0) {
                             Text(
-                                text = "S${film.seasonNumber}E${film.episodeNumber}",
+                                text = "Сезон ${film.seasonNumber} • Серія ${film.episodeNumber}",
                                 style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
@@ -628,6 +624,14 @@ fun FilmShelfCard(
             }
         }
 
+        val marqueeModifier = remember {
+            Modifier.basicMarquee(
+                iterations = Int.MAX_VALUE,
+                repeatDelayMillis = 3000,
+                initialDelayMillis = 2000
+            )
+        }
+
         Spacer(Modifier.height(6.dp))
 
         Text(
@@ -637,18 +641,14 @@ fun FilmShelfCard(
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             softWrap = false,
-            modifier = Modifier.basicMarquee(
-                iterations = Int.MAX_VALUE,
-                repeatDelayMillis = 3000,
-                initialDelayMillis = 2000
-            )
+            modifier = marqueeModifier
         )
 
         if (film.seasonNumber > 0 && film.episodeNumber > 0) {
             Text(
-                text = "S${film.seasonNumber}E${film.episodeNumber}",
+                text = "Сезон ${film.seasonNumber} • Серія ${film.episodeNumber}",
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary
             )
         }
@@ -878,6 +878,13 @@ fun FilmQuickPreviewSheet(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val marqueeModifier = remember {
+                                Modifier.basicMarquee(
+                                    iterations = Int.MAX_VALUE,
+                                    repeatDelayMillis = 3000,
+                                    initialDelayMillis = 2000
+                                )
+                            }
                             if (film.originalTitle.isNotBlank() &&
                                 !film.originalTitle.equals(film.titleUk, ignoreCase = true)
                             ) {
@@ -887,16 +894,12 @@ fun FilmQuickPreviewSheet(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     softWrap = false,
-                                    modifier = Modifier.basicMarquee(
-                                        iterations = Int.MAX_VALUE,
-                                        repeatDelayMillis = 3000,
-                                        initialDelayMillis = 2000
-                                    )
+                                    modifier = marqueeModifier
                                 )
                             }
                             if (film.seasonNumber > 0 && film.episodeNumber > 0) {
                                 Text(
-                                    text = "S${film.seasonNumber}E${film.episodeNumber}",
+                                    text = "Сезон ${film.seasonNumber} • Серія ${film.episodeNumber}",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary

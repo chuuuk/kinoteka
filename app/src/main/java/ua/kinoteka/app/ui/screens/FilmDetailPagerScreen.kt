@@ -242,10 +242,9 @@ fun FilmDetailPagerScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             val currentFilm = activeEntries.getOrNull(pagerState.currentPage)?.first
-            val activeScrollState = pageScrollStates[pagerState.currentPage]
-            val isTitleScrolled by remember(pagerState.currentPage, activeScrollState) {
+            val isTitleScrolled by remember(pagerState.currentPage, pageScrollStates) {
                 derivedStateOf {
-                    val currentScroll = activeScrollState?.value ?: 0
+                    val currentScroll = pageScrollStates[pagerState.currentPage]?.value ?: 0
                     currentScroll > 100
                 }
             }
@@ -316,6 +315,16 @@ fun FilmDetailPagerScreen(
                                             contentAlignment = Alignment.CenterStart
                                         ) {
                                             androidx.compose.runtime.key(currentFilm.id) {
+                                                val topMarqueeModifier = remember {
+                                                    Modifier
+                                                        .fillMaxWidth()
+                                                        .basicMarquee(
+                                                            iterations = Int.MAX_VALUE,
+                                                            repeatDelayMillis = 3000,
+                                                            initialDelayMillis = 1500,
+                                                            velocity = 30.dp
+                                                        )
+                                                }
                                                 Column(
                                                     verticalArrangement = Arrangement.Center,
                                                     modifier = Modifier.fillMaxWidth()
@@ -328,14 +337,7 @@ fun FilmDetailPagerScreen(
                                                         maxLines = 1,
                                                         softWrap = false,
                                                         overflow = TextOverflow.Clip,
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .basicMarquee(
-                                                                iterations = Int.MAX_VALUE,
-                                                                repeatDelayMillis = 3000,
-                                                                initialDelayMillis = 1500,
-                                                                velocity = 30.dp
-                                                            )
+                                                        modifier = topMarqueeModifier
                                                     )
                                                     if (currentFilm.originalTitle.isNotBlank() &&
                                                         !currentFilm.originalTitle.equals(currentFilm.titleUk, ignoreCase = true)
@@ -347,14 +349,7 @@ fun FilmDetailPagerScreen(
                                                             maxLines = 1,
                                                             softWrap = false,
                                                             overflow = TextOverflow.Clip,
-                                                            modifier = Modifier
-                                                                .fillMaxWidth()
-                                                                .basicMarquee(
-                                                                    iterations = Int.MAX_VALUE,
-                                                                    repeatDelayMillis = 3000,
-                                                                    initialDelayMillis = 1500,
-                                                                    velocity = 30.dp
-                                                                )
+                                                            modifier = topMarqueeModifier
                                                         )
                                                     }
                                                 }
@@ -983,6 +978,14 @@ private fun FilmDetailPage(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                val detailMarqueeModifier = remember {
+                    Modifier.basicMarquee(
+                        iterations = Int.MAX_VALUE,
+                        repeatDelayMillis = 3000,
+                        initialDelayMillis = 2000
+                    )
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.Top
@@ -1033,11 +1036,7 @@ private fun FilmDetailPage(
                                         onClick = {},
                                         onLongClick = { copyTitleToClipboard(film.originalTitle) }
                                     )
-                                    .basicMarquee(
-                                        iterations = Int.MAX_VALUE,
-                                        repeatDelayMillis = 3000,
-                                        initialDelayMillis = 2000
-                                    )
+                                    .then(detailMarqueeModifier)
                             )
                         }
                     }
@@ -1069,11 +1068,7 @@ private fun FilmDetailPage(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .basicMarquee(
-                                iterations = Int.MAX_VALUE,
-                                repeatDelayMillis = 3000,
-                                initialDelayMillis = 2000
-                            ),
+                            .then(detailMarqueeModifier),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {

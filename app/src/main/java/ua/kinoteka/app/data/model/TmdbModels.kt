@@ -315,7 +315,7 @@ data class SpecialEpisodeItem(
     fun formatSubtitle(appLanguage: String = "uk"): String {
         val isEn = appLanguage.equals("en", ignoreCase = true)
         val parts = mutableListOf<String>()
-        parts.add(String.format(java.util.Locale.US, "S00E%02d", episodeNumber.coerceAtLeast(0)))
+        parts.add("Сезон $seasonNumber • Серія $episodeNumber")
         airDate?.take(4)?.takeIf { it.length == 4 && it.all(Char::isDigit) }?.let { parts.add(it) }
         runtimeMinutes?.takeIf { it > 0 }?.let { mins ->
             parts.add(if (isEn) "$mins min" else "$mins хв")
@@ -342,10 +342,10 @@ data class ThemedEpisodeItem(
         get() = "S${seasonNumber}E${episodeNumber}"
 
     val codeLabel: String
-        get() = String.format(java.util.Locale.US, "S%02dE%02d", seasonNumber.coerceAtLeast(1), episodeNumber.coerceAtLeast(1))
+        get() = "Сезон $seasonNumber • Серія $episodeNumber"
 
     val ukEpisodeLabel: String
-        get() = "Сезон $seasonNumber, Серія $episodeNumber"
+        get() = "Сезон $seasonNumber • Серія $episodeNumber"
 }
 
 object ThemedEpisodeSerializer {

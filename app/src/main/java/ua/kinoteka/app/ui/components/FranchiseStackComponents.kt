@@ -56,7 +56,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -915,7 +917,10 @@ sealed class SpecialDisplayItem {
         override val id: String get() = episode.stableKey
         override val title: String get() = episode.titleUk
         override val originalTitle: String get() = episode.originalTitle
-        override val subtitle: String get() = "${episode.codeLabel} · ${episode.ukEpisodeLabel}"
+        override val subtitle: String get() = buildString {
+            append("Сезон ${episode.seasonNumber} • Серія ${episode.episodeNumber}")
+            episode.year?.let { append(" · $it") }
+        }
         override val overview: String get() = episode.reasonUk
         override val isWatched: Boolean get() = episode.isWatched
         override val tvTmdbId: Int get() = seriesTmdbId
@@ -1140,57 +1145,60 @@ fun SpecialsStackedBarCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items.forEachIndexed { idx, item ->
-                        if (idx > 0) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                        }
-                        val isAdding = addingItemIds.contains(item.id)
-                        val isAdded = addedItemIds.contains(item.id)
-                        val itemShape = RoundedCornerShape(10.dp)
+                        key(item.id) {
+                            if (idx > 0) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                            }
+                            val isAdding = addingItemIds.contains(item.id)
+                            val isAdded = addedItemIds.contains(item.id)
+                            val itemShape = RoundedCornerShape(10.dp)
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(itemShape)
-                                .padding(vertical = 4.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(itemShape)
+                                    .padding(vertical = 4.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = item.title,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (item.isWatched) MaterialTheme.colorScheme.onSurfaceVariant
-                                    else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (item.originalTitle.isNotBlank() &&
-                                    !item.originalTitle.equals(item.title, ignoreCase = true)
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     Text(
-                                        text = item.originalTitle,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Text(
-                                    text = item.subtitle,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                if (item.overview.isNotBlank()) {
-                                    Text(
-                                        text = item.overview,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        text = item.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (item.isWatched) MaterialTheme.colorScheme.onSurfaceVariant
+                                        else MaterialTheme.colorScheme.onSurface,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    if (item.originalTitle.isNotBlank() &&
+                                        !item.originalTitle.equals(item.title, ignoreCase = true)
+                                    ) {
+                                        Text(
+                                            text = item.originalTitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = item.subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    if (item.overview.isNotBlank()) {
+                                        Text(
+                                            text = item.overview,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
 

@@ -413,7 +413,7 @@ class PreferencesRepository(private val context: Context) {
         BuiltInTabs.defaultOrder.forEach { defaultTabArr.put(it) }
         context.dataStore.edit {
             it[Keys.THEME_MODE] = ThemeMode.SYSTEM.key
-            it[Keys.COLOR_PALETTE] = ColorPalette.SKY_BLUE.key
+            it[Keys.COLOR_PALETTE] = ColorPalette.SYSTEM.key
             it[Keys.CUSTOM_ACCENT_COLOR] = UserPreferences.DEFAULT_ACCENT_COLOR_ARGB
             it[Keys.VIEW_MODE] = ViewMode.LIST.key
             it[Keys.SHELF_COLUMNS] = UserPreferences.DEFAULT_SHELF_COLUMNS

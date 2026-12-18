@@ -45,7 +45,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -99,7 +101,7 @@ fun ThemedEpisodesAccordion(
     var emptySearchNote by remember(filmId) { mutableStateOf<String?>(null) }
     var showMenuForEpKey by remember { mutableStateOf<String?>(null) }
 
-    val watchedCount = episodes.count { it.isWatched }
+    val watchedCount by remember(episodes) { derivedStateOf { episodes.count { it.isWatched } } }
     val cardShape = RoundedCornerShape(16.dp)
 
     fun runThemeSearch(query: String, append: Boolean = true) {
@@ -367,51 +369,51 @@ fun ThemedEpisodesAccordion(
                         }
 
                         episodes.forEachIndexed { idx, ep ->
-                            if (idx > 0) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 3.dp),
-                                verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                            key(ep.stableKey) {
+                                if (idx > 0) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 3.dp),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Text(
-                                        text = ep.titleUk,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        color = if (ep.isWatched) MaterialTheme.colorScheme.onSurfaceVariant
-                                        else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (ep.originalTitle.isNotBlank() &&
-                                        !ep.originalTitle.equals(ep.titleUk, ignoreCase = true)
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         Text(
-                                            text = ep.originalTitle,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
+                                            text = ep.titleUk,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (ep.isWatched) MaterialTheme.colorScheme.onSurfaceVariant
+                                            else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                    }
-                                    val metaLine = buildString {
-                                        append(ep.codeLabel)
-                                        append(" · ")
-                                        append(ep.ukEpisodeLabel)
-                                        ep.year?.let { append(" · $it") }
-                                    }
-                                    Text(
-                                        text = metaLine,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                        if (ep.originalTitle.isNotBlank() &&
+                                            !ep.originalTitle.equals(ep.titleUk, ignoreCase = true)
+                                        ) {
+                                            Text(
+                                                text = ep.originalTitle,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        val metaLine = buildString {
+                                            append("Сезон ${ep.seasonNumber} • Серія ${ep.episodeNumber}")
+                                            ep.year?.let { append(" · $it") }
+                                        }
+                                        Text(
+                                            text = metaLine,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
                                     if (ep.reasonUk.isNotBlank()) {
                                         Text(
                                             text = ep.reasonUk,
@@ -504,6 +506,7 @@ fun ThemedEpisodesAccordion(
                                     }
                                 }
                             }
+                        }
                         }
                     }
                 }

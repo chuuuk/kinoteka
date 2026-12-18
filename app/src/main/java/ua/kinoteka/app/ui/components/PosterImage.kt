@@ -62,11 +62,22 @@ fun PosterImage(
     cornerRadius: Dp = 12.dp,
     desaturated: Boolean = false
 ) {
-    val shape = RoundedCornerShape(cornerRadius)
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val context = LocalContext.current
-    val colorFilter = if (desaturated) {
-        ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
-    } else null
+    val colorFilter = remember(desaturated) {
+        if (desaturated) {
+            ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+        } else null
+    }
+    val imageRequest = remember(context, posterUrl) {
+        if (posterUrl.isNullOrBlank()) null
+        else {
+            ImageRequest.Builder(context)
+                .data(posterUrl)
+                .crossfade(250)
+                .build()
+        }
+    }
 
     Box(
         modifier = modifier
@@ -76,14 +87,11 @@ fun PosterImage(
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
         contentAlignment = Alignment.Center
     ) {
-        if (posterUrl.isNullOrBlank()) {
+        if (imageRequest == null) {
             MinimalistPosterFallback(title = title)
         } else {
             SubcomposeAsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(posterUrl)
-                    .crossfade(250)
-                    .build(),
+                model = imageRequest,
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
                 colorFilter = colorFilter,

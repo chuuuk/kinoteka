@@ -1972,7 +1972,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
             _previewPreferences.update { current ->
                 current?.copy(
                     themeMode = ua.kinoteka.app.data.model.ThemeMode.SYSTEM,
-                    colorPalette = ua.kinoteka.app.data.model.ColorPalette.SKY_BLUE,
+                    colorPalette = ua.kinoteka.app.data.model.ColorPalette.SYSTEM,
                     customAccentColorArgb = UserPreferences.DEFAULT_ACCENT_COLOR_ARGB,
                     viewMode = ViewMode.LIST,
                     shelfColumns = UserPreferences.DEFAULT_SHELF_COLUMNS,

@@ -13,7 +13,7 @@ import java.util.Locale
 data class UserPreferences(
     val displayName: String = "",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val colorPalette: ColorPalette = ColorPalette.SKY_BLUE,
+    val colorPalette: ColorPalette = ColorPalette.SYSTEM,
     val customAccentColorArgb: Long = DEFAULT_ACCENT_COLOR_ARGB,
     val viewMode: ViewMode = ViewMode.LIST,
     val shelfColumns: Int = DEFAULT_SHELF_COLUMNS,
@@ -46,7 +46,7 @@ data class UserPreferences(
 ) {
     val hasNonDefaultAppearanceSettings: Boolean
         get() = themeMode != ThemeMode.SYSTEM ||
-            colorPalette != ColorPalette.SKY_BLUE ||
+            colorPalette != ColorPalette.SYSTEM ||
             customAccentColorArgb != DEFAULT_ACCENT_COLOR_ARGB ||
             shelfColumns != DEFAULT_SHELF_COLUMNS ||
             listDensity != ListDensity.NORMAL
