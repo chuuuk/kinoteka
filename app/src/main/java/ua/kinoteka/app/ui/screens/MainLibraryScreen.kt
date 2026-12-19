@@ -654,22 +654,6 @@ fun MainLibraryScreen(
         0.04f
     )
 
-    val isHeaderScrolled by remember(selectedTabId, prefs.viewMode, activeListState, activeGridState, usesGridLayout) {
-        derivedStateOf {
-            if (!usesGridLayout) {
-                activeListState.firstVisibleItemIndex > 0 || activeListState.firstVisibleItemScrollOffset > 10
-            } else {
-                activeGridState.firstVisibleItemIndex > 0 || activeGridState.firstVisibleItemScrollOffset > 10
-            }
-        }
-    }
-
-    val headerAlpha by animateFloatAsState(
-        targetValue = if (isHeaderScrolled) 1f else 0f,
-        animationSpec = tween(200, easing = FastOutSlowInEasing),
-        label = "mainHeaderAlpha"
-    )
-
     fun handleToggleWatched(film: FilmEntity) {
         viewModel.toggleWatched(film) { previous, updated ->
             activeBanner = if (updated.isWatched) {
@@ -782,24 +766,16 @@ fun MainLibraryScreen(
             ) {
             // Distinct Tonal Header Block
             Surface(
-                color = Color.Transparent,
+                color = headerSurfaceColor,
                 tonalElevation = 0.dp,
                 shadowElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .graphicsLayer { alpha = headerAlpha }
-                            .background(headerSurfaceColor)
-                    )
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                    ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                ) {
                     // Smoothly morph between standard TopAppBar and contextual Multi-Select Edit Bar
                     AnimatedContent(
                         targetState = isEditMode,
@@ -1406,9 +1382,8 @@ fun MainLibraryScreen(
 
                     HorizontalDivider(
                         thickness = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f * headerAlpha)
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
                     )
-                }
                 }
             }
 

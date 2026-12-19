@@ -1,7 +1,7 @@
 {
-  "versionCode": 67,
-  "versionName": "1.5.1",
-  "apkUrl": "https://github.com/chuuuk/kinoteka/releases/download/v1.5.1/kinoteka-1.5.1.apk",
+  "versionCode": 68,
+  "versionName": "1.5.2",
+  "apkUrl": "https://github.com/chuuuk/kinoteka/releases/download/v1.5.2/kinoteka-1.5.2.apk",
   "tvApkUrl": "https://github.com/chuuuk/kinoteka/releases/download/v1.3.3/kinoteka-tv-1.3.3.apk",
-  "changelog": "## 🚀 Випуск v1.5.1\n• Плавна анімація розгортання та згортання панелі сповіщень (expandVertically + fadeIn / shrinkVertically + fadeOut) з обробкою дотиків без ривків.\n• Єдиний стиль верхньої панелі (TopAppBar) на екранах Налаштувань та Головної бібліотеки (відповідно до екрана деталей) із ніжним тонованим фоном та тонкою нижньою межею при скролі."
+  "changelog": "## 🚀 Випуск v1.5.2\n• Виправлено відображення шапки на головному екрані: відновлено постійний тонований фон і нижню межу без миготіння при скролі."
 }
