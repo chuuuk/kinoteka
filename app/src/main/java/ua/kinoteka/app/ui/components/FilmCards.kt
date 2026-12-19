@@ -382,12 +382,19 @@ fun FilmListCard(
                             )
                         }
 
-                        if (film.seasonNumber > 0 && film.episodeNumber > 0) {
+                        if (film.seasonNumber != null && film.episodeNumber != null && (film.seasonNumber > 0 || film.episodeNumber > 0)) {
+                            val seasonEpisodeText = if (film.seasonNumber > 0) {
+                                "Сезон ${film.seasonNumber} • Серія ${film.episodeNumber}"
+                            } else {
+                                "Сезон 0 • Серія ${film.episodeNumber}"
+                            }
                             Text(
-                                text = "Сезон ${film.seasonNumber} • Серія ${film.episodeNumber}",
-                                style = MaterialTheme.typography.labelSmall,
+                                text = seasonEpisodeText,
+                                style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -644,12 +651,19 @@ fun FilmShelfCard(
             modifier = marqueeModifier
         )
 
-        if (film.seasonNumber > 0 && film.episodeNumber > 0) {
+        if (film.seasonNumber != null && film.episodeNumber != null && (film.seasonNumber > 0 || film.episodeNumber > 0)) {
+            val seasonEpisodeText = if (film.seasonNumber > 0) {
+                "Сезон ${film.seasonNumber} • Серія ${film.episodeNumber}"
+            } else {
+                "Сезон 0 • Серія ${film.episodeNumber}"
+            }
             Text(
-                text = "Сезон ${film.seasonNumber} • Серія ${film.episodeNumber}",
-                style = MaterialTheme.typography.labelSmall,
+                text = seasonEpisodeText,
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
@@ -897,12 +911,19 @@ fun FilmQuickPreviewSheet(
                                     modifier = marqueeModifier
                                 )
                             }
-                            if (film.seasonNumber > 0 && film.episodeNumber > 0) {
+                            if (film.seasonNumber != null && film.episodeNumber != null && (film.seasonNumber > 0 || film.episodeNumber > 0)) {
+                                val seasonEpisodeText = if (film.seasonNumber > 0) {
+                                    "Сезон ${film.seasonNumber} • Серія ${film.episodeNumber}"
+                                } else {
+                                    "Сезон 0 • Серія ${film.episodeNumber}"
+                                }
                                 Text(
-                                    text = "Сезон ${film.seasonNumber} • Серія ${film.episodeNumber}",
+                                    text = seasonEpisodeText,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }

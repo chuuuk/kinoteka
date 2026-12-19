@@ -151,6 +151,7 @@ import ua.kinoteka.app.ui.components.KinotekaActionBannerHost
 import ua.kinoteka.app.ui.components.PosterImage
 import ua.kinoteka.app.ui.components.SharedBadgeChip
 import ua.kinoteka.app.ui.components.SpecialDisplayItem
+import ua.kinoteka.app.ui.components.SpecialEpisodesAccordion
 import ua.kinoteka.app.ui.components.SpecialsStackedBarCard
 import ua.kinoteka.app.ui.components.TasteCheckCapsuleButton
 import ua.kinoteka.app.ui.components.TasteEvaluationDialog
@@ -528,7 +529,6 @@ fun FilmDetailPagerScreen(
                 },
                 showWhereToWatchButton = prefs.showWhereToWatchButton || isTvPaired,
                 showSpecialEpisodes = prefs.showSpecialEpisodes,
-                showThemedEpisodes = prefs.showThemedEpisodes,
                 showSimilarFilms = prefs.showSimilarFilms,
                 seriesBlockOrder = prefs.seriesBlockOrder,
                 watchedSpecialEpisodes = prefs.watchedSpecialEpisodes,
@@ -539,13 +539,9 @@ fun FilmDetailPagerScreen(
                 },
                 onRefreshVibeTags = { viewModel.refreshVibeTags(film) },
                 onShowBanner = { msg -> activeBanner = ActionBannerModel.Info(msg) },
-                onFindThemedEpisodes = { themeQuery, append ->
-                    viewModel.findThemedEpisodesForSeries(film, themeQuery, append)
+                onLoadSpecialEpisodes = {
+                    viewModel.loadTvSpecialEpisodes(film.tmdbId, film.seasonsCount, film.runtimeMinutes)
                 },
-                onToggleThemedEpisodeWatched = { key ->
-                    viewModel.toggleThemedEpisodeWatched(film.id, key)
-                },
-                onLoadSpecialEpisodes = { viewModel.loadTvSpecialEpisodes(film.tmdbId) },
                 onEnrichSpecialEpisodes = { episodes ->
                     viewModel.enrichTvSpecialEpisodesOnExpand(film, episodes, appLanguage = "uk")
                 },
@@ -595,8 +591,8 @@ fun FilmDetailPagerScreen(
                 film = sheetFilm,
                 availableCustomLists = customLists.map { it.name },
                 onDismiss = { listsSheetFilmId = null },
-                onSaveLists = { updatedLists ->
-                    viewModel.updateFilmLists(sheetFilm, updatedLists)
+                onSaveLists = { updatedLists, inWatchlist ->
+                    viewModel.updateFilmLists(sheetFilm, updatedLists, inWatchlist)
                     activeBanner = ActionBannerModel.Info("Списки оновлено для «${sheetFilm.titleUk}»")
                 },
                 onCreateList = { name -> viewModel.createCustomList(name) }
@@ -691,7 +687,6 @@ private fun FilmDetailPage(
     onAddSpecialEpisode: (SpecialDisplayItem, List<String>) -> Unit,
     showWhereToWatchButton: Boolean,
     showSpecialEpisodes: Boolean,
-    showThemedEpisodes: Boolean,
     showSimilarFilms: Boolean,
     seriesBlockOrder: List<SeriesAccordionBlock>,
     watchedSpecialEpisodes: Set<String>,
@@ -699,8 +694,6 @@ private fun FilmDetailPage(
     onVibeTagClick: (String) -> Unit,
     onRefreshVibeTags: suspend () -> Result<List<String>>,
     onShowBanner: (String) -> Unit,
-    onFindThemedEpisodes: suspend (themeQuery: String, append: Boolean) -> Result<List<ThemedEpisodeItem>>,
-    onToggleThemedEpisodeWatched: (String) -> Unit,
     onLoadSpecialEpisodes: suspend () -> List<SpecialEpisodeItem>,
     onEnrichSpecialEpisodes: suspend (List<SpecialEpisodeItem>) -> List<SpecialEpisodeItem>,
     onToggleWatchedSpecialEpisode: (String) -> Unit,
@@ -1037,6 +1030,19 @@ private fun FilmDetailPage(
                                         onLongClick = { copyTitleToClipboard(film.originalTitle) }
                                     )
                                     .then(detailMarqueeModifier)
+                            )
+                        }
+                        if (film.seasonNumber != null && film.episodeNumber != null && (film.seasonNumber > 0 || film.episodeNumber > 0)) {
+                            val seasonEpisodeText = if (film.seasonNumber > 0) {
+                                "Сезон ${film.seasonNumber} • Серія ${film.episodeNumber}"
+                            } else {
+                                "Сезон 0 • Серія ${film.episodeNumber}"
+                            }
+                            Text(
+                                text = seasonEpisodeText,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
@@ -1886,10 +1892,8 @@ private fun FilmDetailPage(
                 }
             }
 
-            SpecialsStackedBarCard(
+            SpecialEpisodesAccordion(
                 title = "Спеціальні епізоди",
-                subtitle = film.titleUk,
-                posterUrl = film.posterUrl,
                 items = specialItems,
                 expanded = specialsExpanded,
                 onToggleExpand = { specialsExpanded = !specialsExpanded },
@@ -1903,37 +1907,6 @@ private fun FilmDetailPage(
                 },
                 customLists = availableCustomLists
             )
-        }
-    }
-
-    val themedAccordionBlock: @Composable () -> Unit = {
-        if (showThemedEpisodes && film.mediaType.equals("tv", ignoreCase = true)) {
-            Spacer(Modifier.height(12.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onGloballyPositioned { coords ->
-                        val parentCoords = coords.parentCoordinates
-                        if (parentCoords != null) {
-                            themedYPosition = coords.positionInRoot().y - parentCoords.positionInRoot().y
-                        }
-                    }
-            ) {
-                ThemedEpisodesAccordion(
-                    filmId = film.id,
-                    episodes = themedEpisodes,
-                    hasAiConfigured = hasGeminiKey,
-                    onFindThemedEpisodes = onFindThemedEpisodes,
-                    onToggleWatched = onToggleThemedEpisodeWatched,
-                    onAddThemedEpisode = { ep, targetList ->
-                        val specialItem = SpecialDisplayItem.Themed(ep, film.tmdbId)
-                        val targetLists = if (targetList != null) listOf(targetList) else emptyList()
-                        onAddSpecialEpisode(specialItem, targetLists)
-                    },
-                    availableCustomLists = availableCustomLists,
-                    initialExpanded = scrollToThemedEpisodes
-                )
-            }
         }
     }
 
@@ -2122,10 +2095,9 @@ private fun FilmDetailPage(
     }
 
     val reorderableAccordionsBlock: @Composable () -> Unit = {
-        seriesBlockOrder.forEach { block ->
+        seriesBlockOrder.distinct().forEach { block ->
             when (block) {
                 SeriesAccordionBlock.SPECIAL_EPISODES -> specialsAccordionBlock()
-                SeriesAccordionBlock.THEMED_EPISODES -> themedAccordionBlock()
                 SeriesAccordionBlock.SIMILAR -> similarAccordionBlock()
             }
         }

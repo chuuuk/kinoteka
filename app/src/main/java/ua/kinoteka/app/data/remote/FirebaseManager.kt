@@ -655,7 +655,8 @@ class FirebaseManager(private val context: Context) {
             vibeTags = vibeTags,
             themedEpisodesJson = themedEpisodesJson,
             seasonNumber = doc.getLong("seasonNumber")?.toInt() ?: 0,
-            episodeNumber = doc.getLong("episodeNumber")?.toInt() ?: 0
+            episodeNumber = doc.getLong("episodeNumber")?.toInt() ?: 0,
+            inWatchlist = doc.getBoolean("inWatchlist") ?: true
         )
     }.getOrNull()
 
@@ -683,6 +684,7 @@ class FirebaseManager(private val context: Context) {
             "isRewatch" to film.isRewatch,
             "isFavorite" to film.isFavorite,
             "customLists" to film.customLists,
+            "inWatchlist" to film.inWatchlist,
             "addedBy" to film.addedBy,
             "addedByName" to film.addedBy,
             "addedByUid" to film.addedByUid,

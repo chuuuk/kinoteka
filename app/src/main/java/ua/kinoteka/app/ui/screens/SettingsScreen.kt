@@ -1367,7 +1367,7 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Святкові та додаткові спецвипуски (Season 0) на картках серіалів",
+                            text = "Спеціальні епізоди та тематичні серії (Season 0 + регулярні сезони) на картках серіалів",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1375,36 +1375,6 @@ fun SettingsScreen(
                     Switch(
                         checked = savedPrefs.showSpecialEpisodes,
                         onCheckedChange = { viewModel.setShowSpecialEpisodes(it) }
-                    )
-                }
-
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(vertical = 2.dp)
-                )
-
-                // «Тематичні серії серіалів» toggle (OFF by default)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
-                            text = "Тематичні серії серіалів",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Блок «Тематичні та святкові серії» зі звичайних сезонів на картках серіалів",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = savedPrefs.showThemedEpisodes,
-                        onCheckedChange = { viewModel.setShowThemedEpisodes(it) }
                     )
                 }
 

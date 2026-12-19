@@ -3135,8 +3135,8 @@ fun MainLibraryScreen(
                 film = sheetFilm,
                 availableCustomLists = customLists.map { it.name },
                 onDismiss = { listsSheetFilmId = null },
-                onSaveLists = { updatedLists ->
-                    viewModel.updateFilmLists(sheetFilm, updatedLists)
+                onSaveLists = { updatedLists, inWatchlist ->
+                    viewModel.updateFilmLists(sheetFilm, updatedLists, inWatchlist)
                     activeBanner = ActionBannerModel.Info("Списки оновлено для «${sheetFilm.titleUk}»")
                 },
                 onCreateList = { name -> viewModel.createCustomList(name) }

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -597,11 +598,12 @@ fun FilmListsBottomSheet(
     film: FilmEntity,
     availableCustomLists: List<String>,
     onDismiss: () -> Unit,
-    onSaveLists: (List<String>) -> Unit,
+    onSaveLists: (lists: List<String>, inWatchlist: Boolean) -> Unit,
     onCreateList: (String) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var draftLists by remember(film.id, film.customLists) { mutableStateOf(film.customLists.toSet()) }
+    var draftInWatchlist by remember(film.id, film.inWatchlist) { mutableStateOf(film.inWatchlist) }
     var newListInput by remember(film.id) { mutableStateOf("") }
 
     ModalBottomSheet(
@@ -636,21 +638,48 @@ fun FilmListsBottomSheet(
                 )
             }
 
-            val allOptions = (availableCustomLists + draftLists).distinct()
-            if (allOptions.isEmpty()) {
-                Text(
-                    text = "Створіть свій перший список нижче",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                Column(
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 280.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                // Built-in Watchlist checkbox
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 260.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { draftInWatchlist = !draftInWatchlist }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Checkbox(
+                        checked = draftInWatchlist,
+                        onCheckedChange = { draftInWatchlist = it }
+                    )
+                    Text(
+                        text = "В «Подивитись» (Watchlist)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 4.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                )
+
+                val allOptions = (availableCustomLists + draftLists).distinct()
+                if (allOptions.isEmpty()) {
+                    Text(
+                        text = "Створіть свій перший список нижче",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                } else {
                     allOptions.forEach { listName ->
                         val checked = draftLists.contains(listName)
                         Row(
@@ -720,7 +749,7 @@ fun FilmListsBottomSheet(
                 Spacer(Modifier.width(8.dp))
                 Button(
                     onClick = {
-                        onSaveLists(draftLists.toList())
+                        onSaveLists(draftLists.toList(), draftInWatchlist)
                         onDismiss()
                     },
                     shape = RoundedCornerShape(12.dp)
@@ -728,9 +757,9 @@ fun FilmListsBottomSheet(
                     Icon(
                         imageVector = Icons.Rounded.Check,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text("Зберегти")
                 }
             }

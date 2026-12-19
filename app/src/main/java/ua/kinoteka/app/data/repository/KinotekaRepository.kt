@@ -710,13 +710,25 @@ class KinotekaRepository(
      * with in-flight deduplication so `/tv/{id}/season/0` is requested strictly once),
      * immediately merging any locally cached AI-localized titles/summaries if already available.
      */
-    suspend fun getTvSpecialEpisodes(tmdbId: Int, appLanguage: String = "uk"): List<SpecialEpisodeItem> {
+    suspend fun getTvSpecialEpisodes(
+        tmdbId: Int,
+        appLanguage: String = "uk",
+        seasonsCount: Int? = null,
+        typicalRuntimeMinutes: Int? = null
+    ): List<SpecialEpisodeItem> {
         if (tmdbId <= 0) return emptyList()
         val lang = appLanguage.trim().lowercase().ifBlank { "uk" }
         val enrichKey = "${tmdbId}_$lang"
         enrichedSpecialsCache[enrichKey]?.let { return it }
         specialEpisodesCache[tmdbId]?.let { cached ->
-            val localOverlay = readLocalSpecialsCache(enrichKey)
+            var localOverlay = readLocalSpecialsCache(enrichKey)
+            if (localOverlay.isNullOrEmpty() && firebaseManager.isSignedIn) {
+                val remoteMap = firebaseManager.fetchCachedSpecialEpisodes(enrichKey)
+                if (!remoteMap.isNullOrEmpty()) {
+                    writeLocalSpecialsCache(enrichKey, remoteMap)
+                    localOverlay = remoteMap
+                }
+            }
             return if (!localOverlay.isNullOrEmpty()) {
                 val merged = applySpecialsEnrichment(cached, localOverlay)
                 enrichedSpecialsCache[enrichKey] = merged
@@ -731,7 +743,7 @@ class KinotekaRepository(
         val deferred = specialEpisodesInFlight.computeIfAbsent(tmdbId) {
             repoScope.async {
                 try {
-                    val raw = tmdbApi.fetchTvSpecialEpisodes(tmdbId, apiKey)
+                    val raw = tmdbApi.fetchTvSpecialEpisodes(tmdbId, apiKey, seasonsCount, typicalRuntimeMinutes)
                     if (raw.isEmpty()) {
                         specialEpisodesCache[tmdbId] = emptyList()
                         emptyList()
@@ -754,7 +766,14 @@ class KinotekaRepository(
         }
 
         val finalList = deferred.await()
-        val localOverlay = readLocalSpecialsCache(enrichKey)
+        var localOverlay = readLocalSpecialsCache(enrichKey)
+        if (localOverlay.isNullOrEmpty() && firebaseManager.isSignedIn) {
+            val remoteMap = firebaseManager.fetchCachedSpecialEpisodes(enrichKey)
+            if (!remoteMap.isNullOrEmpty()) {
+                writeLocalSpecialsCache(enrichKey, remoteMap)
+                localOverlay = remoteMap
+            }
+        }
         return if (!localOverlay.isNullOrEmpty() && finalList.isNotEmpty()) {
             val merged = applySpecialsEnrichment(finalList, localOverlay)
             enrichedSpecialsCache[enrichKey] = merged
@@ -762,6 +781,23 @@ class KinotekaRepository(
         } else {
             finalList
         }
+    }
+
+    fun getCachedSpecialEpisodeOverlay(
+        tmdbId: Int,
+        seasonNumber: Int,
+        episodeNumber: Int,
+        appLanguage: String = "uk"
+    ): Pair<String?, String?>? {
+        val enrichKey = "${tmdbId}_${appLanguage.trim().lowercase().ifBlank { "uk" }}"
+        val inMemory = enrichedSpecialsCache[enrichKey]?.firstOrNull {
+            it.seasonNumber == seasonNumber && it.episodeNumber == episodeNumber
+        }
+        if (inMemory != null && (inMemory.isAiEnriched || Formatters.hasUkrainianOverview(inMemory.overview))) {
+            return inMemory.title to inMemory.overview
+        }
+        val localMap = readLocalSpecialsCache(enrichKey)
+        return localMap?.get(episodeNumber)
     }
 
     /**
@@ -1610,13 +1646,15 @@ class KinotekaRepository(
 
     suspend fun saveTransientFilm(
         film: FilmEntity,
-        customLists: List<String> = film.customLists
+        customLists: List<String> = film.customLists,
+        inWatchlist: Boolean = film.inWatchlist
     ): FilmEntity {
         val cleanedLists = customLists.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         cleanedLists.forEach { ensureCustomListExists(it) }
         val now = System.currentTimeMillis()
         val toSave = film.copy(
             customLists = cleanedLists,
+            inWatchlist = inWatchlist,
             addedBy = effectiveAddedBy(),
             addedByUid = firebaseManager.currentUid.orEmpty(),
             addedAt = now,
@@ -1669,7 +1707,8 @@ class KinotekaRepository(
         isWatched: Boolean = false,
         isRewatch: Boolean = false,
         isFavorite: Boolean = false,
-        customLists: List<String> = emptyList()
+        customLists: List<String> = emptyList(),
+        inWatchlist: Boolean = customLists.isEmpty()
     ): Result<FilmEntity> = runCatching {
         val tmdbKey = effectiveTmdbKey()
         val omdbKey = effectiveOmdbKey()
@@ -1707,6 +1746,7 @@ class KinotekaRepository(
             isRewatch = isRewatch,
             isFavorite = isFavorite,
             customLists = cleanedLists,
+            inWatchlist = inWatchlist,
             addedBy = effectiveAddedBy(),
             addedByUid = firebaseManager.currentUid.orEmpty(),
             addedAt = now,
@@ -1837,11 +1877,16 @@ class KinotekaRepository(
         return updated
     }
 
-    suspend fun updateFilmLists(film: FilmEntity, newLists: List<String>): FilmEntity {
+    suspend fun updateFilmLists(
+        film: FilmEntity,
+        newLists: List<String>,
+        inWatchlist: Boolean = film.inWatchlist
+    ): FilmEntity {
         val cleaned = newLists.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         cleaned.forEach { ensureCustomListExists(it) }
         val updated = film.copy(
             customLists = cleaned,
+            inWatchlist = inWatchlist,
             updatedAt = System.currentTimeMillis()
         )
         filmDao.upsert(updated)

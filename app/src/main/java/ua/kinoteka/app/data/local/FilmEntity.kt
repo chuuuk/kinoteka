@@ -43,7 +43,8 @@ data class FilmEntity(
     val vibeTags: List<String> = emptyList(),
     val themedEpisodesJson: String = "[]",
     val seasonNumber: Int = 0,
-    val episodeNumber: Int = 0
+    val episodeNumber: Int = 0,
+    val inWatchlist: Boolean = true
 ) {
     val mediaCategory: MediaCategory
         get() = MediaCategory.resolve(mediaType, genreIds)

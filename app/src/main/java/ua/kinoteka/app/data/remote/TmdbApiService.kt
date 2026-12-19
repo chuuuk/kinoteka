@@ -3,6 +3,7 @@ package ua.kinoteka.app.data.remote
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -1276,36 +1277,66 @@ class TmdbApiService(private val client: OkHttpClient) {
         }
 
     /**
-     * Loads TMDB Season 0 special episodes for a TV series (`uk-UA` + `en-US` fallback)
-     * and categorizes them by theme (Christmas/New Year, Halloween, Other specials).
+     * Loads TMDB special & holiday episodes for a TV series (`uk-UA` + `en-US` fallback)
      */
     suspend fun fetchTvSpecialEpisodes(
         tmdbId: Int,
-        apiKey: String
+        apiKey: String,
+        seasonsCount: Int? = null,
+        typicalRuntimeMinutes: Int? = null
     ): List<ua.kinoteka.app.data.model.SpecialEpisodeItem> = withContext(Dispatchers.IO) {
         if (tmdbId <= 0 || apiKey.isBlank()) return@withContext emptyList()
-        val path = "/tv/$tmdbId/season/0"
 
-        // Fetch uk-UA first with 404 treated as normal INFO (most shows have no Season 0 specials)
+        val numSeasons = seasonsCount ?: runCatching {
+            val detailsJson = executeGet("/tv/$tmdbId", mapOf("language" to "uk-UA"), apiKey, suppress404ErrorLog = true)
+            detailsJson.optInt("number_of_seasons", 0)
+        }.getOrDefault(0)
+
+        val results = java.util.Collections.synchronizedList(mutableListOf<ua.kinoteka.app.data.model.SpecialEpisodeItem>())
+
+        coroutineScope {
+            // Fetch Season 0
+            launch {
+                val s0Episodes = fetchSeasonEpisodes(tmdbId, 0, apiKey, typicalRuntimeMinutes)
+                results.addAll(s0Episodes)
+            }
+
+            // Fetch Regular Seasons 1..numSeasons (capped at 20)
+            val maxSeason = minOf(numSeasons, 20)
+            for (s in 1..maxSeason) {
+                launch {
+                    val sEpisodes = fetchSeasonEpisodes(tmdbId, s, apiKey, typicalRuntimeMinutes)
+                    val themedOrSpecial = sEpisodes.filter { ep ->
+                        ep.category != ua.kinoteka.app.data.model.SpecialEpisodeCategory.SPECIALS ||
+                            isExplicitSpecialKeyword(ep.title, ep.originalTitle, ep.overview)
+                    }
+                    results.addAll(themedOrSpecial)
+                }
+            }
+        }
+
+        results.sortedWith(
+            compareBy<ua.kinoteka.app.data.model.SpecialEpisodeItem> { it.seasonNumber }
+                .thenBy { it.episodeNumber }
+        )
+    }
+
+    private suspend fun fetchSeasonEpisodes(
+        tmdbId: Int,
+        seasonNumber: Int,
+        apiKey: String,
+        typicalRuntimeMinutes: Int?
+    ): List<ua.kinoteka.app.data.model.SpecialEpisodeItem> {
+        val path = "/tv/$tmdbId/season/$seasonNumber"
         val ukJson = try {
             executeGet(path, mapOf("language" to "uk-UA"), apiKey, suppress404ErrorLog = true)
-        } catch (e: TmdbHttpException) {
-            if (e.statusCode == 404) {
-                AppLogger.info(LogSource.TMDB, "Серіал #$tmdbId не має спеціальних епізодів (HTTP 404)")
-                return@withContext emptyList()
-            }
-            return@withContext emptyList()
         } catch (_: Throwable) {
-            return@withContext emptyList()
+            return emptyList()
         }
 
-        val ukArr = ukJson.optJSONArray("episodes")
-        if (ukArr == null || ukArr.length() == 0) {
-            AppLogger.info(LogSource.TMDB, "Серіал #$tmdbId не має спеціальних епізодів (0 записів)")
-            return@withContext emptyList()
-        }
+        val ukArr = ukJson.optJSONArray("episodes") ?: return emptyList()
+        if (ukArr.length() == 0) return emptyList()
 
-        // Only issue a secondary en-US call if at least one episode has a generic/invalid title or missing UK overview
         var needsEnglishFallback = false
         for (i in 0 until ukArr.length()) {
             val obj = ukArr.optJSONObject(i) ?: continue
@@ -1316,6 +1347,7 @@ class TmdbApiService(private val client: OkHttpClient) {
                 break
             }
         }
+
         val enJson = if (needsEnglishFallback) {
             runCatching {
                 executeGet(path, mapOf("language" to "en-US"), apiKey, suppress404ErrorLog = true)
@@ -1323,8 +1355,8 @@ class TmdbApiService(private val client: OkHttpClient) {
         } else {
             null
         }
-        val enArr = enJson?.optJSONArray("episodes")
 
+        val enArr = enJson?.optJSONArray("episodes")
         val enByEp = linkedMapOf<Int, JSONObject>()
         if (enArr != null) {
             for (i in 0 until enArr.length()) {
@@ -1334,31 +1366,24 @@ class TmdbApiService(private val client: OkHttpClient) {
             }
         }
         val ukByEp = linkedMapOf<Int, JSONObject>()
-        if (ukArr != null) {
-            for (i in 0 until ukArr.length()) {
-                val obj = ukArr.optJSONObject(i) ?: continue
-                val epNum = obj.optInt("episode_number", -1)
-                if (epNum > 0) ukByEp[epNum] = obj
-            }
+        for (i in 0 until ukArr.length()) {
+            val obj = ukArr.optJSONObject(i) ?: continue
+            val epNum = obj.optInt("episode_number", -1)
+            if (epNum > 0) ukByEp[epNum] = obj
         }
 
         val allEpNumbers = (ukByEp.keys + enByEp.keys).distinct().sorted()
-        allEpNumbers.mapNotNull { epNum ->
+        return allEpNumbers.mapNotNull { epNum ->
             val ukObj = ukByEp[epNum]
             val enObj = enByEp[epNum]
             val ukTitle = ukObj?.optString("name", "")?.trim().orEmpty()
             val enTitle = enObj?.optString("name", "")?.trim().orEmpty()
 
-            // Avoid generic TMDB placeholder titles like "Серія 1" / "Серія 4" / "Episode 4"
             val usableUkTitle = ukTitle.takeIf {
-                it.isNotBlank() &&
-                    !isGenericEpisodeTitle(it) &&
-                    TitleLocalizationHelper.isValidDisplayTitle(it)
+                it.isNotBlank() && !isGenericEpisodeTitle(it) && TitleLocalizationHelper.isValidDisplayTitle(it)
             }
             val usableEnTitle = enTitle.takeIf {
-                it.isNotBlank() &&
-                    !isGenericEpisodeTitle(it) &&
-                    TitleLocalizationHelper.isValidDisplayTitle(it)
+                it.isNotBlank() && !isGenericEpisodeTitle(it) && TitleLocalizationHelper.isValidDisplayTitle(it)
             }
             val resolvedTitle = usableUkTitle
                 ?: usableEnTitle
@@ -1367,7 +1392,7 @@ class TmdbApiService(private val client: OkHttpClient) {
                     enTitle = enTitle.takeIf { it.isNotBlank() && !isGenericEpisodeTitle(it) },
                     originalTitle = enTitle.ifBlank { ukTitle }
                 ).takeIf { it.isNotBlank() && !isGenericEpisodeTitle(it) }
-                ?: "Спецвипуск #$epNum"
+                ?: if (seasonNumber == 0) "Спецвипуск #$epNum" else "Серія #$epNum"
 
             val rawUkOverview = ukObj?.optString("overview", "")?.trim().orEmpty()
             val rawEnOverview = enObj?.optString("overview", "")?.trim().orEmpty()
@@ -1382,27 +1407,43 @@ class TmdbApiService(private val client: OkHttpClient) {
             val runtime = (ukObj?.optInt("runtime", 0)?.takeIf { it > 0 }
                 ?: enObj?.optInt("runtime", 0)?.takeIf { it > 0 })
 
-            val theme = classifySpecialEpisodeTheme(
+            val category = classifyEpisodeCategory(
                 ukTitle = ukTitle,
                 enTitle = enTitle,
                 ukOverview = rawUkOverview,
                 enOverview = rawEnOverview,
-                airDate = airDate
+                airDate = airDate,
+                seasonNumber = seasonNumber
             )
+
+            val isShort = if (seasonNumber == 0) {
+                isNoiseOrShortClip(ukTitle, enTitle, rawUkOverview, rawEnOverview, runtime, typicalRuntimeMinutes)
+            } else {
+                false
+            }
 
             ua.kinoteka.app.data.model.SpecialEpisodeItem(
                 tvTmdbId = tmdbId,
-                seasonNumber = 0,
+                seasonNumber = seasonNumber,
                 episodeNumber = epNum,
                 title = resolvedTitle,
                 originalTitle = enTitle,
                 overview = overview,
                 airDate = airDate,
                 runtimeMinutes = runtime,
-                theme = theme,
+                category = category,
+                isShortClip = isShort,
                 isAiEnriched = false
             )
         }
+    }
+
+    private fun isExplicitSpecialKeyword(ukTitle: String, enTitle: String, overview: String): Boolean {
+        val text = "$ukTitle $enTitle $overview".lowercase()
+        val keywords = listOf(
+            "special", "extended", "movie", "finale", "speacial", "спецвипуск", "фільм", "фінал", "спешл"
+        )
+        return keywords.any { text.contains(it) }
     }
 
     private fun isGenericEpisodeTitle(title: String): Boolean {
@@ -1414,39 +1455,72 @@ class TmdbApiService(private val client: OkHttpClient) {
         ).matches(clean)
     }
 
-    private fun classifySpecialEpisodeTheme(
+    private fun classifyEpisodeCategory(
         ukTitle: String,
         enTitle: String,
         ukOverview: String,
         enOverview: String,
-        airDate: String?
-    ): ua.kinoteka.app.data.model.SpecialEpisodeTheme {
+        airDate: String?,
+        seasonNumber: Int
+    ): ua.kinoteka.app.data.model.SpecialEpisodeCategory {
         val text = "$ukTitle $enTitle $ukOverview $enOverview".lowercase()
+
         val christmasKeywords = listOf(
-            "christmas", "xmas", "x-mas", "santa", "new year", "holiday special", "winter special",
-            "різдв", "новоріч", "новий рік", "санта", "святого миколая", "святковий випуск", "зимовий спец"
+            "christmas", "xmas", "x-mas", "santa", "new year", "holiday special", "winter special", "yule", "festive",
+            "різдв", "новоріч", "новий рік", "санта", "миколай", "зимов", "святков"
         )
         if (christmasKeywords.any { text.contains(it) }) {
-            return ua.kinoteka.app.data.model.SpecialEpisodeTheme.CHRISTMAS_NEW_YEAR
+            return ua.kinoteka.app.data.model.SpecialEpisodeCategory.CHRISTMAS_NEW_YEAR
         }
+
         val halloweenKeywords = listOf(
             "halloween", "spooky", "treehouse of horror", "all hallows", "haunted", "pumpkin", "trick or treat",
             "геловін", "хелловін", "хеловін", "гарбуз", "страшн"
         )
         if (halloweenKeywords.any { text.contains(it) }) {
-            return ua.kinoteka.app.data.model.SpecialEpisodeTheme.HALLOWEEN
+            return ua.kinoteka.app.data.model.SpecialEpisodeCategory.HALLOWEEN
         }
-        // Subtle date hint ONLY when title/overview mentions holiday/special keywords
+
+        val otherHolidayKeywords = listOf(
+            "valentine", "thanksgiving", "easter", "april fool", "st. patrick", "birthday",
+            "дні валентина", "подяк", "великод", "перше квітня", "день народження"
+        )
+        if (otherHolidayKeywords.any { text.contains(it) }) {
+            return ua.kinoteka.app.data.model.SpecialEpisodeCategory.OTHER_HOLIDAYS
+        }
+
         if (!airDate.isNullOrBlank() && (text.contains("holiday") || text.contains("свят"))) {
             val month = airDate.substringAfter("-", "").substringBefore("-").toIntOrNull()
-            if (month == 12 || month == 1) {
-                return ua.kinoteka.app.data.model.SpecialEpisodeTheme.CHRISTMAS_NEW_YEAR
-            }
-            if (month == 10) {
-                return ua.kinoteka.app.data.model.SpecialEpisodeTheme.HALLOWEEN
+            if (month == 12 || month == 1) return ua.kinoteka.app.data.model.SpecialEpisodeCategory.CHRISTMAS_NEW_YEAR
+            if (month == 10) return ua.kinoteka.app.data.model.SpecialEpisodeCategory.HALLOWEEN
+            if (month == 11 || month == 2 || month == 4) return ua.kinoteka.app.data.model.SpecialEpisodeCategory.OTHER_HOLIDAYS
+        }
+
+        return ua.kinoteka.app.data.model.SpecialEpisodeCategory.SPECIALS
+    }
+
+    private fun isNoiseOrShortClip(
+        ukTitle: String,
+        enTitle: String,
+        ukOverview: String,
+        enOverview: String,
+        runtimeMinutes: Int?,
+        typicalRuntimeMinutes: Int?
+    ): Boolean {
+        if (runtimeMinutes != null && runtimeMinutes > 0) {
+            if (runtimeMinutes < 15) return true
+            if (typicalRuntimeMinutes != null && typicalRuntimeMinutes >= 20 && runtimeMinutes < (typicalRuntimeMinutes / 2)) {
+                return true
             }
         }
-        return ua.kinoteka.app.data.model.SpecialEpisodeTheme.OTHER
+        val text = "$ukTitle $enTitle $ukOverview $enOverview".lowercase()
+        val noiseKeywords = listOf(
+            "promo", "making of", "behind the scenes", "trailer", "teaser", "bloopers",
+            "interview", "featurette", "clip", "тизер", "трейлер", "як знімали", "промо",
+            "інтерв'ю", "уривок", "відео про", "recap", "preview", "backstage", "deleted scene",
+            "озвучка", "анонс", "сцена за кадром"
+        )
+        return noiseKeywords.any { text.contains(it) }
     }
 
     /**

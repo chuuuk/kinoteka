@@ -58,7 +58,6 @@ data class UserPreferences(
             isTvSyncEnabled ||
             pairedTvDeviceId.isNotBlank() ||
             !showSpecialEpisodes ||
-            showThemedEpisodes ||
             !showSimilarFilms ||
             seriesBlockOrder != SeriesAccordionBlock.defaultOrder ||
             mainTabId != BuiltInTabs.WATCHLIST_ID ||

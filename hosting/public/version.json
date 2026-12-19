@@ -1,7 +1,7 @@
 {
-    "versionCode":  63,
-    "versionName":  "1.4.9.1",
-    "apkUrl":  "https://github.com/chuuuk/kinoteka/releases/download/v1.4.9.1/kinoteka-1.4.9.1.apk",
-    "tvApkUrl":  "https://github.com/chuuuk/kinoteka/releases/download/v1.3.3/kinoteka-tv-1.3.3.apk",
-    "changelog":  "## 🛠️ Гаряче виправлення v1.4.9.1\n• Синхронізація прав адміністратора: єдиним джерелом правди для `isAdmin` у клієнті стало значення `users/{uid}.isAdmin` у Firestore (усунено перезапис `isAdmin = false` під час синхронізації та вилучено перевірки за хардкоженим email/UID перед записом `app_config/shared_keys`).\n• Правила безпеки Firestore: оновлено `firestore.rules` — запис у `app_config/{docId}` вимагає `isAdmin == true`, заборонено створення профілів з `isAdmin` та зміну поля `isAdmin` користувачами при оновленні.\n• ШІ-резерв OpenRouter: замінено застарілу модель `meta/muse-ember-1.1:free` на `nvidia/nemotron-3.5-super-vl:free`."
+  "versionCode": 66,
+  "versionName": "1.5.0",
+  "apkUrl": "https://github.com/chuuuk/kinoteka/releases/download/v1.5.0/kinoteka-1.5.0.apk",
+  "tvApkUrl": "https://github.com/chuuuk/kinoteka/releases/download/v1.3.3/kinoteka-tv-1.3.3.apk",
+  "changelog": "## 🚀 Випуск v1.5.0\n• Єдиний розділ «Спеціальні епізоди» на базі TMDB (звичайні сезони + Сезон 0 із фільтром коротких роликів і групуванням за святами, без ШІ-скрапінгу).\n• Додавання спецвипусків напряму в користувацькі підбірки без потрапляння в основний список «Подивитись».\n• Плоский спойлер «Спеціальні епізоди» у стилі «Схожі» з плавними анімаціями перемикання категорій та горизонтальними кнопками дій праворуч.\n• Відображення `Сезон X • Серія Y` жирним шрифтом на картках у підбірках і на екрані деталей, автопереклад описів спецвипусків, виправлення виходу з екрана деталей при додаванні серій."
 }

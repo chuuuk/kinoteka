@@ -500,7 +500,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
 
         orderedIds.map { tabId ->
             val count = when (tabId) {
-                BuiltInTabs.WATCHLIST_ID -> films.count { it.isPersonal && !it.isWatched }
+                BuiltInTabs.WATCHLIST_ID -> films.count { it.isPersonal && it.inWatchlist && !it.isWatched }
                 BuiltInTabs.WATCHED_ID -> films.count { it.isPersonal && it.isWatched }
                 BuiltInTabs.REWATCH_ID -> films.count { it.isPersonal && it.isWatched && it.isRewatch }
                 else -> films.count { it.customLists.contains(tabId) }
@@ -557,7 +557,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     ): List<FilmEntity> {
         val isCustomTab = !BuiltInTabs.isBuiltIn(tabId)
         val tabFilms = when (tabId) {
-            BuiltInTabs.WATCHLIST_ID -> films.filter { it.isPersonal && !it.isWatched }
+            BuiltInTabs.WATCHLIST_ID -> films.filter { it.isPersonal && it.inWatchlist && !it.isWatched }
             BuiltInTabs.WATCHED_ID -> films.filter { it.isPersonal && it.isWatched }
             BuiltInTabs.REWATCH_ID -> films.filter { it.isPersonal && it.isWatched && it.isRewatch }
             else -> films.filter { it.customLists.contains(tabId) }
@@ -1529,9 +1529,9 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         }
     }
 
-    fun updateFilmLists(film: FilmEntity, newLists: List<String>) {
+    fun updateFilmLists(film: FilmEntity, newLists: List<String>, inWatchlist: Boolean = film.inWatchlist) {
         viewModelScope.launch {
-            repository.updateFilmLists(film, newLists)
+            repository.updateFilmLists(film, newLists, inWatchlist)
         }
     }
 
@@ -1730,11 +1730,14 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     fun saveTransientFilmToLibrary(
         film: FilmEntity,
         customLists: List<String> = film.customLists,
+        inWatchlist: Boolean = film.inWatchlist,
         onSaved: (FilmEntity) -> Unit = {}
     ) {
         viewModelScope.launch {
-            val saved = repository.saveTransientFilm(film, customLists)
-            _transientFilm.value = null
+            val saved = repository.saveTransientFilm(film, customLists, inWatchlist)
+            if (_transientFilm.value?.id == film.id) {
+                _transientFilm.value = saved
+            }
             onSaved(saved)
         }
     }
@@ -2402,15 +2405,46 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         item: ua.kinoteka.app.ui.components.SpecialDisplayItem,
         parentFilm: FilmEntity? = null,
         customLists: List<String> = emptyList(),
+        inWatchlist: Boolean = customLists.isEmpty(),
         onSaved: (FilmEntity) -> Unit = {}
     ) {
         val safeKey = item.id.replace(Regex("[^a-zA-Z0-9_]"), "_")
         val specialId = "special_${item.tvTmdbId}_$safeKey"
-        val cleanTitle = if (parentFilm != null && !item.title.startsWith(parentFilm.titleUk, ignoreCase = true)) {
-            "${parentFilm.titleUk}: ${item.title}"
+
+        val cachedPair = repository.getCachedSpecialEpisodeOverlay(
+            tmdbId = item.tvTmdbId,
+            seasonNumber = item.seasonNumber,
+            episodeNumber = item.episodeNumber
+        )
+        val cachedUkTitle = cachedPair?.first?.trim()?.takeIf { it.isNotBlank() }
+        val cachedUkOverview = cachedPair?.second?.trim()?.takeIf { it.isNotBlank() && Formatters.hasUkrainianOverview(it) }
+
+        val baseTitle = cachedUkTitle ?: item.title
+        val cleanTitle = if (parentFilm != null && !baseTitle.startsWith(parentFilm.titleUk, ignoreCase = true)) {
+            "${parentFilm.titleUk}: $baseTitle"
         } else {
-            item.title
+            baseTitle
         }
+
+        val rawOverview = item.overview.trim()
+        val (resolvedOverview, resolvedOverviewEn) = when {
+            cachedUkOverview != null -> {
+                cachedUkOverview to rawOverview.takeIf { it.isNotBlank() && !Formatters.hasUkrainianOverview(it) }
+            }
+            Formatters.hasUkrainianOverview(rawOverview) -> {
+                rawOverview to item.originalTitle.takeIf { it.isNotBlank() }
+            }
+            rawOverview.isNotBlank() -> {
+                rawOverview to rawOverview
+            }
+            item.originalTitle.isNotBlank() -> {
+                item.originalTitle to item.originalTitle
+            }
+            else -> {
+                "" to null
+            }
+        }
+
         val now = System.currentTimeMillis()
         val specialEntity = FilmEntity(
             id = specialId,
@@ -2419,8 +2453,8 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
             category = MediaCategory.TV.key,
             titleUk = cleanTitle,
             originalTitle = item.originalTitle.ifBlank { item.title },
-            overview = item.overview,
-            overviewEn = null,
+            overview = resolvedOverview,
+            overviewEn = resolvedOverviewEn,
             posterUrl = parentFilm?.posterUrl,
             year = item.year ?: parentFilm?.year,
             imdbId = parentFilm?.imdbId,
@@ -2436,6 +2470,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
             isRewatch = false,
             isFavorite = false,
             customLists = customLists,
+            inWatchlist = inWatchlist,
             addedBy = "",
             addedByUid = "",
             addedAt = now,
@@ -2446,7 +2481,16 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
             seasonNumber = item.seasonNumber,
             episodeNumber = item.episodeNumber
         )
-        saveTransientFilmToLibrary(specialEntity, customLists = customLists, onSaved = onSaved)
+        saveTransientFilmToLibrary(specialEntity, customLists = customLists, inWatchlist = inWatchlist) { saved ->
+            onSaved(saved)
+            if (!Formatters.hasUkrainianOverview(saved.overview)) {
+                viewModelScope.launch {
+                    if (repository.hasAnyAiConfigured()) {
+                        runCatching { repository.translateFilmOverview(saved) }
+                    }
+                }
+            }
+        }
     }
 
     // --- Admin User Management & Unified AI Routing ---
@@ -2517,8 +2561,12 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         setSeriesBlockOrder(ua.kinoteka.app.data.model.SeriesAccordionBlock.defaultOrder)
     }
 
-    suspend fun loadTvSpecialEpisodes(tmdbId: Int): List<SpecialEpisodeItem> =
-        repository.getTvSpecialEpisodes(tmdbId)
+    suspend fun loadTvSpecialEpisodes(
+        tmdbId: Int,
+        seasonsCount: Int? = null,
+        typicalRuntimeMinutes: Int? = null
+    ): List<SpecialEpisodeItem> =
+        repository.getTvSpecialEpisodes(tmdbId, seasonsCount = seasonsCount, typicalRuntimeMinutes = typicalRuntimeMinutes)
 
     suspend fun enrichTvSpecialEpisodesOnExpand(
         film: FilmEntity,

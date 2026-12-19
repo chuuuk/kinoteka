@@ -288,11 +288,15 @@ data class TasteEvaluationResult(
     val reasons: List<String>
 )
 
-enum class SpecialEpisodeTheme(val labelUk: String, val sortOrder: Int) {
-    CHRISTMAS_NEW_YEAR("Різдвяні / новорічні", 0),
-    HALLOWEEN("Геловін", 1),
-    OTHER("Інші спецвипуски", 2)
+enum class SpecialEpisodeCategory(val labelUk: String, val sortOrder: Int) {
+    ALL("Усі", 0),
+    CHRISTMAS_NEW_YEAR("Різдвяні / Новорічні", 1),
+    HALLOWEEN("Геловін", 2),
+    OTHER_HOLIDAYS("Інші свята", 3),
+    SPECIALS("Спецвипуски", 4)
 }
+
+typealias SpecialEpisodeTheme = SpecialEpisodeCategory
 
 data class SpecialEpisodeItem(
     val tvTmdbId: Int,
@@ -300,27 +304,34 @@ data class SpecialEpisodeItem(
     val episodeNumber: Int,
     val title: String,
     val originalTitle: String = "",
-    val overview: String,
+    val overview: String = "",
     val airDate: String? = null,
     val runtimeMinutes: Int? = null,
-    val theme: SpecialEpisodeTheme = SpecialEpisodeTheme.OTHER,
+    val category: SpecialEpisodeCategory = SpecialEpisodeCategory.SPECIALS,
+    val isShortClip: Boolean = false,
     val isAiEnriched: Boolean = false
 ) {
     val stableKey: String get() = "${tvTmdbId}_S${seasonNumber}E${episodeNumber}"
 
+    val theme: SpecialEpisodeCategory get() = category
+
     /**
-     * Clear technical + human-readable subtitle for Season 0 specials:
-     * `S00E04 · 2023 · 55 хв` (or `S00E04 · 2023 · 55 min` for English).
+     * Formatting per requirements:
+     * Regular season: `Сезон {s} • Серія {e} • {year}`
+     * Season 0 special: `Сезон 0 • Серія {e} • {year} • {runtime}`
      */
     fun formatSubtitle(appLanguage: String = "uk"): String {
-        val isEn = appLanguage.equals("en", ignoreCase = true)
         val parts = mutableListOf<String>()
-        parts.add("Сезон $seasonNumber • Серія $episodeNumber")
+        if (seasonNumber > 0) {
+            parts.add("Сезон $seasonNumber • Серія $episodeNumber")
+        } else {
+            parts.add("Сезон 0 • Серія $episodeNumber")
+        }
         airDate?.take(4)?.takeIf { it.length == 4 && it.all(Char::isDigit) }?.let { parts.add(it) }
         runtimeMinutes?.takeIf { it > 0 }?.let { mins ->
-            parts.add(if (isEn) "$mins min" else "$mins хв")
+            parts.add("$mins хв")
         }
-        return parts.joinToString(" · ")
+        return parts.joinToString(" • ")
     }
 }
 
@@ -449,18 +460,19 @@ object ThemedEpisodeSerializer {
  */
 enum class SeriesAccordionBlock(val key: String, val labelUk: String) {
     SPECIAL_EPISODES("special_episodes", "Спеціальні епізоди"),
-    THEMED_EPISODES("themed_episodes", "Тематичні та святкові серії"),
     SIMILAR("similar", "Схожі");
 
     companion object {
         val defaultOrder: List<SeriesAccordionBlock> = listOf(
             SPECIAL_EPISODES,
-            THEMED_EPISODES,
             SIMILAR
         )
 
-        fun fromKey(key: String?): SeriesAccordionBlock? =
-            entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) }
+        fun fromKey(key: String?): SeriesAccordionBlock? {
+            val clean = key?.trim()?.lowercase() ?: return null
+            if (clean == "themed_episodes") return SPECIAL_EPISODES
+            return entries.firstOrNull { it.key.equals(clean, ignoreCase = true) }
+        }
 
         fun normalizeOrder(rawKeys: List<String>): List<SeriesAccordionBlock> {
             val resolved = rawKeys.mapNotNull(::fromKey).distinct().toMutableList()

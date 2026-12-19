@@ -19,6 +19,7 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -894,6 +895,8 @@ sealed class SpecialDisplayItem {
     abstract val year: Int?
     abstract val seasonNumber: Int
     abstract val episodeNumber: Int
+    abstract val category: ua.kinoteka.app.data.model.SpecialEpisodeCategory
+    abstract val isShortClip: Boolean
 
     data class Special(
         val episode: ua.kinoteka.app.data.model.SpecialEpisodeItem,
@@ -908,6 +911,8 @@ sealed class SpecialDisplayItem {
         override val year: Int? get() = episode.airDate?.take(4)?.toIntOrNull()
         override val seasonNumber: Int get() = episode.seasonNumber
         override val episodeNumber: Int get() = episode.episodeNumber
+        override val category: ua.kinoteka.app.data.model.SpecialEpisodeCategory get() = episode.category
+        override val isShortClip: Boolean get() = episode.isShortClip
     }
 
     data class Themed(
@@ -927,6 +932,8 @@ sealed class SpecialDisplayItem {
         override val year: Int? get() = episode.year
         override val seasonNumber: Int get() = episode.seasonNumber
         override val episodeNumber: Int get() = episode.episodeNumber
+        override val category: ua.kinoteka.app.data.model.SpecialEpisodeCategory get() = ua.kinoteka.app.data.model.SpecialEpisodeCategory.SPECIALS
+        override val isShortClip: Boolean get() = false
     }
 }
 
@@ -1144,159 +1151,248 @@ fun SpecialsStackedBarCard(
                     modifier = Modifier.padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items.forEachIndexed { idx, item ->
-                        key(item.id) {
-                            if (idx > 0) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                            }
-                            val isAdding = addingItemIds.contains(item.id)
-                            val isAdded = addedItemIds.contains(item.id)
-                            val itemShape = RoundedCornerShape(10.dp)
+                    val shortClipsCount = remember(items) {
+                        items.count { it.seasonNumber == 0 && it.isShortClip }
+                    }
+                    var showShortClips by remember { mutableStateOf(false) }
 
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(itemShape)
-                                    .padding(vertical = 4.dp, horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = item.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        color = if (item.isWatched) MaterialTheme.colorScheme.onSurfaceVariant
-                                        else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (item.originalTitle.isNotBlank() &&
-                                        !item.originalTitle.equals(item.title, ignoreCase = true)
+                    val categoriesPresent = remember(items) {
+                        val present = items.map { it.category }.toSet()
+                        ua.kinoteka.app.data.model.SpecialEpisodeCategory.entries.filter { cat ->
+                            cat == ua.kinoteka.app.data.model.SpecialEpisodeCategory.ALL || present.contains(cat)
+                        }
+                    }
+                    var selectedCategory by remember { mutableStateOf(ua.kinoteka.app.data.model.SpecialEpisodeCategory.ALL) }
+
+                    val filteredItems = remember(items, selectedCategory, showShortClips) {
+                        items.filter { item ->
+                            val matchesCat = selectedCategory == ua.kinoteka.app.data.model.SpecialEpisodeCategory.ALL || item.category == selectedCategory
+                            val matchesShort = showShortClips || !(item.seasonNumber == 0 && item.isShortClip)
+                            matchesCat && matchesShort
+                        }
+                    }
+
+                    if (categoriesPresent.size > 1 || shortClipsCount > 0) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(bottom = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (categoriesPresent.size > 1) {
+                                categoriesPresent.forEach { cat ->
+                                    val isSelected = selectedCategory == cat
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .clickable { selectedCategory = cat }
                                     ) {
                                         Text(
-                                            text = item.originalTitle,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            text = cat.labelUk,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                         )
                                     }
+                                }
+                            }
+
+                            if (shortClipsCount > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (showShortClips) MaterialTheme.colorScheme.secondaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (showShortClips) MaterialTheme.colorScheme.secondary
+                                        else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable { showShortClips = !showShortClips }
+                                ) {
                                     Text(
-                                        text = item.subtitle,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
+                                        text = if (showShortClips) "Приховати короткі ($shortClipsCount)" else "Короткі ролики ($shortClipsCount)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (showShortClips) MaterialTheme.colorScheme.onSecondaryContainer
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                     )
-                                    if (item.overview.isNotBlank()) {
+                                }
+                            }
+                        }
+                    }
+
+                    if (filteredItems.isEmpty()) {
+                        Text(
+                            text = "Епізодів за обраним фільтром не знайдено",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    } else {
+                        filteredItems.forEachIndexed { idx, item ->
+                            key(item.id) {
+                                if (idx > 0) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                                }
+                                val isAdding = addingItemIds.contains(item.id)
+                                val isAdded = addedItemIds.contains(item.id)
+                                val itemShape = RoundedCornerShape(10.dp)
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(itemShape)
+                                        .padding(vertical = 4.dp, horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
                                         Text(
-                                            text = item.overview,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            text = item.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (item.isWatched) MaterialTheme.colorScheme.onSurfaceVariant
+                                            else MaterialTheme.colorScheme.onSurface,
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                    }
-                                }
-                            }
-
-                            Spacer(Modifier.width(8.dp))
-
-                            // Eye toggle button for watched state
-                            val eyeShape = CircleShape
-                            Surface(
-                                shape = eyeShape,
-                                color = if (item.isWatched) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (item.isWatched) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                                    else MaterialTheme.colorScheme.outlineVariant
-                                ),
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(eyeShape)
-                                    .clickable { onToggleWatched(item) }
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = if (item.isWatched) androidx.compose.material.icons.Icons.Rounded.Visibility
-                                        else androidx.compose.material.icons.Icons.Rounded.VisibilityOff,
-                                        contentDescription = if (item.isWatched) "Переглянуто" else "Позначити переглянутим",
-                                        tint = if (item.isWatched) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-
-                            Spacer(Modifier.width(6.dp))
-
-                            // Add button for adding individual special to Watchlist / custom collections
-                            if (isAdded) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = "Додано",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            } else {
-                                var showListMenu by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-                                Box {
-                                    val addBtnShape = RoundedCornerShape(8.dp)
-                                    Surface(
-                                        shape = addBtnShape,
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                        modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(addBtnShape)
-                                            .clickable(enabled = !isAdding) {
-                                                if (customLists.isNotEmpty()) {
-                                                    showListMenu = true
-                                                } else {
-                                                    onAddSpecial(item, null)
-                                                }
-                                            }
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            if (isAdding) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(14.dp),
-                                                    strokeWidth = 2.dp
-                                                )
-                                            } else {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Add,
-                                                    contentDescription = "Додати спецвипуск",
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
+                                        if (item.originalTitle.isNotBlank() &&
+                                            !item.originalTitle.equals(item.title, ignoreCase = true)
+                                        ) {
+                                            Text(
+                                                text = item.originalTitle,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Text(
+                                            text = item.subtitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (item.overview.isNotBlank()) {
+                                            Text(
+                                                text = item.overview,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
 
-                                    if (showListMenu && customLists.isNotEmpty()) {
-                                        androidx.compose.material3.DropdownMenu(
-                                            expanded = showListMenu,
-                                            onDismissRequest = { showListMenu = false }
-                                        ) {
-                                            androidx.compose.material3.DropdownMenuItem(
-                                                text = { Text("В «Подивитись» (Watchlist)") },
-                                                onClick = {
-                                                    showListMenu = false
-                                                    onAddSpecial(item, null)
-                                                }
+                                    Spacer(Modifier.width(8.dp))
+
+                                    // Eye toggle button for watched state
+                                    val eyeShape = CircleShape
+                                    Surface(
+                                        shape = eyeShape,
+                                        color = if (item.isWatched) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (item.isWatched) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                                            else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(eyeShape)
+                                            .clickable { onToggleWatched(item) }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (item.isWatched) androidx.compose.material.icons.Icons.Rounded.Visibility
+                                                else androidx.compose.material.icons.Icons.Rounded.VisibilityOff,
+                                                contentDescription = if (item.isWatched) "Переглянуто" else "Позначити переглянутим",
+                                                tint = if (item.isWatched) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
                                             )
-                                            customLists.forEach { listName ->
-                                                androidx.compose.material3.DropdownMenuItem(
-                                                    text = { Text(listName) },
-                                                    onClick = {
-                                                        showListMenu = false
-                                                        onAddSpecial(item, listName)
+                                        }
+                                    }
+
+                                    Spacer(Modifier.width(6.dp))
+
+                                    // Add button for adding individual special to Watchlist / custom collections
+                                    if (isAdded) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "Додано",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    } else {
+                                        var showListMenu by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+                                        Box {
+                                            val addBtnShape = RoundedCornerShape(8.dp)
+                                            Surface(
+                                                shape = addBtnShape,
+                                                color = MaterialTheme.colorScheme.primaryContainer,
+                                                modifier = Modifier
+                                                    .size(32.dp)
+                                                    .clip(addBtnShape)
+                                                    .clickable(enabled = !isAdding) {
+                                                        if (customLists.isNotEmpty()) {
+                                                            showListMenu = true
+                                                        } else {
+                                                            onAddSpecial(item, null)
+                                                        }
                                                     }
-                                                )
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    if (isAdding) {
+                                                        CircularProgressIndicator(
+                                                            modifier = Modifier.size(14.dp),
+                                                            strokeWidth = 2.dp
+                                                        )
+                                                    } else {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Add,
+                                                            contentDescription = "Додати спецвипуск",
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            if (showListMenu && customLists.isNotEmpty()) {
+                                                androidx.compose.material3.DropdownMenu(
+                                                    expanded = showListMenu,
+                                                    onDismissRequest = { showListMenu = false }
+                                                ) {
+                                                    androidx.compose.material3.DropdownMenuItem(
+                                                        text = { Text("В «Подивитись» (Watchlist)") },
+                                                        onClick = {
+                                                            showListMenu = false
+                                                            onAddSpecial(item, null)
+                                                        }
+                                                    )
+                                                    customLists.forEach { listName ->
+                                                        androidx.compose.material3.DropdownMenuItem(
+                                                            text = { Text(listName) },
+                                                            onClick = {
+                                                                showListMenu = false
+                                                                onAddSpecial(item, listName)
+                                                            }
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
