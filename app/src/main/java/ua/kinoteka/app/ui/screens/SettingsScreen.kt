@@ -109,6 +109,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -503,21 +504,58 @@ fun SettingsScreen(
         )
     }
 
+    val settingsScrollState = rememberScrollState()
+    val isSettingsScrolled by remember {
+        derivedStateOf { settingsScrollState.value > 10 }
+    }
+    val settingsHeaderAlpha by animateFloatAsState(
+        targetValue = if (isSettingsScrolled) 1f else 0f,
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        label = "settingsHeaderAlpha"
+    )
+    val themeHeaderColor = lerp(
+        MaterialTheme.colorScheme.surfaceContainer,
+        MaterialTheme.colorScheme.primary,
+        0.04f
+    )
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { KinotekaSnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = { Text("Налаштування") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = Color.Transparent,
+                shadowElevation = 0.dp
+            ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer { alpha = settingsHeaderAlpha }
+                            .background(themeHeaderColor)
+                    )
+
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        TopAppBar(
+                            title = { Text("Налаштування") },
+                            navigationIcon = {
+                                IconButton(onClick = onBack) {
+                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = Color.Transparent,
+                                scrolledContainerColor = Color.Transparent
+                            )
+                        )
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f * settingsHeaderAlpha),
+                            thickness = 1.dp
+                        )
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
-            )
+                }
+            }
         },
         bottomBar = {
             // Live Preview explicit Save / Cancel bar with smooth slide + fade
@@ -601,7 +639,7 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 720.dp)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(settingsScrollState)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {

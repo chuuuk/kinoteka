@@ -654,6 +654,22 @@ fun MainLibraryScreen(
         0.04f
     )
 
+    val isHeaderScrolled by remember(selectedTabId, prefs.viewMode, activeListState, activeGridState, usesGridLayout) {
+        derivedStateOf {
+            if (!usesGridLayout) {
+                activeListState.firstVisibleItemIndex > 0 || activeListState.firstVisibleItemScrollOffset > 10
+            } else {
+                activeGridState.firstVisibleItemIndex > 0 || activeGridState.firstVisibleItemScrollOffset > 10
+            }
+        }
+    }
+
+    val headerAlpha by animateFloatAsState(
+        targetValue = if (isHeaderScrolled) 1f else 0f,
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        label = "mainHeaderAlpha"
+    )
+
     fun handleToggleWatched(film: FilmEntity) {
         viewModel.toggleWatched(film) { previous, updated ->
             activeBanner = if (updated.isWatched) {
@@ -766,16 +782,24 @@ fun MainLibraryScreen(
             ) {
             // Distinct Tonal Header Block
             Surface(
-                color = headerSurfaceColor,
+                color = Color.Transparent,
                 tonalElevation = 0.dp,
                 shadowElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer { alpha = headerAlpha }
+                            .background(headerSurfaceColor)
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                    ) {
                     // Smoothly morph between standard TopAppBar and contextual Multi-Select Edit Bar
                     AnimatedContent(
                         targetState = isEditMode,
@@ -1382,8 +1406,9 @@ fun MainLibraryScreen(
 
                     HorizontalDivider(
                         thickness = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f * headerAlpha)
                     )
+                }
                 }
             }
 
@@ -2607,27 +2632,17 @@ fun MainLibraryScreen(
         ) {
             AnimatedVisibility(
                 visibleState = notificationsTransitionState,
-                enter = fadeIn(
-                    animationSpec = tween(180, easing = FastOutSlowInEasing)
-                ) + scaleIn(
-                    initialScale = 0.86f,
-                    transformOrigin = TransformOrigin(pivotFractionX = 0.82f, pivotFractionY = 0f),
-                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f)
-                ) + expandVertically(
+                enter = expandVertically(
                     expandFrom = Alignment.Top,
-                    initialHeight = { (it * 0.65f).toInt() },
-                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f)
+                    animationSpec = tween(260, easing = FastOutSlowInEasing)
+                ) + fadeIn(
+                    animationSpec = tween(220, easing = FastOutSlowInEasing)
                 ),
-                exit = fadeOut(
-                    animationSpec = tween(150, easing = FastOutLinearInEasing)
-                ) + scaleOut(
-                    targetScale = 0.90f,
-                    transformOrigin = TransformOrigin(pivotFractionX = 0.82f, pivotFractionY = 0f),
-                    animationSpec = tween(160)
-                ) + shrinkVertically(
+                exit = shrinkVertically(
                     shrinkTowards = Alignment.Top,
-                    targetHeight = { (it * 0.75f).toInt() },
-                    animationSpec = tween(160)
+                    animationSpec = tween(200, easing = FastOutSlowInEasing)
+                ) + fadeOut(
+                    animationSpec = tween(160, easing = FastOutSlowInEasing)
                 )
             ) {
                 Surface(
