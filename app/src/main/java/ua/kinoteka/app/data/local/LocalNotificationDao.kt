@@ -15,6 +15,9 @@ interface LocalNotificationDao {
     @Query("SELECT * FROM local_notifications WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): LocalNotificationEntity?
 
+    @Query("SELECT id FROM local_notifications")
+    suspend fun getAllIdsOnce(): List<String>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIfAbsent(item: LocalNotificationEntity): Long
 

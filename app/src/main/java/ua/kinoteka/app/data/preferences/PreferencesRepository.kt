@@ -66,6 +66,7 @@ class PreferencesRepository(private val context: Context) {
         val RELEASE_NOTIFICATIONS_ENABLED = booleanPreferencesKey("release_notifications_enabled")
         val SHOW_GEMINI_TAB_BUTTON = booleanPreferencesKey("show_gemini_tab_button")
         val NOTIFIED_EPISODE_KEYS = stringSetPreferencesKey("notified_episode_keys")
+        val NOTIFIED_RELEASE_KEYS = stringSetPreferencesKey("notified_release_keys")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -375,6 +376,30 @@ class PreferencesRepository(private val context: Context) {
             current.add(clean)
             val trimmed = if (current.size > 500) current.toList().takeLast(350).toSet() else current
             prefs[Keys.NOTIFIED_EPISODE_KEYS] = trimmed
+        }
+    }
+
+    suspend fun getNotifiedReleaseKeysOnce(): Set<String> =
+        context.dataStore.data.map { it[Keys.NOTIFIED_RELEASE_KEYS] ?: emptySet() }.first()
+
+    suspend fun addNotifiedReleaseKey(key: String) {
+        val clean = key.trim()
+        if (clean.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val current = (prefs[Keys.NOTIFIED_RELEASE_KEYS] ?: emptySet()).toMutableSet()
+            current.add(clean)
+            val trimmed = if (current.size > 500) current.toList().takeLast(350).toSet() else current
+            prefs[Keys.NOTIFIED_RELEASE_KEYS] = trimmed
+        }
+    }
+
+    suspend fun addNotifiedReleaseKeys(keys: Set<String>) {
+        if (keys.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = (prefs[Keys.NOTIFIED_RELEASE_KEYS] ?: emptySet()).toMutableSet()
+            current.addAll(keys.map { it.trim() }.filter { it.isNotBlank() })
+            val trimmed = if (current.size > 500) current.toList().takeLast(350).toSet() else current
+            prefs[Keys.NOTIFIED_RELEASE_KEYS] = trimmed
         }
     }
 

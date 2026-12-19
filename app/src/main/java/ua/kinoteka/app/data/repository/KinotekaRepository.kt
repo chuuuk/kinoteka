@@ -1159,6 +1159,7 @@ class KinotekaRepository(
 
     suspend fun deleteNotification(notificationId: String): Result<Unit> = runOnAppScope {
         if (localNotificationDao.getById(notificationId) != null) {
+            preferencesRepository.addNotifiedReleaseKey(notificationId)
             localNotificationDao.deleteById(notificationId)
             NotificationHelper.cancelSystemNotification(appContext, notificationId)
             Result.success(Unit)
@@ -1168,6 +1169,8 @@ class KinotekaRepository(
     }
 
     suspend fun clearAllNotifications(): Result<Unit> {
+        val allLocalIds = localNotificationDao.getAllIdsOnce().toSet()
+        preferencesRepository.addNotifiedReleaseKeys(allLocalIds)
         localNotificationDao.deleteAll()
         return firebaseManager.clearAllNotifications()
     }

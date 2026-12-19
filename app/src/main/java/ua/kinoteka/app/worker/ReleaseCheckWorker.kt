@@ -213,6 +213,9 @@ class ReleaseCheckWorker(
                 return
             }
 
+            val prefsRepo = PreferencesRepository(context)
+            val notifiedReleaseKeys = prefsRepo.getNotifiedReleaseKeysOnce().toMutableSet()
+
             val zone = ZoneId.systemDefault()
             val today = LocalDate.now(zone)
             val yesterday = today.minusDays(1)
@@ -232,6 +235,8 @@ class ReleaseCheckWorker(
                         triggerReleaseAlert(
                             context = context,
                             localNotifDao = localNotifDao,
+                            prefsRepo = prefsRepo,
+                            notifiedReleaseKeys = notifiedReleaseKeys,
                             film = film,
                             type = FilmNotification.TYPE_RELEASE_THEATRICAL,
                             releaseDateIso = theatrical.toString()
@@ -248,6 +253,8 @@ class ReleaseCheckWorker(
                         triggerReleaseAlert(
                             context = context,
                             localNotifDao = localNotifDao,
+                            prefsRepo = prefsRepo,
+                            notifiedReleaseKeys = notifiedReleaseKeys,
                             film = film,
                             type = FilmNotification.TYPE_RELEASE_DIGITAL,
                             releaseDateIso = digital.toString()
@@ -270,11 +277,15 @@ class ReleaseCheckWorker(
         private suspend fun triggerReleaseAlert(
             context: Context,
             localNotifDao: ua.kinoteka.app.data.local.LocalNotificationDao,
+            prefsRepo: PreferencesRepository,
+            notifiedReleaseKeys: MutableSet<String>,
             film: FilmEntity,
             type: String,
             releaseDateIso: String
         ) {
             val id = "${type}_${film.id}_$releaseDateIso"
+            if (notifiedReleaseKeys.contains(id)) return
+
             val body = if (type == FilmNotification.TYPE_RELEASE_THEATRICAL) {
                 "🎬 Сьогодні світова прем'єра: ${film.titleUk}"
             } else {
@@ -299,8 +310,12 @@ class ReleaseCheckWorker(
                 )
                 localNotifDao.insertIfAbsent(entity)
                 NotificationHelper.showRecommendationIfNew(context, entity.toFilmNotification())
+                prefsRepo.addNotifiedReleaseKey(id)
+                notifiedReleaseKeys.add(id)
             } else if (!existing.isRead) {
                 NotificationHelper.showRecommendationIfNew(context, existing.toFilmNotification())
+                prefsRepo.addNotifiedReleaseKey(id)
+                notifiedReleaseKeys.add(id)
             }
         }
 
