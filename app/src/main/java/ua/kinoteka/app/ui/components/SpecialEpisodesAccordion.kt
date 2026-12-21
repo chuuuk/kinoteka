@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
@@ -50,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +59,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.invisibleToUser
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ua.kinoteka.app.data.model.SpecialEpisodeCategory
 
@@ -64,6 +68,7 @@ import ua.kinoteka.app.data.model.SpecialEpisodeCategory
  * Plain spoiler/accordion component for «Спеціальні епізоди» on series details screen.
  * Matches the clean design of «Схожі» (title, subtitle count/progress, expand chevron — no poster stack or shadow).
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun SpecialEpisodesAccordion(
     title: String = "Спеціальні епізоди",
@@ -286,6 +291,7 @@ fun SpecialEpisodesAccordion(
                                         val isAdding = addingItemIds.contains(item.id)
                                         val isAdded = addedItemIds.contains(item.id)
                                         val itemShape = RoundedCornerShape(10.dp)
+                                        var expandedEpisode by rememberSaveable(item.id) { mutableStateOf(false) }
 
                                         Row(
                                             modifier = Modifier
@@ -295,7 +301,9 @@ fun SpecialEpisodesAccordion(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Column(
-                                                modifier = Modifier.weight(1f),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clickable { expandedEpisode = !expandedEpisode },
                                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                                             ) {
                                                 Text(
@@ -325,13 +333,35 @@ fun SpecialEpisodesAccordion(
                                                     color = MaterialTheme.colorScheme.primary
                                                 )
                                                 if (item.overview.isNotBlank()) {
-                                                    Text(
-                                                        text = item.overview,
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        maxLines = 2,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
+                                                    Box {
+                                                        Text(
+                                                            text = item.overview,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = if (expandedEpisode) Modifier.semantics { invisibleToUser() } else Modifier
+                                                        )
+                                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                                            AnimatedVisibility(
+                                                                visible = expandedEpisode,
+                                                                enter = expandVertically(
+                                                                    animationSpec = tween(240, easing = FastOutSlowInEasing)
+                                                                ) + fadeIn(animationSpec = tween(240)),
+                                                                exit = shrinkVertically(
+                                                                    animationSpec = tween(240, easing = FastOutSlowInEasing)
+                                                                ) + fadeOut(animationSpec = tween(240))
+                                                            ) {
+                                                                Text(
+                                                                    text = item.overview,
+                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    maxLines = Int.MAX_VALUE,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
 
