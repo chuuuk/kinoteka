@@ -656,7 +656,8 @@ class FirebaseManager(private val context: Context) {
             themedEpisodesJson = themedEpisodesJson,
             seasonNumber = doc.getLong("seasonNumber")?.toInt() ?: 0,
             episodeNumber = doc.getLong("episodeNumber")?.toInt() ?: 0,
-            inWatchlist = doc.getBoolean("inWatchlist") ?: true
+            inWatchlist = doc.getBoolean("inWatchlist") ?: true,
+            tasteRating = doc.getLong("tasteRating")?.toInt()
         )
     }.getOrNull()
 
@@ -695,7 +696,8 @@ class FirebaseManager(private val context: Context) {
             "theatricalReleaseDate" to film.theatricalReleaseDate,
             "digitalReleaseDate" to film.digitalReleaseDate,
             "seasonNumber" to film.seasonNumber,
-            "episodeNumber" to film.episodeNumber
+            "episodeNumber" to film.episodeNumber,
+            "tasteRating" to film.tasteRating
         )
         // Non-destructive merge: never overwrite existing Firestore vibeTags or themedEpisodes with empty lists
         if (film.vibeTags.isNotEmpty()) {

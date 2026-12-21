@@ -83,8 +83,12 @@ import ua.kinoteka.app.BuildConfig
 import ua.kinoteka.app.data.local.FilmEntity
 import ua.kinoteka.app.data.model.AiProviderSettings
 import ua.kinoteka.app.data.model.AiProviderType
+import ua.kinoteka.app.data.model.TasteDiagnosticsSnapshot
 import ua.kinoteka.app.data.remote.SharedSyncStats
 import ua.kinoteka.app.data.remote.StreamingSearchResult
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import ua.kinoteka.app.ui.components.KinotekaSnackbarHost
 import ua.kinoteka.app.util.AppLogger
 import ua.kinoteka.app.util.LogLevel
@@ -97,6 +101,7 @@ fun EngineeringScreen(
     libraryFilms: List<FilmEntity> = emptyList(),
     sharedSyncStats: SharedSyncStats = SharedSyncStats(),
     connectedAiProviders: List<AiProviderSettings> = emptyList(),
+    tasteDiagnostics: TasteDiagnosticsSnapshot = TasteDiagnosticsSnapshot(),
     onBack: () -> Unit,
     onTestAiProvider: suspend (AiProviderSettings) -> Result<String>,
     onSearchStreaming: suspend (titleUk: String, originalTitle: String?, year: Int?) -> List<StreamingSearchResult>,
@@ -112,6 +117,64 @@ fun EngineeringScreen(
     var changelogExpanded by remember { mutableStateOf(false) }
     var diagnosticsExpanded by remember { mutableStateOf(false) }
     var logsExpanded by remember { mutableStateOf(false) }
+    var showTasteLogDialog by remember { mutableStateOf(false) }
+
+    val likedFilms = remember(libraryFilms) { libraryFilms.filter { it.isWatched && it.tasteRating == 1 } }
+    val dislikedFilms = remember(libraryFilms) { libraryFilms.filter { it.isWatched && it.tasteRating == -1 } }
+    val neutralFilms = remember(libraryFilms) { libraryFilms.filter { it.isWatched && it.tasteRating == 0 } }
+    val watchedUnratedFilms = remember(libraryFilms) { libraryFilms.filter { it.isWatched && it.tasteRating == null } }
+    val favoriteFilms = remember(libraryFilms) { libraryFilms.filter { it.isFavorite } }
+    val positiveSignalFilms = remember(libraryFilms) { libraryFilms.filter { (it.isWatched && it.tasteRating == 1) || it.isFavorite } }
+
+    val dateFormat = remember { SimpleDateFormat("HH:mm:ss dd.MM.yyyy", Locale.US) }
+    val fullTasteLogText = remember(libraryFilms, tasteDiagnostics) {
+        buildString {
+            appendLine("=== ДІАГНОСТИКА СМАКІВ ТА РЕКОМЕНДАЦІЙ ===")
+            appendLine("[Підсумок сигналів]")
+            appendLine("• Подобається (👍🏻): ${likedFilms.size}")
+            appendLine("• Не сподобалось (👎🏻): ${dislikedFilms.size}")
+            appendLine("• Під настрій (😐): ${neutralFilms.size}")
+            appendLine("• Переглянуто без оцінки: ${watchedUnratedFilms.size}")
+            appendLine("• Бажане (🔥): ${favoriteFilms.size}")
+            appendLine()
+            appendLine("[Позитивні сигнали (👍🏻 / 🔥)]")
+            if (positiveSignalFilms.isEmpty()) {
+                appendLine("(немає)")
+            } else {
+                positiveSignalFilms.forEach { f ->
+                    val tag = if (f.tasteRating == 1 && f.isFavorite) "👍🏻 + 🔥" else if (f.tasteRating == 1) "👍🏻" else "🔥"
+                    appendLine("• ${f.titleUk} (${f.year ?: "—"}) [$tag]")
+                }
+            }
+            appendLine()
+            appendLine("[Негативні обмеження (👎🏻)]")
+            if (dislikedFilms.isEmpty()) {
+                appendLine("(немає)")
+            } else {
+                dislikedFilms.forEach { f ->
+                    appendLine("• ${f.titleUk} (${f.year ?: "—"}) [👎🏻]")
+                }
+            }
+            appendLine()
+            appendLine("[Останній Gemini контекст / промпт рекомендацій]")
+            if (tasteDiagnostics.lastRecommendationPrompt != null) {
+                val ts = tasteDiagnostics.lastRecommendationTimestamp?.let { dateFormat.format(Date(it)) } ?: ""
+                appendLine("Час: $ts")
+                appendLine(tasteDiagnostics.lastRecommendationPrompt)
+            } else {
+                appendLine("(ще не запускалося)")
+            }
+            appendLine()
+            appendLine("[Останній вердикт «Чи підійде мені?»]")
+            if (tasteDiagnostics.lastTasteVerdictText != null) {
+                val ts = tasteDiagnostics.lastTasteVerdictTimestamp?.let { dateFormat.format(Date(it)) } ?: ""
+                appendLine("Час: $ts")
+                appendLine(tasteDiagnostics.lastTasteVerdictText)
+            } else {
+                appendLine("(ще не запускалося)")
+            }
+        }
+    }
 
     // Dynamic per-provider AI test states
     val testingProviders = remember { mutableStateMapOf<AiProviderType, Boolean>() }
@@ -195,7 +258,11 @@ fun EngineeringScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "v1.5.3\n" +
+                    text = "v1.5.4\n" +
+                        "• Система оцінки смаків (👍🏻 / 👎🏻) на картці фільму з інтеграцією в Room, Firestore та кеш «Чи підійде мені?».\n" +
+                        "• Врахування позитивних, негативних і нейтральних сигналів у промптах Gemini для рекомендацій та оцінки смаку.\n" +
+                        "• Картка «Лог рекомендацій і смаків» в Інженерному меню (лічильники 👍🏻 / 👎🏻 / переглянуто без оцінки / 🔥, модальний перегляд, копіювання логу в буфер обміну).\n\n" +
+                        "v1.5.3\n" +
                         "• Виправлено повторне спрацювання сповіщень про релізи після очищення або видалення сповіщень (додано постійне збереження ключів доставлених релізів у DataStore).\n\n" +
                         "v1.5.2\n" +
                         "• Виправлено відображення шапки на головному екрані: відновлено постійний тонований фон і нижню межу без миготіння при скролі.\n\n" +
@@ -919,6 +986,97 @@ fun EngineeringScreen(
                         )
                     }
                 }
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+
+                Text(
+                    text = "Лог рекомендацій і смаків",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Аналіз сигналів смакового профілю та останніх запитів рекомендацій у пам'яті:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("👍🏻 Подобається", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${likedFilms.size}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("👎🏻 Не сподо.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${dislikedFilms.size}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("👁️ Без оцінки", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${watchedUnratedFilms.size}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("🔥 Бажане", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${favoriteFilms.size}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { showTasteLogDialog = true },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.TravelExplore, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Показати лог")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(fullTasteLogText))
+                            scope.launch {
+                                snackbarHostState.showSnackbar("Повний лог рекомендацій і смаків скопійовано")
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Копіювати")
+                    }
+                }
             }
 
             // 3. Логи (collapsed by default)
@@ -1101,6 +1259,45 @@ fun EngineeringScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showTestNotificationsDialog = false }) {
+                    Text("Закрити")
+                }
+            }
+        )
+    }
+
+    if (showTasteLogDialog) {
+        AlertDialog(
+            onDismissRequest = { showTasteLogDialog = false },
+            title = { Text("Лог рекомендацій і смаків") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = fullTasteLogText,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    clipboard.setText(AnnotatedString(fullTasteLogText))
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Лог скопійовано в буфер обміну")
+                    }
+                }) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Копіювати")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTasteLogDialog = false }) {
                     Text("Закрити")
                 }
             }

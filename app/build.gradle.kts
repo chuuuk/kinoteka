@@ -32,6 +32,12 @@ fun localProp(key: String, default: String = ""): String =
 fun signingProp(key: String): String =
     (signingProps.getProperty(key) ?: System.getenv(key) ?: "").trim()
 
+val isReleaseBuildRequested = gradle.startParameter.taskNames.any { taskName ->
+    val normalized = taskName.substringAfterLast(':')
+    normalized.contains("Release", ignoreCase = true) ||
+        normalized == "build" || normalized == "assemble" || normalized == "bundle"
+}
+
 android {
     namespace = "ua.kinoteka.app"
     compileSdk = 35
@@ -40,8 +46,8 @@ android {
         applicationId = "ua.kinoteka.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 69
-        versionName = "1.5.3"
+        versionCode = 71
+        versionName = "1.5.4"
 
         buildConfigField("String", "DEFAULT_TMDB_API_KEY", "\"${localProp("TMDB_API_KEY")}\"")
         buildConfigField("String", "DEFAULT_OMDB_API_KEY", "\"${localProp("OMDB_API_KEY")}\"")
@@ -52,23 +58,21 @@ android {
 
     val releaseKeystorePath = signingProp("KEYSTORE_FILE").ifBlank { "kinoteka-release.jks" }
     val releaseKeystoreFile = rootProject.file(releaseKeystorePath).takeIf { it.exists() }
-        ?: file(releaseKeystorePath).takeIf { it.exists() }
-    val releaseStorePassword = signingProp("KEYSTORE_PASSWORD")
+        ?: file(releaseKeystorePath)
+    val releaseStorePassword = signingProp("KEYSTORE_PASSWORD").ifBlank { signingProp("STORE_PASSWORD") }
     val releaseKeyAlias = signingProp("KEY_ALIAS")
     val releaseKeyPassword = signingProp("KEY_PASSWORD")
-    val hasReleaseSigning = releaseKeystoreFile != null &&
-        releaseStorePassword.isNotBlank() &&
-        releaseKeyAlias.isNotBlank() &&
-        releaseKeyPassword.isNotBlank()
+
+    if (isReleaseBuildRequested && (!releaseKeystoreFile.exists() || releaseStorePassword.isBlank() || releaseKeyAlias.isBlank() || releaseKeyPassword.isBlank())) {
+        throw GradleException("Release signing configuration is incomplete or keystore file '${releaseKeystoreFile.absolutePath}' does not exist! Build failed strictly to prevent debug signing fallback.")
+    }
 
     signingConfigs {
-        if (hasReleaseSigning) {
-            create("release") {
-                storeFile = releaseKeystoreFile
-                storePassword = releaseStorePassword
-                keyAlias = releaseKeyAlias
-                keyPassword = releaseKeyPassword
-            }
+        create("release") {
+            storeFile = releaseKeystoreFile
+            storePassword = releaseStorePassword
+            keyAlias = releaseKeyAlias
+            keyPassword = releaseKeyPassword
         }
     }
 
@@ -77,11 +81,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             isDebuggable = false
-            if (hasReleaseSigning) {
-                signingConfig = signingConfigs.getByName("release")
-            } else {
-                signingConfig = signingConfigs.getByName("debug")
-            }
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

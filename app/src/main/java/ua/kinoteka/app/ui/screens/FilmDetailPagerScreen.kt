@@ -6,8 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -64,6 +66,11 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.ThumbDown
+import androidx.compose.material.icons.rounded.SentimentNeutral
+import androidx.compose.material.icons.rounded.ThumbDownOffAlt
+import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.rounded.ThumbUpOffAlt
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.Tv
@@ -79,6 +86,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -477,6 +485,7 @@ fun FilmDetailPagerScreen(
                         }
                     }
                 },
+                onSetTasteRating = { rating -> viewModel.setFilmTasteRating(film.id, rating) },
                 onToggleFavorite = { viewModel.toggleFavorite(film.id) },
                 onToggleRewatch = { viewModel.toggleRewatch(film) },
                 onSaveCustomLists = { newLists -> viewModel.updateFilmLists(film, newLists) },
@@ -674,6 +683,7 @@ private fun FilmDetailPage(
     addingPartIds: Set<String>,
     onSaveToLibrary: (List<String>) -> Unit,
     onToggleWatched: () -> Unit,
+    onSetTasteRating: (Int?) -> Unit = {},
     onToggleFavorite: () -> Unit,
     onToggleRewatch: () -> Unit,
     onSaveCustomLists: (List<String>) -> Unit,
@@ -1043,6 +1053,22 @@ private fun FilmDetailPage(
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        film.collectionName?.takeIf { it.isNotBlank() }?.let { colName ->
+                            Text(
+                                text = "У добірці · $colName",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Clip,
+                                modifier = Modifier.basicMarquee(
+                                    iterations = Int.MAX_VALUE,
+                                    repeatDelayMillis = 3000,
+                                    initialDelayMillis = 2000,
+                                    velocity = 30.dp
+                                )
                             )
                         }
                     }
@@ -1541,13 +1567,204 @@ private fun FilmDetailPage(
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = if (film.isRewatch) {
-                        "У вкладці «Переглянути ще раз»"
+                        "Додано до списку переглянути ще раз"
                     } else {
-                        "Переглянути ще раз"
+                        "Переглянути ще раз?"
                     },
                     color = if (film.isRewatch) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurface
                 )
+            }
+        }
+
+        // 3.4. Taste Rating Card («Твоя оцінка»: 👍 / 😐 / 👎)
+        var showTasteSelector by remember(film.id, film.tasteRating) { mutableStateOf(false) }
+
+        AnimatedVisibility(
+            visible = film.isWatched,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp)
+                    .animateContentSize(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                AnimatedContent(
+                    targetState = film.tasteRating != null && !showTasteSelector,
+                    transitionSpec = {
+                        fadeIn(animationSpec = tween(220)) togetherWith fadeOut(animationSpec = tween(220))
+                    },
+                    label = "TasteRatingTransition"
+                ) { isCompact ->
+                    if (isCompact) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                when (film.tasteRating) {
+                                    1 -> {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ThumbUp,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Text(
+                                            text = "Сподобалось",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    0 -> {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SentimentNeutral,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Text(
+                                            text = "Під настрій",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    -1 -> {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ThumbDown,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Text(
+                                            text = "Не сподобалось",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    else -> {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ThumbUpOffAlt,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Text(
+                                            text = "Не оцінено",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                            TextButton(
+                                onClick = { showTasteSelector = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("Змінити")
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Твоя оцінка",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Підказує, що радити далі",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val likeActive = film.tasteRating == 1
+                                val neutralActive = film.tasteRating == 0
+                                val dislikeActive = film.tasteRating == -1
+
+                                Icon(
+                                    imageVector = if (likeActive) Icons.Rounded.ThumbUp else Icons.Rounded.ThumbUpOffAlt,
+                                    contentDescription = "Сподобалось",
+                                    tint = if (likeActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            if (likeActive) {
+                                                onSetTasteRating(null)
+                                            } else {
+                                                onSetTasteRating(1)
+                                            }
+                                            showTasteSelector = false
+                                        }
+                                )
+
+                                Icon(
+                                    imageVector = Icons.Rounded.SentimentNeutral,
+                                    contentDescription = "Під настрій",
+                                    tint = if (neutralActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            if (neutralActive) {
+                                                onSetTasteRating(null)
+                                            } else {
+                                                onSetTasteRating(0)
+                                            }
+                                            showTasteSelector = false
+                                        }
+                                )
+
+                                Icon(
+                                    imageVector = if (dislikeActive) Icons.Rounded.ThumbDown else Icons.Rounded.ThumbDownOffAlt,
+                                    contentDescription = "Не сподобалось",
+                                    tint = if (dislikeActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            if (dislikeActive) {
+                                                onSetTasteRating(null)
+                                            } else {
+                                                onSetTasteRating(-1)
+                                            }
+                                            showTasteSelector = false
+                                        }
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 

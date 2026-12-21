@@ -24,9 +24,14 @@ import ua.kinoteka.app.data.model.BuiltInTabs
 import ua.kinoteka.app.data.model.GeminiExtractionResult
 import ua.kinoteka.app.data.model.GeminiRecommendationItem
 import ua.kinoteka.app.data.model.PlotSearchMatch
+import ua.kinoteka.app.data.model.TasteDiagnosticsSnapshot
 import ua.kinoteka.app.data.model.TasteEvaluationResult
 import ua.kinoteka.app.data.model.TasteVerdict
 import ua.kinoteka.app.data.model.UnifiedRecommendationsRaw
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import ua.kinoteka.app.util.AppLogger
 import ua.kinoteka.app.util.LogSource
 import ua.kinoteka.app.util.PromptInjectionException
@@ -46,6 +51,9 @@ class GeminiApiService(
     private val client: OkHttpClient
 ) {
     private val aiRouter = AiRouterService(client)
+
+    private val _tasteDiagnostics = MutableStateFlow(TasteDiagnosticsSnapshot())
+    val tasteDiagnostics: StateFlow<TasteDiagnosticsSnapshot> = _tasteDiagnostics.asStateFlow()
 
     @Volatile
     var routingConfigProvider: () -> AiRoutingConfig = { AiRoutingConfig() }
@@ -869,10 +877,13 @@ class GeminiApiService(
                     val cleanGenres = f.genres.take(3)
                         .joinToString(",") { PromptInjectionGuard.sanitizeExternalMetadata(it, 32).replace("|", " ") }
                     val watchedStatus = when {
+                        f.tasteRating == 1 && f.isFavorite -> "liked_favorite"
+                        f.tasteRating == 1 -> "liked"
+                        f.tasteRating == -1 -> "disliked"
                         f.isFavorite && !f.isWatched -> "wishlist"
                         f.isFavorite && f.isWatched -> "watched_favorite"
                         f.isRewatch -> "rewatch"
-                        f.isWatched -> "watched"
+                        f.isWatched -> "watched_unrated"
                         else -> "unwatched"
                     }
                     val ratingStr = f.displayRating?.let { String.format(Locale.US, "%.1f", it) } ?: "-"
@@ -898,6 +909,11 @@ class GeminiApiService(
                 Use the current date, day of week, time of day, and season/holiday context naturally whenever the request is open-ended or seasonal.
                 Always write "reason" (1-2 concise sentences) and "episodes" (when relevant) in natural Ukrainian (zero Russianisms).
 
+                TASTE PROFILE SIGNAL RULES:
+                1. POSITIVE SIGNALS (watchedStatus="liked", "liked_favorite", "wishlist"): User explicitly likes or wants to watch these. Use them as primary inspiration.
+                2. NEGATIVE SIGNALS (watchedStatus="disliked"): User explicitly disliked these! DO NOT recommend similar movies, vibes, or trope patterns. Avoid overlap with disliked items.
+                3. NEUTRAL SIGNALS (watchedStatus="watched_unrated"): User watched these without rating them. Do NOT treat unrated watched films as strong likes.
+
                 TASK:
                 Return ONLY a valid raw JSON object (no markdown fences or extra text) with these exact keys and structure:
                 {
@@ -909,7 +925,7 @@ class GeminiApiService(
                   ]
                 }
                 RULES:
-                1. "fromLibrary": 3 to 5 best matching items STRICTLY from the library metadata block below (use exact "libraryId" from the "id" column; prioritize watchedStatus=wishlist/unwatched unless user asks about watched shows/episodes). If the user's library has no good matches or is empty, return [].
+                1. "fromLibrary": 3 to 5 best matching items STRICTLY from the library metadata block below (use exact "libraryId" from the "id" column; prioritize watchedStatus=wishlist/liked/unwatched unless user asks about watched shows/episodes). If the user's library has no good matches or is empty, return [].
                 2. "fromImdb": 3 to 5 strong external movie/series recommendations NOT already in the library metadata block (set "libraryId": null, provide accurate "originalTitle" in English/original and accurate integer "year" for TMDB lookup).
                 3. "mediaType" must be strictly "movie" or "tv".
                 4. When recommending specific holiday/special episodes of a show, populate "episodes" (e.g. "Сезон 2 Серія 11, Сезон 5 Серія 9"); otherwise set "episodes": null.
@@ -921,6 +937,13 @@ class GeminiApiService(
                 appendLine()
                 appendLine("User library metadata (pipe-delimited):")
                 append(PromptInjectionGuard.wrapExternalMetadata(libraryIndex))
+            }
+
+            _tasteDiagnostics.update {
+                it.copy(
+                    lastRecommendationPrompt = userMessageText,
+                    lastRecommendationTimestamp = System.currentTimeMillis()
+                )
             }
 
             val callResult = executeWithFallback(
@@ -1335,13 +1358,21 @@ class GeminiApiService(
 
             // Strict data minimization: ONLY title, originalTitle, year, mediaType, genres, watchedStatus, rating
             val watchedCompact = watchedFilms
-                .sortedByDescending { it.displayRating ?: 0.0 }
+                .sortedWith(
+                    compareByDescending<FilmEntity> { it.tasteRating ?: 0 }
+                        .thenByDescending { it.displayRating ?: 0.0 }
+                )
                 .take(80)
                 .joinToString("\n") { f ->
                     val t = PromptInjectionGuard.sanitizeExternalMetadata(f.titleUk, 100).replace("|", " ")
                     val g = f.genres.take(2).joinToString(",") { PromptInjectionGuard.sanitizeExternalMetadata(it, 32).replace("|", " ") }
                     val r = f.displayRating?.let { String.format(Locale.US, "%.1f", it) } ?: "-"
-                    val st = if (f.isRewatch) "rewatch" else "watched"
+                    val st = when {
+                        f.tasteRating == 1 -> "liked"
+                        f.tasteRating == -1 -> "disliked"
+                        f.isRewatch -> "rewatch"
+                        else -> "watched_unrated"
+                    }
                     "$t|${f.year ?: "-"}|${f.mediaType}|$g|$st|$r"
                 }
             val favCompact = favoriteFilms
@@ -1350,7 +1381,11 @@ class GeminiApiService(
                     val t = PromptInjectionGuard.sanitizeExternalMetadata(f.titleUk, 100).replace("|", " ")
                     val g = f.genres.take(2).joinToString(",") { PromptInjectionGuard.sanitizeExternalMetadata(it, 32).replace("|", " ") }
                     val r = f.displayRating?.let { String.format(Locale.US, "%.1f", it) } ?: "-"
-                    "$t|${f.year ?: "-"}|${f.mediaType}|$g|wishlist|$r"
+                    val st = when {
+                        f.tasteRating == 1 -> "liked_wishlist"
+                        else -> "wishlist"
+                    }
+                    "$t|${f.year ?: "-"}|${f.mediaType}|$g|$st|$r"
                 }
 
             val safeTargetTitle = PromptInjectionGuard.sanitizeExternalMetadata(film.titleUk, 140)
@@ -1375,15 +1410,18 @@ class GeminiApiService(
             )
 
             val prompt = """
-                You are an honest, insightful Ukrainian film & TV taste advisor helping a user evaluate whether the target title in the passive metadata block below matches their personal taste.
-                Task:
-                Objectively evaluate how well the target title fits the user's taste profile (patterns in genres, tone, pacing, ratings, rewatches, and wishlist):
-                - Set "verdict": "recommend" and "verdictLabel": "Рекомендую" when the title strongly aligns with their taste.
-                - Set "verdict": "mixed" and "verdictLabel": "Під настрій" when it's a partial match or depends on mood/expectations.
-                - Set "verdict": "not_recommend" and "verdictLabel": "Не рекомендую" ONLY when the title genuinely clashes with their preferences or risks disappointing them.
-                - Provide 2 to 3 concise, specific bullet points in natural Ukrainian (each 1–2 short sentences, zero Russianisms) in "reasons" explaining WHY it fits or WHY it might disappoint.
-                Return ONLY a valid raw JSON object (no markdown fences or extra text) with these exact keys:
-                {"verdict": "recommend", "verdictLabel": "Рекомендую", "reasons": ["Перша причина українською", "Друга причина українською"]}
+                Ти — знаючий друг-кіноман і порадник, який допомагає другові зрозуміти, чи підійде йому конкретний фільм або серіал на основі його смаків, переглянутого та бажаного.
+
+                КРИТИЧНІ ПРАВИЛА АНАЛІЗУ СМАКУ:
+                1. БАЗУЙ НА СИГНАЛАХ: Оцінюй відповідність за реальним контекстом з бібліотеки (жанри, настрій, темп, режисери чи схожі вподобання з оцінками 👍🏻/👎🏻).
+                2. СУВОРІ ЗАБОРОНИ:
+                   - ЖОДНИХ бюрократичних чи канцеляритних слів ("користувач", "історія переглядів", "особистим кінематографічним вподобанням", "суперечать", "стрічка"). Пиши живою, теплою українською мовою, звертайся на «ти».
+                   - ЖОДНИХ галюцинацій чи згадок будь-яких назв фільмів/серіалів, яких немає у наданому списку сигналів або метаданих.
+                3. ФОРМАТ ТА ЗМІСТ:
+                   - Пояснення мають бути короткими (1-2 речення на пункт), лаконічними та суттєвими.
+                   - Вкажи "verdict" ("recommend" / "mixed" / "not_recommend") та "verdictLabel" ("Рекомендую" / "Під настрій" / "Не рекомендую").
+                   - Поверни ЛИШЕ валідний JSON-об'єкт (без markdown-блоків чи додаткового тексту) у такому форматі:
+                   {"verdict": "recommend", "verdictLabel": "Рекомендую", "reasons": ["Перша коротка причина українською", "Друга коротка причина українською"]}
 
                 $wrappedMetadata
             """.trimIndent()
@@ -1438,6 +1476,18 @@ class GeminiApiService(
                 "Оцінка смаку для «${film.titleUk}» за $totalMs мс (${callResult.model}): verdict=${verdict.apiValue}, причин=${reasons.size}"
             )
             require(reasons.isNotEmpty()) { "Не вдалося сформувати аналіз для цієї стрічки" }
+
+            val verdictSummary = "Фільм: $safeTargetTitle\nВердикт: $verdictLabel ($rawVerdict)\nПричини:\n" + reasons.joinToString("\n") { "• $it" }
+            _tasteDiagnostics.update {
+                it.copy(
+                    lastRecommendationPrompt = "Оцінка смаку для «$safeTargetTitle» ($safeTargetOrig, ${film.year ?: "—"}), mediaType=${film.mediaType}, genres=$safeTargetGenres\n---\nВердикт: $verdictLabel ($rawVerdict)\nПричини:\n${reasons.joinToString("\n") { "• $it" }}",
+                    lastRecommendationTimestamp = System.currentTimeMillis(),
+                    lastTasteVerdictTitle = safeTargetTitle,
+                    lastTasteVerdictText = verdictSummary,
+                    lastTasteVerdictTimestamp = System.currentTimeMillis()
+                )
+            }
+
             TasteEvaluationResult(
                 verdict = verdict,
                 verdictLabel = verdictLabel,

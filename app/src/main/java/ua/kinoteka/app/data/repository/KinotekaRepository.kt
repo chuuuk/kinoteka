@@ -45,6 +45,7 @@ import ua.kinoteka.app.data.model.ResolvedPlotMatch
 import ua.kinoteka.app.data.model.SearchQueryParser
 import ua.kinoteka.app.data.model.SimilarFilmItem
 import ua.kinoteka.app.data.model.SpecialEpisodeItem
+import ua.kinoteka.app.data.model.TasteDiagnosticsSnapshot
 import ua.kinoteka.app.data.model.TasteEvaluationResult
 import ua.kinoteka.app.data.model.TmdbCollectionDetails
 import ua.kinoteka.app.data.model.TmdbCollectionSearchResult
@@ -110,6 +111,9 @@ class KinotekaRepository(
     private val collectionDetailsCache = ConcurrentHashMap<Int, TmdbCollectionDetails>()
     private val vibeTagsInFlight = ConcurrentHashMap<String, Boolean>()
     private val tasteEvalCache = ConcurrentHashMap<String, TasteEvaluationResult>()
+    private val cloudWriteDebounceMs = 2000L
+    private val pendingCloudFilms = ConcurrentHashMap<String, Pair<FilmEntity, List<String>>>()
+    private val cloudFlushJobs = ConcurrentHashMap<String, kotlinx.coroutines.Job>()
     private var collectionBackfillStarted = false
     @Volatile
     private var lastLocalTabOrderSaveAtMs: Long = 0L
@@ -143,6 +147,7 @@ class KinotekaRepository(
     val peerFilmsSnapshot: StateFlow<Map<String, List<PeerFilmRecord>>> = firebaseManager.peerFilmsSnapshot
     private val _sharedListFilmIds = MutableStateFlow<Set<String>>(emptySet())
     val sharedListFilmIds: StateFlow<Set<String>> = _sharedListFilmIds.asStateFlow()
+    val tasteDiagnostics: StateFlow<TasteDiagnosticsSnapshot> = geminiApi.tasteDiagnostics
 
     private val isCurrentUserAdminNow: Boolean
         get() {
@@ -1624,10 +1629,29 @@ class KinotekaRepository(
         return result.toList()
     }
 
-    private suspend fun syncFilmToCloudDestinations(
+    private fun syncFilmToCloudDestinations(
         film: FilmEntity,
         previousLists: List<String> = emptyList()
     ) {
+        // Trailing debounce per film: remember the latest state and flush it 2s after the
+        // last write so rapid bursts never drop the final state.
+        pendingCloudFilms[film.id] = film to previousLists
+        cloudFlushJobs[film.id]?.cancel()
+        val job = repoScope.launch {
+            delay(cloudWriteDebounceMs)
+            val entry = pendingCloudFilms.remove(film.id)
+            if (cloudFlushJobs[film.id] === coroutineContext[kotlinx.coroutines.Job]) {
+                cloudFlushJobs.remove(film.id)
+            }
+            if (entry != null) {
+                val (latest, latestPrevious) = entry
+                runCatching { pushCloudFilm(latest, latestPrevious) }
+            }
+        }
+        cloudFlushJobs[film.id] = job
+    }
+
+    private suspend fun pushCloudFilm(film: FilmEntity, previousLists: List<String>) {
         val sharedDocIdByName = sharedDocIdByNameMap()
 
         if (film.isPersonal) {
@@ -1793,6 +1817,28 @@ class KinotekaRepository(
     suspend fun toggleFavorite(film: FilmEntity): FilmEntity {
         val updated = film.copy(
             isFavorite = !film.isFavorite,
+            updatedAt = System.currentTimeMillis()
+        )
+        if (updated.isPersonal) {
+            syncMergeMutex.withLock {
+                personalFilmsCache = personalFilmsCache + (updated.id to updated)
+            }
+        }
+        filmDao.upsert(updated)
+        syncFilmToCloudDestinations(updated)
+        return updated
+    }
+
+    suspend fun setFilmTasteRating(filmId: String, rating: Int?): FilmEntity? {
+        tasteEvalCache.remove(filmId)
+        val film = filmDao.getById(filmId) ?: return null
+        return setFilmTasteRating(film, rating)
+    }
+
+    suspend fun setFilmTasteRating(film: FilmEntity, rating: Int?): FilmEntity {
+        tasteEvalCache.remove(film.id)
+        val updated = film.copy(
+            tasteRating = rating,
             updatedAt = System.currentTimeMillis()
         )
         if (updated.isPersonal) {
@@ -2624,7 +2670,8 @@ class KinotekaRepository(
             )
         }
         if (vibeTagsInFlight.putIfAbsent(film.id, true) != null) {
-            return@runOnAppScope Result.success(film.vibeTags)
+            val latest = filmDao.getById(film.id) ?: return@runOnAppScope Result.success(emptyList())
+            return@runOnAppScope Result.success(latest.vibeTags)
         }
         try {
             val latest = filmDao.getById(film.id) ?: return@runOnAppScope Result.success(emptyList())

@@ -44,7 +44,8 @@ data class FilmEntity(
     val themedEpisodesJson: String = "[]",
     val seasonNumber: Int = 0,
     val episodeNumber: Int = 0,
-    val inWatchlist: Boolean = true
+    val inWatchlist: Boolean = true,
+    val tasteRating: Int? = null
 ) {
     val mediaCategory: MediaCategory
         get() = MediaCategory.resolve(mediaType, genreIds)

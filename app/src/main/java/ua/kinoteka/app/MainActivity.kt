@@ -646,6 +646,7 @@ private fun KinotekaNavHost(
                 val libraryFilms by viewModel.allFilms.collectAsState()
                 val sharedSyncStats by viewModel.sharedSyncStats.collectAsState()
                 val savedPrefs by viewModel.savedPreferences.collectAsState()
+                val tasteDiagnostics by viewModel.tasteDiagnostics.collectAsState()
                 val connectedAiProviders = remember(savedPrefs) {
                     savedPrefs.aiRoutingConfig.connectedProvidersForTesting(
                         defaultGeminiKey = savedPrefs.geminiApiKeyOverride.ifBlank { BuildConfig.DEFAULT_GEMINI_API_KEY }
@@ -655,6 +656,7 @@ private fun KinotekaNavHost(
                     libraryFilms = libraryFilms,
                     sharedSyncStats = sharedSyncStats,
                     connectedAiProviders = connectedAiProviders,
+                    tasteDiagnostics = tasteDiagnostics,
                     onBack = { navController.popBackStack() },
                     onTestAiProvider = { settings -> viewModel.testAiProvider(settings) },
                     onSearchStreaming = { titleUk, originalTitle, year ->

@@ -633,6 +633,9 @@ fun MainLibraryScreen(
                         }
                     } else if (dy > 0f) {
                         filterScrollCollapsePx = (filterScrollCollapsePx - dy).coerceAtLeast(0f)
+                        if (!latestFilterExpanded && !latestAnyFilterDropdownOpen) {
+                            viewModel.setFilterPanelExpanded(true)
+                        }
                     }
                 } else {
                     filterScrollCollapsePx = 0f
@@ -1274,6 +1277,7 @@ fun MainLibraryScreen(
                                 facets = facets,
                                 onSortSelected = viewModel::selectSortField,
                                 onToggleOnlyFavorites = viewModel::toggleOnlyFavorites,
+                                onToggleOnlyLiked = viewModel::toggleOnlyLiked,
                                 onCategoryToggle = viewModel::toggleCategory,
                                 onGenreSelected = viewModel::setGenreFilter,
                                 onToggleExcludedGenre = viewModel::toggleExcludedGenre,
@@ -3459,7 +3463,7 @@ fun MainLibraryScreen(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             title = { Text("Оновити список «$selectedTabId»?") },
             text = {
-                Text("Усі переглянуті фільми в цьому списку ($watchedInCurrentCustomTab) знову стануть непереглянутими, щоб ви могли переглянути добірку заново.")
+                Text("Усі переглянуті фільми в цьому списку ($watchedInCurrentCustomTab) знову стануть непереглянутими, щоб ти міг переглянути добірку заново.")
             },
             confirmButton = {
                 Button(

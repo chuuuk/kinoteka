@@ -1563,7 +1563,7 @@ fun TasteEvaluationDialog(
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                             Text(
-                                text = "Аналізую ваш смак…",
+                                text = "Аналізую твій смак…",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

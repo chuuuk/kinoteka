@@ -38,6 +38,8 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.rounded.ThumbUpOffAlt
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -74,6 +76,7 @@ fun InlineFilterPanel(
     facets: LibraryFacets,
     onSortSelected: (SortField) -> Unit,
     onToggleOnlyFavorites: () -> Unit,
+    onToggleOnlyLiked: () -> Unit,
     onCategoryToggle: (MediaCategory) -> Unit,
     onGenreSelected: (String?) -> Unit,
     onToggleExcludedGenre: (String) -> Unit,
@@ -206,6 +209,13 @@ fun InlineFilterPanel(
                         onClick = {
                             onFilterInteraction()
                             onToggleOnlyFavorites()
+                        }
+                    )
+                    LikedFilterChip(
+                        selected = filterState.onlyLiked,
+                        onClick = {
+                            onFilterInteraction()
+                            onToggleOnlyLiked()
                         }
                     )
                     MediaCategory.entries.forEach { cat ->
@@ -439,6 +449,69 @@ private fun FavoriteFilterChip(
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 color = contentColor
+            )
+        }
+    }
+}
+
+@Composable
+private fun LikedFilterChip(
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(8.dp)
+    val colorSpec = remember { tween<Color>(durationMillis = 200, easing = FastOutSlowInEasing) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.96f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "likedChipScale"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
+        animationSpec = colorSpec,
+        label = "likedChipBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+        else MaterialTheme.colorScheme.outlineVariant,
+        animationSpec = colorSpec,
+        label = "likedChipBorder"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = colorSpec,
+        label = "likedChipContent"
+    )
+
+    Surface(
+        shape = shape,
+        color = bgColor,
+        border = BorderStroke(width = 1.dp, color = borderColor),
+        modifier = Modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (selected) Icons.Rounded.ThumbUp else Icons.Rounded.ThumbUpOffAlt,
+                contentDescription = "Сподобалось",
+                tint = contentColor,
+                modifier = Modifier.size(16.dp)
             )
         }
     }

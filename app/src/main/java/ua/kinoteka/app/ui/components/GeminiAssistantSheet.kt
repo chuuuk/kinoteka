@@ -260,7 +260,7 @@ fun GeminiAssistantBottomSheet(
             } else {
                 // Mode 2: Auto-sort across custom/shared tabs
                 Text(
-                    text = "ШІ проаналізує вашу бібліотеку (${personalFilms.size} стрічок) і запропонує, які фільми та серіали підходять до ваших списків. Перед збереженням ви зможете перевірити й зняти галочки з зайвих пропозицій.",
+                    text = "ШІ проаналізує твою бібліотеку (${personalFilms.size} стрічок) і запропонує, які фільми та серіали підходять до твоїх списків. Перед збереженням ти зможеш перевірити й зняти галочки з зайвих пропозицій.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -273,7 +273,7 @@ fun GeminiAssistantBottomSheet(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "У вас ще немає власних або спільних списків. Натисніть «+» у вкладках, щоб створити хоча б один список.",
+                            text = "У тебе ще немає власних або спільних списків. Натисніть «+» у вкладках, щоб створити хоча б один список.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(12.dp)

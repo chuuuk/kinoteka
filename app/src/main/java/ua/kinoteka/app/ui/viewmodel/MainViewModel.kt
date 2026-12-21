@@ -43,6 +43,7 @@ import ua.kinoteka.app.data.model.SimilarFilmItem
 import ua.kinoteka.app.data.model.SortDirection
 import ua.kinoteka.app.data.model.SortField
 import ua.kinoteka.app.data.model.SpecialEpisodeItem
+import ua.kinoteka.app.data.model.TasteDiagnosticsSnapshot
 import ua.kinoteka.app.data.model.TasteEvaluationResult
 import ua.kinoteka.app.data.model.TmdbCollectionDetails
 import ua.kinoteka.app.data.model.TmdbCollectionSearchResult
@@ -81,6 +82,7 @@ data class FilterState(
     val sortField: SortField = SortField.DATE_ADDED,
     val sortDirection: SortDirection = SortDirection.DESC,
     val onlyFavorites: Boolean = false,
+    val onlyLiked: Boolean = false,
     val selectedCategories: Set<MediaCategory> = emptySet(),
     val selectedGenres: Set<String> = emptySet(),
     val excludedGenres: Set<String> = emptySet(),
@@ -93,6 +95,7 @@ data class FilterState(
 ) {
     val activeFilterCount: Int
         get() = (if (onlyFavorites) 1 else 0) +
+            (if (onlyLiked) 1 else 0) +
             selectedCategories.size +
             selectedGenres.size +
             excludedGenres.size +
@@ -315,6 +318,8 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
 
     val customLists: StateFlow<List<CustomListEntity>> = repository.customLists
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val tasteDiagnostics: StateFlow<TasteDiagnosticsSnapshot> = repository.tasteDiagnostics
 
     /**
      * Explicit `shared_lists` film IDs where the shared list has at least one external member
@@ -991,7 +996,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
             true
         }
 
-        val filtered = if (filter.onlyFavorites) {
+        val filtered1 = if (filter.onlyFavorites) {
             // Keep grouped series/collections intact if at least one movie inside has isFavorite == true
             val favoriteCollectionIds = baseFiltered
                 .groupBy { it.collectionId }
@@ -1004,6 +1009,12 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
             }
         } else {
             baseFiltered
+        }
+
+        val filtered = if (filter.onlyLiked) {
+            filtered1.filter { it.tasteRating == 1 }
+        } else {
+            filtered1
         }
 
         val comparator = when (filter.sortField) {
@@ -1169,6 +1180,10 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         _filterState.update { it.copy(onlyFavorites = !it.onlyFavorites) }
     }
 
+    fun toggleOnlyLiked() {
+        _filterState.update { it.copy(onlyLiked = !it.onlyLiked) }
+    }
+
     fun toggleNotInLibraryMode() {
         _filterState.update { it.copy(notInLibraryMode = !it.notInLibraryMode) }
     }
@@ -1177,6 +1192,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         _filterState.update {
             it.copy(
                 onlyFavorites = false,
+                onlyLiked = false,
                 selectedCategories = emptySet(),
                 selectedGenres = emptySet(),
                 excludedGenres = emptySet(),
@@ -1496,6 +1512,21 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         }
     }
 
+    fun setFilmTasteRating(filmId: String, rating: Int?) {
+        val transient = _transientFilm.value
+        if (transient != null && transient.id == filmId) {
+            _transientFilm.value = transient.copy(tasteRating = rating)
+            return
+        }
+        viewModelScope.launch {
+            repository.setFilmTasteRating(filmId, rating)
+        }
+    }
+
+    fun setFilmTasteRating(film: FilmEntity, rating: Int?) {
+        setFilmTasteRating(film.id, rating)
+    }
+
     fun setFilmsWatchedBatch(films: List<FilmEntity>, watched: Boolean) {
         if (films.isEmpty()) return
         viewModelScope.launch {
@@ -1590,7 +1621,7 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                         )
                     }
                     if (release == null) {
-                        onStatusMessage("У вас встановлена найновіша версія (${BuildConfig.APP_VERSION_NAME})")
+                        onStatusMessage("У тебе встановлена найновіша версія (${BuildConfig.APP_VERSION_NAME})")
                     }
                 },
                 onFailure = { err ->
