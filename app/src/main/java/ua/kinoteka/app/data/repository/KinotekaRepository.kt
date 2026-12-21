@@ -2544,7 +2544,7 @@ class KinotekaRepository(
     }
 
     /**
-     * Unified Gemini AI Recommendations: returns `{ fromLibrary, fromImdb }` using `gemini-2.5-flash`
+     * Unified Gemini AI Recommendations: returns `{ fromLibrary, fromImdb }` using `gemini-3.5-flash-lite`
      * (zero `google_search` grounding -> no HTTP 429 grounding errors), resolves `fromImdb` in parallel
      * via TMDB and excludes items already saved in the user's personal library.
      */

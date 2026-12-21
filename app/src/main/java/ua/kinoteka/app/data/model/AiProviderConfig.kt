@@ -21,7 +21,7 @@ enum class AiProviderType(
         labelUk = "Google Gemini",
         defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta/models",
         defaultModel = "gemini-3.5-flash-lite",
-        defaultFallbackModels = listOf("gemini-3.5-flash", "gemini-2.5-flash-lite"),
+        defaultFallbackModels = listOf("gemini-3.5-flash"),
         supportsVision = true,
         guideUrl = "https://aistudio.google.com/apikey",
         guideInstructionsUk = "Увійдіть у Google AI Studio та натисніть «Create API key».",

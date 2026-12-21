@@ -62,8 +62,7 @@ class GeminiApiService(
         private const val PRIMARY_MODEL = "gemini-3.5-flash-lite"
         private val MODEL_CHAIN = listOf(
             "gemini-3.5-flash-lite",
-            "gemini-3.5-flash",
-            "gemini-2.5-flash-lite"
+            "gemini-3.5-flash"
         )
         private const val BASE_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
         private const val HEADER_API_KEY = "X-goog-api-key"
@@ -831,7 +830,7 @@ class GeminiApiService(
 
     /**
      * Unified Gemini AI Recommendations (no google_search grounding -> zero HTTP 429 grounding quota errors).
-     * Returns structured JSON `{ "fromLibrary": [...], "fromImdb": [...] }` using `gemini-2.5-flash`
+     * Returns structured JSON `{ "fromLibrary": [...], "fromImdb": [...] }` using `gemini-3.5-flash-lite`
      * with compact pipe-delimited library index and live temporal context.
      */
     suspend fun generateUnifiedRecommendations(
