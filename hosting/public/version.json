@@ -1,7 +1,7 @@
 {
-  "versionCode": 69,
-  "versionName": "1.5.3",
-  "apkUrl": "https://github.com/chuuuk/kinoteka/releases/download/v1.5.3/kinoteka-1.5.3.apk",
-  "tvApkUrl": "https://github.com/chuuuk/kinoteka/releases/download/v1.3.3/kinoteka-tv-1.3.3.apk",
-  "changelog": "## 🚀 Випуск v1.5.3\n• Виправлено повторне спрацювання сповіщень про релізи після очищення або видалення сповіщень (додано постійне збереження ключів доставлених релізів у DataStore)."
+  "versionCode": 72,
+  "versionName": "1.5.5",
+  "apkUrl": "https://github.com/chuuuk/kinoteka/releases/download/v1.5.5/kinoteka-1.5.5.apk",
+  "sha256": "6DE2CF2B859B52BAEF7068439AD6CDE4786BFA4EAE93756E9D61F9D5C0F76C50",
+  "changelog": "Покращили UI: плавніша анімація оцінки та кнопки «Ще раз», компактніші теги й прозорий низ під жестами."
 }
