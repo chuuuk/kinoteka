@@ -16,6 +16,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -27,8 +29,11 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -40,6 +45,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -54,6 +61,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.filled.SentimentNeutral
+import androidx.compose.material.icons.filled.ThumbDown
+import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkBorder
@@ -66,11 +76,9 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.ThumbDown
-import androidx.compose.material.icons.rounded.SentimentNeutral
-import androidx.compose.material.icons.rounded.ThumbDownOffAlt
-import androidx.compose.material.icons.rounded.ThumbUp
-import androidx.compose.material.icons.rounded.ThumbUpOffAlt
+import androidx.compose.material.icons.outlined.SentimentNeutral
+import androidx.compose.material.icons.outlined.ThumbDownOffAlt
+import androidx.compose.material.icons.outlined.ThumbUpOffAlt
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.Tv
@@ -117,6 +125,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -248,7 +257,7 @@ fun FilmDetailPagerScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = Color.Transparent,
         topBar = {
             val currentFilm = activeEntries.getOrNull(pagerState.currentPage)?.first
             val isTitleScrolled by remember(pagerState.currentPage, pageScrollStates) {
@@ -913,23 +922,27 @@ private fun FilmDetailPage(
                 }
             }
         } else if (isInLibrary && hasGeminiKey) {
-            val pillShape = RoundedCornerShape(50)
+            val tagShape = RoundedCornerShape(8.dp)
             Surface(
-                shape = pillShape,
+                shape = tagShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                 tonalElevation = 0.dp,
                 shadowElevation = 0.dp,
                 modifier = Modifier
+                    .heightIn(min = 24.dp)
                     .padding(top = if (horizontalFlow) 0.dp else 2.dp, bottom = if (horizontalFlow) 12.dp else 0.dp)
-                    .clip(pillShape)
+                    .clip(tagShape)
                     .clickable(enabled = !isRefreshingVibeTags) { triggerVibeRefresh() }
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                Box(
+                    contentAlignment = Alignment.Center
                 ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
                     if (isRefreshingVibeTags) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(13.dp),
@@ -946,7 +959,7 @@ private fun FilmDetailPage(
                     }
                     Text(
                         text = if (isRefreshingVibeTags) "Підбираємо теги..." else "Підібрати вайб-теги",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
@@ -956,6 +969,7 @@ private fun FilmDetailPage(
             }
         }
     }
+}
 
     val headerBlock: @Composable (Boolean) -> Unit = { includeVibeTags ->
         // 1. Compact Horizontal Header: 120dp Poster on left + Info Column on right (Reference 1 & 2)
@@ -963,17 +977,23 @@ private fun FilmDetailPage(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top
         ) {
-            PosterImage(
-                posterUrl = film.posterUrl,
-                title = film.titleUk,
-                cornerRadius = 12.dp,
-                modifier = Modifier
-                    .width(120.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(enabled = !film.posterUrl.isNullOrBlank()) {
-                        showFullscreenPoster = true
-                    }
-            )
+            Column(
+                modifier = Modifier.width(130.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                PosterImage(
+                    posterUrl = film.posterUrl,
+                    title = film.titleUk,
+                    cornerRadius = 14.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(130f/196f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(enabled = !film.posterUrl.isNullOrBlank()) {
+                            showFullscreenPoster = true
+                        }
+                )
+            }
 
             Spacer(Modifier.width(14.dp))
 
@@ -1246,8 +1266,8 @@ private fun FilmDetailPage(
                 if (film.genres.isNotEmpty()) {
                     Spacer(Modifier.height(2.dp))
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         film.genres.forEach { genre ->
                             GenreTagChip(
@@ -1536,262 +1556,8 @@ private fun FilmDetailPage(
             }
         }
 
-        // 3. Conditional «Переглянути ще раз» Button
-        AnimatedVisibility(
-            visible = isInLibrary && film.isWatched,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
-        ) {
-            OutlinedButton(
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onToggleRewatch()
-                },
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(
-                    1.dp,
-                    if (film.isRewatch) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.outlineVariant
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Replay,
-                    contentDescription = null,
-                    tint = if (film.isRewatch) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = if (film.isRewatch) {
-                        "Додано до списку переглянути ще раз"
-                    } else {
-                        "Переглянути ще раз?"
-                    },
-                    color = if (film.isRewatch) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurface
-                )
-            }
-        }
-
-        // 3.4. Taste Rating Card («Твоя оцінка»: 👍 / 😐 / 👎)
-        var showTasteSelector by remember(film.id, film.tasteRating) { mutableStateOf(false) }
-
-        AnimatedVisibility(
-            visible = film.isWatched,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
-        ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp)
-                    .animateContentSize(),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                AnimatedContent(
-                    targetState = film.tasteRating != null && !showTasteSelector,
-                    transitionSpec = {
-                        fadeIn(animationSpec = tween(220)) togetherWith fadeOut(animationSpec = tween(220))
-                    },
-                    label = "TasteRatingTransition"
-                ) { isCompact ->
-                    if (isCompact) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                when (film.tasteRating) {
-                                    1 -> {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ThumbUp,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Text(
-                                            text = "Сподобалось",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                    0 -> {
-                                        Icon(
-                                            imageVector = Icons.Rounded.SentimentNeutral,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Text(
-                                            text = "Під настрій",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                    -1 -> {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ThumbDown,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Text(
-                                            text = "Не сподобалось",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                    else -> {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ThumbUpOffAlt,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Text(
-                                            text = "Не оцінено",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                            TextButton(
-                                onClick = { showTasteSelector = true },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text("Змінити")
-                            }
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = "Твоя оцінка",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Підказує, що радити далі",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                val likeActive = film.tasteRating == 1
-                                val neutralActive = film.tasteRating == 0
-                                val dislikeActive = film.tasteRating == -1
-
-                                Icon(
-                                    imageVector = if (likeActive) Icons.Rounded.ThumbUp else Icons.Rounded.ThumbUpOffAlt,
-                                    contentDescription = "Сподобалось",
-                                    tint = if (likeActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .clickable {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            if (likeActive) {
-                                                onSetTasteRating(null)
-                                            } else {
-                                                onSetTasteRating(1)
-                                            }
-                                            showTasteSelector = false
-                                        }
-                                )
-
-                                Icon(
-                                    imageVector = Icons.Rounded.SentimentNeutral,
-                                    contentDescription = "Під настрій",
-                                    tint = if (neutralActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .clickable {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            if (neutralActive) {
-                                                onSetTasteRating(null)
-                                            } else {
-                                                onSetTasteRating(0)
-                                            }
-                                            showTasteSelector = false
-                                        }
-                                )
-
-                                Icon(
-                                    imageVector = if (dislikeActive) Icons.Rounded.ThumbDown else Icons.Rounded.ThumbDownOffAlt,
-                                    contentDescription = "Не сподобалось",
-                                    tint = if (dislikeActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .clickable {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            if (dislikeActive) {
-                                                onSetTasteRating(null)
-                                            } else {
-                                                onSetTasteRating(-1)
-                                            }
-                                            showTasteSelector = false
-                                        }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         // 3.5. Full-width «Де подивитись?» Button (routes to local CloudStream / TV / Ukrainian sites inside the sheet)
-        if (showWhereToWatchButton) {
-            OutlinedButton(
-                onClick = { showWhereToWatch = true },
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.TravelExplore,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Де подивитись?",
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-        }
+
     }
 
     val descriptionCardBlock: @Composable () -> Unit = {
@@ -2321,7 +2087,7 @@ private fun FilmDetailPage(
     }
 
     val footerAndTasteBlock: @Composable () -> Unit = {
-        val showTasteCheckButton = watchedCount >= 15 && hasGeminiKey
+        val showTasteCheckButton = watchedCount >= 15 && hasGeminiKey && !film.isWatched
 
         if (isInLibrary) {
             Spacer(Modifier.height(20.dp))
@@ -2383,7 +2149,7 @@ private fun FilmDetailPage(
                 modifier = Modifier
                     .fillMaxSize()
                     .imePadding()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(20.dp)
             ) {
                 Column(
@@ -2395,6 +2161,66 @@ private fun FilmDetailPage(
                 ) {
                     headerBlock(false)
                     actionControlsBlock()
+
+                    // Rating + «Переглянути ще раз?» row — shown only for watched films
+                    AnimatedVisibility(
+                        visible = film.isWatched,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp)
+                                .animateContentSize()
+                        ) {
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val halfWidth = (maxWidth - 8.dp) / 2
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilmTasteRatingBlock(
+                            tasteRating = film.tasteRating,
+                            onSetTasteRating = onSetTasteRating,
+                            modifier = Modifier.width(halfWidth)
+                        )
+                        FilmRewatchBlock(
+                            isRewatch = film.isRewatch,
+                            onToggleRewatch = onToggleRewatch,
+                            modifier = Modifier.width(halfWidth)
+                        )
+                    }
+                }
+                        }
+                    }
+
+                    if (showWhereToWatchButton) {
+                        OutlinedButton(
+                            onClick = { showWhereToWatch = true },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.TravelExplore,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Де подивитись?",
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+
                     footerAndTasteBlock()
                 }
                 VerticalDivider(
@@ -2421,10 +2247,65 @@ private fun FilmDetailPage(
                     .fillMaxSize()
                     .imePadding()
                     .verticalScroll(scrollState)
-                    .padding(horizontal = 18.dp, vertical = 8.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
                 headerBlock(true)
                 actionControlsBlock()
+
+                // Rating + «Переглянути ще раз?» row — shown only for watched films
+                AnimatedVisibility(
+                    visible = film.isWatched,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp)
+                            .animateContentSize()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilmTasteRatingBlock(
+                                tasteRating = film.tasteRating,
+                                onSetTasteRating = onSetTasteRating,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilmRewatchBlock(
+                                isRewatch = film.isRewatch,
+                                onToggleRewatch = onToggleRewatch,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                if (showWhereToWatchButton) {
+                    OutlinedButton(
+                        onClick = { showWhereToWatch = true },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.TravelExplore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Де подивитись?",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
                 Spacer(Modifier.height(14.dp))
                 descriptionCardBlock()
                 watchOrderCardBlock()
@@ -2592,44 +2473,361 @@ private fun FilmDetailPage(
 }
 
 @Composable
+private fun FilmTasteRatingBlock(
+    tasteRating: Int?,
+    onSetTasteRating: (Int?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalHapticFeedback.current
+    val hasRating = tasteRating != null
+
+    val colorSpec = remember { tween<Color>(durationMillis = 200, easing = FastOutSlowInEasing) }
+    val contentSpec = remember { tween<Float>(durationMillis = 200, easing = FastOutSlowInEasing) }
+
+    Column(
+        modifier = modifier.animateContentSize(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        AnimatedContent(
+            targetState = hasRating,
+            transitionSpec = {
+                (fadeIn(animationSpec = contentSpec) + scaleIn(initialScale = 0.92f, animationSpec = contentSpec))
+                    .togetherWith(fadeOut(animationSpec = contentSpec) + scaleOut(targetScale = 0.92f, animationSpec = contentSpec))
+            },
+            label = "RatingBlockTransition"
+        ) { rated ->
+            if (!rated) {
+                // State 1: unrated — three equal tap targets, no dividers, no indication/ripple clipping
+                val containerColor by animateColorAsState(
+                    targetValue = MaterialTheme.colorScheme.surfaceContainerLow,
+                    animationSpec = colorSpec,
+                    label = "ratingBlockUnratedContainer"
+                )
+                val borderColor by animateColorAsState(
+                    targetValue = MaterialTheme.colorScheme.outlineVariant,
+                    animationSpec = colorSpec,
+                    label = "ratingBlockUnratedBorder"
+                )
+                val contentColor by animateColorAsState(
+                    targetValue = MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = colorSpec,
+                    label = "ratingBlockUnratedContent"
+                )
+                Surface(
+                    modifier = modifier.height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = containerColor,
+                    border = BorderStroke(1.dp, borderColor),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp
+                ) {
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val third = (maxWidth - 8.dp) / 3
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TasteRatingButton(
+                                imageVector = Icons.Outlined.ThumbUpOffAlt,
+                                label = "Сподобалось",
+                                tint = contentColor,
+                                modifier = Modifier.width(third),
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onSetTasteRating(1)
+                                }
+                            )
+                            TasteRatingButton(
+                                imageVector = Icons.Outlined.SentimentNeutral,
+                                label = "Нейтрально",
+                                tint = contentColor,
+                                modifier = Modifier.width(third),
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onSetTasteRating(0)
+                                }
+                            )
+                            TasteRatingButton(
+                                imageVector = Icons.Outlined.ThumbDownOffAlt,
+                                label = "Не сподобалось",
+                                tint = contentColor,
+                                modifier = Modifier.width(third),
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onSetTasteRating(-1)
+                                }
+                            )
+                        }
+                    }
+                }
+            } else {
+                // State 2: rated — single full-block button
+                val ratedIcon = when (tasteRating) {
+                    0 -> Icons.Filled.SentimentNeutral
+                    -1 -> Icons.Filled.ThumbDown
+                    else -> Icons.Filled.ThumbUp
+                }
+                val ratedLabel = when (tasteRating) {
+                    0 -> "Нейтрально"
+                    -1 -> "Не сподобалось"
+                    else -> "Сподобалось"
+                }
+
+                val containerColor by animateColorAsState(
+                    targetValue = MaterialTheme.colorScheme.primaryContainer,
+                    animationSpec = colorSpec,
+                    label = "ratingBlockRatedContainer"
+                )
+                val borderColor by animateColorAsState(
+                    targetValue = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+                    animationSpec = colorSpec,
+                    label = "ratingBlockRatedBorder"
+                )
+                val iconColor by animateColorAsState(
+                    targetValue = MaterialTheme.colorScheme.primary,
+                    animationSpec = colorSpec,
+                    label = "ratingBlockRatedIcon"
+                )
+                val textColor by animateColorAsState(
+                    targetValue = MaterialTheme.colorScheme.onPrimaryContainer,
+                    animationSpec = colorSpec,
+                    label = "ratingBlockRatedText"
+                )
+
+                Surface(
+                    modifier = modifier
+                        .height(48.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onSetTasteRating(null)
+                        }
+                        .semantics {
+                            contentDescription = "$ratedLabel. Натисніть, щоб змінити оцінку"
+                        },
+                    shape = RoundedCornerShape(14.dp),
+                    color = containerColor,
+                    border = BorderStroke(1.dp, borderColor),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (tasteRating == 0) {
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.SentimentNeutral,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = ratedIcon,
+                                contentDescription = null,
+                                tint = iconColor,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = ratedLabel,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = textColor,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilmRewatchBlock(
+    isRewatch: Boolean,
+    onToggleRewatch: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalHapticFeedback.current
+
+    val colorSpec = remember { tween<Color>(durationMillis = 200, easing = FastOutSlowInEasing) }
+    val contentSpec = remember { tween<Float>(durationMillis = 200, easing = FastOutSlowInEasing) }
+
+    val containerColor by animateColorAsState(
+        targetValue = if (isRewatch) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainerLow,
+        animationSpec = colorSpec,
+        label = "rewatchBlockContainer"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isRewatch) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.outlineVariant,
+        animationSpec = colorSpec,
+        label = "rewatchBlockBorder"
+    )
+    val iconColor by animateColorAsState(
+        targetValue = if (isRewatch) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = colorSpec,
+        label = "rewatchBlockIcon"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (isRewatch) MaterialTheme.colorScheme.onPrimaryContainer
+        else MaterialTheme.colorScheme.onSurface,
+        animationSpec = colorSpec,
+        label = "rewatchBlockText"
+    )
+
+    Column(
+        modifier = modifier.animateContentSize(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        AnimatedContent(
+            targetState = isRewatch,
+            transitionSpec = {
+                (fadeIn(animationSpec = contentSpec) + scaleIn(initialScale = 0.92f, animationSpec = contentSpec))
+                    .togetherWith(fadeOut(animationSpec = contentSpec) + scaleOut(targetScale = 0.92f, animationSpec = contentSpec))
+            },
+            label = "RewatchBlockTransition"
+        ) { active ->
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onToggleRewatch()
+                    }
+                    .semantics {
+                        contentDescription = if (active) {
+                            "Ще раз — додано до списку переглянути ще раз"
+                        } else {
+                            "Ще раз?"
+                        }
+                    },
+                shape = RoundedCornerShape(14.dp),
+                color = containerColor,
+                border = BorderStroke(1.dp, borderColor),
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (active) Icons.Rounded.Visibility else Icons.Rounded.Replay,
+                        contentDescription = null,
+                        tint = iconColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (active) "Ще раз" else "Ще раз?",
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
+                        color = textColor,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TasteRatingButton(
+    imageVector: ImageVector,
+    label: String,
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .semantics { contentDescription = label }
+    ) {
+        Icon(
+            imageVector = imageVector,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(22.dp)
+        )
+    }
+}
+
+@Composable
 private fun VibeTagPill(
     vibeTag: String,
     onClick: () -> Unit
 ) {
-    val pillShape = RoundedCornerShape(50)
+    val tagShape = RoundedCornerShape(8.dp)
     Surface(
-        shape = pillShape,
+        modifier = Modifier
+            .heightIn(min = 24.dp)
+            .clip(tagShape)
+            .clickable(onClick = onClick),
+        shape = tagShape,
         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
         border = BorderStroke(
             1.dp,
             MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
         ),
         tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
-        modifier = Modifier
-            .clip(pillShape)
-            .clickable(onClick = onClick)
+        shadowElevation = 0.dp
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        Box(
+            contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = Icons.Rounded.AutoAwesome,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(14.dp)
-            )
-            Text(
-                text = vibeTag,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = vibeTag,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

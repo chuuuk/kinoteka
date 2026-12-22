@@ -1184,14 +1184,14 @@ fun SpecialsStackedBarCard(
                             if (categoriesPresent.size > 1) {
                                 categoriesPresent.forEach { cat ->
                                     val isSelected = selectedCategory == cat
-                                    Surface(
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = if (isSelected) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .clickable { selectedCategory = cat }
-                                    ) {
+                                     Surface(
+                                         shape = RoundedCornerShape(10.dp),
+                                         color = if (isSelected) MaterialTheme.colorScheme.primary
+                                         else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                         modifier = Modifier
+                                             .clip(RoundedCornerShape(10.dp))
+                                             .clickable { selectedCategory = cat }
+                                     ) {
                                         Text(
                                             text = cat.labelUk,
                                             style = MaterialTheme.typography.labelMedium,
@@ -1204,19 +1204,19 @@ fun SpecialsStackedBarCard(
                             }
 
                             if (shortClipsCount > 0) {
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = if (showShortClips) MaterialTheme.colorScheme.secondaryContainer
-                                    else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (showShortClips) MaterialTheme.colorScheme.secondary
-                                        else MaterialTheme.colorScheme.outlineVariant
-                                    ),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .clickable { showShortClips = !showShortClips }
-                                ) {
+                                 Surface(
+                                     shape = RoundedCornerShape(10.dp),
+                                     color = if (showShortClips) MaterialTheme.colorScheme.secondaryContainer
+                                     else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                     border = BorderStroke(
+                                         1.dp,
+                                         if (showShortClips) MaterialTheme.colorScheme.secondary
+                                         else MaterialTheme.colorScheme.outlineVariant
+                                     ),
+                                     modifier = Modifier
+                                         .clip(RoundedCornerShape(10.dp))
+                                         .clickable { showShortClips = !showShortClips }
+                                 ) {
                                     Text(
                                         text = if (showShortClips) "Приховати короткі ($shortClipsCount)" else "Короткі ролики ($shortClipsCount)",
                                         style = MaterialTheme.typography.labelMedium,

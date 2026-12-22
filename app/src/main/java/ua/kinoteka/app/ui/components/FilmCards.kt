@@ -724,7 +724,7 @@ fun SharedBadgeChip(
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val pillShape = RoundedCornerShape(50)
+    val pillShape = RoundedCornerShape(8.dp)
     Surface(
         modifier = modifier
             .clip(pillShape)

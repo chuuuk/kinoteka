@@ -194,13 +194,13 @@ fun SpecialEpisodesAccordion(
                                         animationSpec = tween(180, easing = FastOutSlowInEasing),
                                         label = "catChipTextColor"
                                     )
-                                    Surface(
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = chipBgColor,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .clickable { selectedCategory = cat }
-                                    ) {
+                                     Surface(
+                                         shape = RoundedCornerShape(10.dp),
+                                         color = chipBgColor,
+                                         modifier = Modifier
+                                             .clip(RoundedCornerShape(10.dp))
+                                             .clickable { selectedCategory = cat }
+                                     ) {
                                         Text(
                                             text = cat.labelUk,
                                             style = MaterialTheme.typography.labelMedium,
@@ -230,14 +230,14 @@ fun SpecialEpisodesAccordion(
                                     animationSpec = tween(180, easing = FastOutSlowInEasing),
                                     label = "clipChipTextColor"
                                 )
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = clipBgColor,
-                                    border = BorderStroke(1.dp, clipBorderColor),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .clickable { showShortClips = !showShortClips }
-                                ) {
+                                 Surface(
+                                     shape = RoundedCornerShape(10.dp),
+                                     color = clipBgColor,
+                                     border = BorderStroke(1.dp, clipBorderColor),
+                                     modifier = Modifier
+                                         .clip(RoundedCornerShape(10.dp))
+                                         .clickable { showShortClips = !showShortClips }
+                                 ) {
                                     Text(
                                         text = if (showShortClips) "Приховати короткі ($shortClipsCount)" else "Короткі ролики ($shortClipsCount)",
                                         style = MaterialTheme.typography.labelMedium,
@@ -300,70 +300,52 @@ fun SpecialEpisodesAccordion(
                                                 .padding(vertical = 4.dp, horizontal = 4.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Column(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .clickable { expandedEpisode = !expandedEpisode },
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                                            ) {
-                                                Text(
-                                                    text = item.title,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = if (item.isWatched) MaterialTheme.colorScheme.onSurfaceVariant
-                                                    else MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                if (item.originalTitle.isNotBlank() &&
-                                                    !item.originalTitle.equals(item.title, ignoreCase = true)
-                                                ) {
-                                                    Text(
-                                                        text = item.originalTitle,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                                Text(
-                                                    text = item.subtitle,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                                if (item.overview.isNotBlank()) {
-                                                    Box {
-                                                        Text(
-                                                            text = item.overview,
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            maxLines = 2,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                            modifier = if (expandedEpisode) Modifier.semantics { invisibleToUser() } else Modifier
-                                                        )
-                                                        Column(modifier = Modifier.fillMaxWidth()) {
-                                                            AnimatedVisibility(
-                                                                visible = expandedEpisode,
-                                                                enter = expandVertically(
-                                                                    animationSpec = tween(240, easing = FastOutSlowInEasing)
-                                                                ) + fadeIn(animationSpec = tween(240)),
-                                                                exit = shrinkVertically(
-                                                                    animationSpec = tween(240, easing = FastOutSlowInEasing)
-                                                                ) + fadeOut(animationSpec = tween(240))
-                                                            ) {
-                                                                Text(
-                                                                    text = item.overview,
-                                                                    style = MaterialTheme.typography.bodySmall,
-                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                                    maxLines = Int.MAX_VALUE,
-                                                                    overflow = TextOverflow.Ellipsis
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                             Column(
+                                                 modifier = Modifier
+                                                     .weight(1f)
+                                                     .animateContentSize(animationSpec = tween(220, easing = FastOutSlowInEasing))
+                                                     .clickable(
+                                                         interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                                         indication = null
+                                                     ) { expandedEpisode = !expandedEpisode },
+                                                 verticalArrangement = Arrangement.spacedBy(2.dp)
+                                             ) {
+                                                 Text(
+                                                     text = item.title,
+                                                     style = MaterialTheme.typography.bodyMedium,
+                                                     fontWeight = FontWeight.Medium,
+                                                     color = if (item.isWatched) MaterialTheme.colorScheme.onSurfaceVariant
+                                                     else MaterialTheme.colorScheme.onSurface,
+                                                     maxLines = 2,
+                                                     overflow = TextOverflow.Ellipsis
+                                                 )
+                                                 if (item.originalTitle.isNotBlank() &&
+                                                     !item.originalTitle.equals(item.title, ignoreCase = true)
+                                                 ) {
+                                                     Text(
+                                                         text = item.originalTitle,
+                                                         style = MaterialTheme.typography.labelSmall,
+                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                         maxLines = 1,
+                                                         overflow = TextOverflow.Ellipsis
+                                                     )
+                                                 }
+                                                 Text(
+                                                     text = item.subtitle,
+                                                     style = MaterialTheme.typography.labelSmall,
+                                                     fontWeight = FontWeight.Bold,
+                                                     color = MaterialTheme.colorScheme.primary
+                                                 )
+                                                 if (item.overview.isNotBlank()) {
+                                                     Text(
+                                                         text = item.overview,
+                                                          style = MaterialTheme.typography.bodySmall,
+                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                         maxLines = if (expandedEpisode) Int.MAX_VALUE else 2,
+                                                         overflow = if (expandedEpisode) TextOverflow.Clip else TextOverflow.Ellipsis
+                                                     )
+                                                 }
+                                             }
 
                                             Spacer(Modifier.width(8.dp))
 

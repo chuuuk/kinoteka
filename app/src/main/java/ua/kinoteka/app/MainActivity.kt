@@ -173,6 +173,10 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = barStyle,
             navigationBarStyle = barStyle
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
         androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = !isDark
             isAppearanceLightNavigationBars = !isDark
@@ -343,9 +347,7 @@ private fun KinotekaNavHost(
     val navFadeOutSpec = tween<Float>(200, easing = FastOutSlowInEasing)
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+        modifier = Modifier.fillMaxSize()
     ) {
         NavHost(
             navController = navController,

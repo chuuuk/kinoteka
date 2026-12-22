@@ -1,5 +1,8 @@
 package ua.kinoteka.app.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -23,10 +26,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -34,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -44,6 +50,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +59,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import ua.kinoteka.app.ui.components.KinotekaSnackbarHost
 import ua.kinoteka.app.ui.viewmodel.MainViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -61,6 +70,8 @@ fun BulkImportScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     val state by viewModel.bulkImportState.collectAsState()
     val customLists by viewModel.orderedCustomLists.collectAsState()
     var rawJsonText by remember { mutableStateOf("") }
@@ -97,18 +108,22 @@ fun BulkImportScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { KinotekaSnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = { Text("Масовий імпорт") },
-                navigationIcon = {
-                    IconButton(onClick = onBack, enabled = !state.isRunning) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
+            Column(modifier = Modifier.fillMaxWidth()) {
+                TopAppBar(
+                    title = { Text("Масовий імпорт") },
+                    navigationIcon = {
+                        IconButton(onClick = onBack, enabled = !state.isRunning) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    )
                 )
-            )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+            }
         }
     ) { innerPadding ->
         Box(
@@ -126,29 +141,56 @@ fun BulkImportScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Format hint card
+            val formatCardShape = RoundedCornerShape(12.dp)
             Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(formatCardShape)
+                    .clickable {
+                        val promptText = "Я можу надіслати тобі фільми, серіали, мультфільми чи аніме в будь-якому форматі: текстовим списком, фото (скріншоти, полиці, списки) або відео. Розпізнай усе, прибери дублікати та об'єднай у єдиний JSON-масив для імпорту в застосунок «Кінотека» (відповідь дай лише у fenced json-блоці).\n\nПравила для кожного елемента:\n- query: оригінальна або українська назва\n- year: рік виходу (число, якщо відомо)\n- type: movie або tv\n- status: watchlist, watched або rewatch\n- lists: масив назв списків (необов'язково)\n\nПриклад формату:\n[{\"query\": \"Inception\", \"year\": 2010, \"type\": \"movie\", \"status\": \"watchlist\", \"lists\": [\"Різдвяні\"]}, {\"query\": \"Dexter\", \"year\": 2006, \"type\": \"tv\", \"status\": \"watched\"}]\n\nДалі я прикріплю фото/відео або вставлю свій список:"
+                        runCatching {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("Кінотека", promptText))
+                        }
+                        scope.launch {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            snackbarHostState.showSnackbar("Шаблон скопійовано — просто вставте в ШІ")
+                        }
+                    },
+                shape = formatCardShape,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
-                Column(
+                Row(
                     modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Формат JSON-масиву",
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                    Text(
-                        text = "[{\"query\": \"Inception\", \"year\": 2010, \"type\": \"movie\", \"status\": \"watchlist\", \"lists\": [\"Різдвяні\"]}]",
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "Підтримуються markdown-блоки (```json), типи movie/tv, статуси watchlist/watched/rewatch та автоматичне створення списків.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Формат JSON-масиву",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = "[{\"query\": \"Inception\", \"year\": 2010, \"type\": \"movie\", \"status\": \"watchlist\", \"lists\": [\"Різдвяні\"]}]",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Підтримуються markdown-блоки (```json), типи movie/tv, статуси watchlist/watched/rewatch та автоматичне створення списків.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = "Скопіювати шаблон",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }

@@ -7,12 +7,15 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,6 +61,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +72,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -112,6 +119,21 @@ fun EngineeringScreen(
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    val engineeringScrollState = rememberScrollState()
+    val isEngineeringScrolled by remember {
+        derivedStateOf { engineeringScrollState.value > 10 }
+    }
+    val engineeringHeaderAlpha by animateFloatAsState(
+        targetValue = if (isEngineeringScrolled) 1f else 0f,
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        label = "engineeringHeaderAlpha"
+    )
+    val engineeringHeaderColor = lerp(
+        MaterialTheme.colorScheme.surfaceContainer,
+        MaterialTheme.colorScheme.primary,
+        0.04f
+    )
 
     // All spoilers collapsed by default
     var changelogExpanded by remember { mutableStateOf(false) }
@@ -215,20 +237,41 @@ fun EngineeringScreen(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { KinotekaSnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = { Text("Інженерне меню") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Назад"
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = Color.Transparent,
+                shadowElevation = 0.dp
+            ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer { alpha = engineeringHeaderAlpha }
+                            .background(engineeringHeaderColor)
+                    )
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        TopAppBar(
+                            title = { Text("Інженерне меню") },
+                            navigationIcon = {
+                                IconButton(onClick = onBack) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = "Назад"
+                                    )
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = Color.Transparent,
+                                scrolledContainerColor = Color.Transparent
+                            )
+                        )
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f * engineeringHeaderAlpha),
+                            thickness = 1.dp
                         )
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
-            )
+                }
+            }
         }
     ) { innerPadding ->
         Box(
@@ -241,7 +284,7 @@ fun EngineeringScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 720.dp)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(engineeringScrollState)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -258,7 +301,9 @@ fun EngineeringScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "v1.5.4\n" +
+                    text = "v1.5.5\n" +
+                        "• Покращили UI: плавніша анімація оцінки та кнопки «Ще раз», компактніші теги й прозорий низ під жестами.\n\n" +
+                        "v1.5.4\n" +
                         "• Система оцінки смаків (👍🏻 / 👎🏻) на картці фільму з інтеграцією в Room, Firestore та кеш «Чи підійде мені?».\n" +
                         "• Врахування позитивних, негативних і нейтральних сигналів у промптах Gemini для рекомендацій та оцінки смаку.\n" +
                         "• Картка «Лог рекомендацій і смаків» в Інженерному меню (лічильники 👍🏻 / 👎🏻 / переглянуто без оцінки / 🔥, модальний перегляд, копіювання логу в буфер обміну).\n\n" +

@@ -571,7 +571,9 @@ private fun AiProviderEditorRow(
                                 Text(
                                     text = if (hasSavedKey && keyDraft.isBlank()) "Перевірити та зберегти" else "Підключити та перевірити",
                                     style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Visible
                                 )
                             }
                         }

@@ -669,7 +669,7 @@ fun MainLibraryScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = Color.Transparent,
         floatingActionButton = {
             ScrollToTopButton(
                 visible = showScrollToTop,
@@ -689,6 +689,7 @@ fun MainLibraryScreen(
         Row(
             modifier = Modifier
                 .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
                 .padding(bottom = innerPadding.calculateBottomPadding())
         ) {
             if (windowInfo.useNavigationRail && tabs.isNotEmpty()) {
