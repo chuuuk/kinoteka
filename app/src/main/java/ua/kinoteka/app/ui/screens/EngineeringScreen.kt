@@ -301,7 +301,11 @@ fun EngineeringScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "v1.5.5\n" +
+                    text = "v1.5.6\n" +
+                        "• Додано фільтр «Мультсеріали» через MediaCategory.CARTOON_SERIES; чип типу контенту показується першим перед жанрами на картках, екрані деталей і в шорт-шиті.\n" +
+                        "• Уніфіковано спільний VibeTagPill у швидкому перегляді; прозорий низ під жестовою навігацією в MainLibraryScreen.\n" +
+                        "• Збережено гейтинг TV/аніме-серіалів (без TMDB для фільмів/мультфільмів) і блок SEASONS у SeriesAccordionBlock (ThemedEpisodesAccordion очікує підняття даних у FilmDetailPagerScreen).\n\n" +
+                        "v1.5.5\n" +
                         "• Покращили UI: плавніша анімація оцінки та кнопки «Ще раз», компактніші теги й прозорий низ під жестами.\n\n" +
                         "v1.5.4\n" +
                         "• Система оцінки смаків (👍🏻 / 👎🏻) на картці фільму з інтеграцією в Room, Firestore та кеш «Чи підійде мені?».\n" +
