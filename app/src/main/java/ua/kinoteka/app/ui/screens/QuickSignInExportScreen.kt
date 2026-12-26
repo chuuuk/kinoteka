@@ -16,9 +16,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -230,11 +236,14 @@ fun QuickSignInExportScreen(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { KinotekaSnackbarHost(snackbarHostState) },
         topBar = {
+            val headerSurfaceColor = MaterialTheme.colorScheme.surfaceContainer
             Column(modifier = Modifier.fillMaxWidth()) {
                 TopAppBar(
                     title = {
                         Text(
                             text = "Експорт швидкого входу",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -251,7 +260,8 @@ fun QuickSignInExportScreen(
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        containerColor = headerSurfaceColor,
+                        scrolledContainerColor = headerSurfaceColor
                     )
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
@@ -389,10 +399,15 @@ fun QuickSignInExportScreen(
             }
         }
     ) { innerPadding ->
+        val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(
+                    top = innerPadding.calculateTopPadding(),
+                    start = innerPadding.calculateStartPadding(LocalLayoutDirection.current),
+                    end = innerPadding.calculateEndPadding(LocalLayoutDirection.current)
+                ),
             contentAlignment = Alignment.TopCenter
         ) {
         Column(
@@ -400,7 +415,7 @@ fun QuickSignInExportScreen(
                 .fillMaxWidth()
                 .widthIn(max = 720.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 84.dp + bottomInset),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(

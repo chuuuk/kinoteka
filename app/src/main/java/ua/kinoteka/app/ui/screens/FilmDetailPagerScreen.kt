@@ -29,6 +29,7 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -47,7 +48,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -68,6 +76,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -132,6 +142,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -146,6 +157,7 @@ import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.launch
 import ua.kinoteka.app.data.local.FilmEntity
 import ua.kinoteka.app.data.model.AppUser
+import ua.kinoteka.app.data.model.MediaCategory
 import ua.kinoteka.app.data.model.SeriesAccordionBlock
 import ua.kinoteka.app.data.model.SharedAccountMatch
 import ua.kinoteka.app.data.model.SimilarFilmItem
@@ -167,12 +179,11 @@ import ua.kinoteka.app.ui.components.ImdbRatingInline
 import ua.kinoteka.app.ui.components.KinotekaActionBannerHost
 import ua.kinoteka.app.ui.components.PosterImage
 import ua.kinoteka.app.ui.components.SharedBadgeChip
+import ua.kinoteka.app.ui.components.RegularSeasonsAccordion
 import ua.kinoteka.app.ui.components.SpecialDisplayItem
-import ua.kinoteka.app.ui.components.SpecialEpisodesAccordion
 import ua.kinoteka.app.ui.components.SpecialsStackedBarCard
 import ua.kinoteka.app.ui.components.TasteCheckCapsuleButton
 import ua.kinoteka.app.ui.components.TasteEvaluationDialog
-import ua.kinoteka.app.ui.components.ThemedEpisodesAccordion
 import ua.kinoteka.app.ui.components.VibeDiscoveryBottomSheet
 import ua.kinoteka.app.ui.components.WhereToWatchBottomSheet
 import ua.kinoteka.app.ui.components.isFilmShared
@@ -258,12 +269,13 @@ fun FilmDetailPagerScreen(
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets.statusBars,
         topBar = {
             val currentFilm = activeEntries.getOrNull(pagerState.currentPage)?.first
             val isTitleScrolled by remember(pagerState.currentPage, pageScrollStates) {
                 derivedStateOf {
                     val currentScroll = pageScrollStates[pagerState.currentPage]?.value ?: 0
-                    currentScroll > 100
+                    currentScroll > 20
                 }
             }
 
@@ -273,25 +285,23 @@ fun FilmDetailPagerScreen(
                 label = "topBarHeaderAlpha"
             )
 
-            val themeHeaderColor = lerp(
-                MaterialTheme.colorScheme.surfaceContainer,
-                MaterialTheme.colorScheme.primary,
-                0.04f
+            val themeHeaderColor = MaterialTheme.colorScheme.surfaceContainer
+            val animatedTopBarBg by animateColorAsState(
+                targetValue = if (isTitleScrolled && currentFilm != null) {
+                    themeHeaderColor
+                } else {
+                    Color.Transparent
+                },
+                animationSpec = tween(200, easing = FastOutSlowInEasing),
+                label = "topBarBgColor"
             )
 
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = Color.Transparent,
+                color = animatedTopBarBg,
                 shadowElevation = 0.dp
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .graphicsLayer { alpha = headerAlpha }
-                            .background(themeHeaderColor)
-                    )
-
                     Column(modifier = Modifier.fillMaxWidth()) {
                         TopAppBar(
                             navigationIcon = {
@@ -390,11 +400,16 @@ fun FilmDetailPagerScreen(
             }
         }
     ) { innerPadding ->
+        val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         HorizontalPager(
             state = pagerState,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(
+                    top = innerPadding.calculateTopPadding(),
+                    start = innerPadding.calculateStartPadding(LocalLayoutDirection.current),
+                    end = innerPadding.calculateEndPadding(LocalLayoutDirection.current)
+                )
         ) { page ->
             val pageScrollState = pageScrollStates.getOrPut(page) { rememberScrollState() }
             val (film, isInLibrary) = activeEntries[page]
@@ -460,6 +475,7 @@ fun FilmDetailPagerScreen(
             FilmDetailPage(
                 film = film,
                 scrollState = pageScrollState,
+                viewModel = viewModel,
                 scrollToThemedEpisodes = page == pagerState.currentPage && pendingScrollToThemed,
                 onClearScrollToThemedEpisodes = { pendingScrollToThemed = false },
                 resolvedAuthorName = resolvedAuthorName,
@@ -546,7 +562,7 @@ fun FilmDetailPagerScreen(
                     }
                 },
                 showWhereToWatchButton = prefs.showWhereToWatchButton || isTvPaired,
-                showSpecialEpisodes = prefs.showSpecialEpisodes,
+                showRegularSeasons = prefs.showRegularSeasons,
                 showSimilarFilms = prefs.showSimilarFilms,
                 seriesBlockOrder = prefs.seriesBlockOrder,
                 watchedSpecialEpisodes = prefs.watchedSpecialEpisodes,
@@ -673,6 +689,7 @@ fun FilmDetailPagerScreen(
 private fun FilmDetailPage(
     film: FilmEntity,
     scrollState: ScrollState,
+    viewModel: MainViewModel,
     scrollToThemedEpisodes: Boolean = false,
     onClearScrollToThemedEpisodes: () -> Unit = {},
     resolvedAuthorName: String,
@@ -705,7 +722,7 @@ private fun FilmDetailPage(
     onAddCollectionPart: (TmdbSearchResult) -> Unit,
     onAddSpecialEpisode: (SpecialDisplayItem, List<String>) -> Unit,
     showWhereToWatchButton: Boolean,
-    showSpecialEpisodes: Boolean,
+    showRegularSeasons: Boolean,
     showSimilarFilms: Boolean,
     seriesBlockOrder: List<SeriesAccordionBlock>,
     watchedSpecialEpisodes: Set<String>,
@@ -748,6 +765,7 @@ private fun FilmDetailPage(
 
     // Card spoilers (all closed by default)
     var watchOrderExpanded by remember(film.id) { mutableStateOf(false) }
+    var seasonsExpanded by remember(film.id) { mutableStateOf(false) }
     var specialsExpanded by remember(film.id) { mutableStateOf(false) }
     var specialEpisodes by remember(film.id) { mutableStateOf<List<SpecialEpisodeItem>>(emptyList()) }
     var specialsLoaded by remember(film.id) { mutableStateOf(false) }
@@ -780,14 +798,25 @@ private fun FilmDetailPage(
     }
 
     // Pre-check Season 0 specials strictly once when this TV show page becomes active
-    LaunchedEffect(film.id, showSpecialEpisodes, isActivePage) {
-        if (!showSpecialEpisodes || !film.mediaType.equals("tv", ignoreCase = true) || film.tmdbId <= 0) {
+    var regularSeasons by remember(film.id) { mutableStateOf<List<SpecialEpisodeItem>>(emptyList()) }
+    var regularSeasonsLoaded by remember(film.id) { mutableStateOf(false) }
+
+    LaunchedEffect(film.id, isActivePage) {
+        if (!film.mediaType.equals("tv", ignoreCase = true) || film.tmdbId <= 0) {
             specialEpisodes = emptyList()
             specialsLoaded = false
             specialsEnriched = false
-        } else if (isActivePage && !specialsLoaded) {
-            specialEpisodes = runCatching { onLoadSpecialEpisodes() }.getOrDefault(emptyList())
-            specialsLoaded = true
+            regularSeasons = emptyList()
+            regularSeasonsLoaded = false
+        } else if (isActivePage) {
+            if (!specialsLoaded) {
+                specialEpisodes = runCatching { onLoadSpecialEpisodes() }.getOrDefault(emptyList())
+                specialsLoaded = true
+            }
+            if (!regularSeasonsLoaded) {
+                regularSeasons = runCatching { viewModel.loadTvRegularSeasons(film.tmdbId, film.seasonsCount ?: 1) }.getOrDefault(emptyList())
+                regularSeasonsLoaded = true
+            }
         }
     }
 
@@ -922,7 +951,7 @@ private fun FilmDetailPage(
                 }
             }
         } else if (isInLibrary && hasGeminiKey) {
-            val tagShape = RoundedCornerShape(8.dp)
+            val tagShape = RoundedCornerShape(10.dp)
             Surface(
                 shape = tagShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1035,7 +1064,7 @@ private fun FilmDetailPage(
                             color = MaterialTheme.colorScheme.onSurface,
                             textAlign = TextAlign.Start,
                             maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                            overflow = TextOverflow.Clip,
                             modifier = Modifier.combinedClickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
@@ -1161,7 +1190,7 @@ private fun FilmDetailPage(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 softWrap = false,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Clip
                             )
                         }
                         if (isSharedFilm) {
@@ -1263,18 +1292,24 @@ private fun FilmDetailPage(
                     }
                 }
 
-                if (film.genres.isNotEmpty()) {
-                    Spacer(Modifier.height(2.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        film.genres.forEach { genre ->
-                            GenreTagChip(
-                                genre = genre,
-                                onClick = { onGenreClick(genre) }
-                            )
-                        }
+                val mediaCategory = MediaCategory.resolve(film.mediaType, film.genreIds)
+                val displayGenres = remember(mediaCategory, film.genres) {
+                    MediaCategory.deduplicateGenres(mediaCategory, film.genres)
+                }
+                Spacer(Modifier.height(2.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GenreTagChip(
+                        genre = mediaCategory.labelUkSingular,
+                        onClick = { onGenreClick(mediaCategory.labelUkSingular) }
+                    )
+                    displayGenres.forEach { genre ->
+                        GenreTagChip(
+                            genre = genre,
+                            onClick = { onGenreClick(genre) }
+                        )
                     }
                 }
 
@@ -1319,19 +1354,21 @@ private fun FilmDetailPage(
 
         // 2. Quick Action Bar: Око (in library), Добірки (always available), Трейлер, Поділитися
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Max),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (isInLibrary) {
-                QuickActionButton(
-                    label = if (film.isWatched) "Подивитись" else "Переглянутий",
-                    icon = if (film.isWatched) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                    active = film.isWatched,
+                WatchStatusToggleButton(
+                    isWatched = film.isWatched,
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         onToggleWatched()
                     },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f, fill = true)
+                        .fillMaxHeight()
                 )
             }
 
@@ -1341,14 +1378,18 @@ private fun FilmDetailPage(
                 icon = Icons.Rounded.BookmarkBorder,
                 active = showListsEditor || listsCount > 0,
                 onClick = { showListsEditor = !showListsEditor },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f, fill = true)
+                    .fillMaxHeight()
             )
 
             AnimatedVisibility(
                 visible = !resolvedTrailerKey.isNullOrBlank(),
                 enter = fadeIn(),
                 exit = fadeOut(),
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f, fill = true)
+                    .fillMaxHeight()
             ) {
                 QuickActionButton(
                     label = "Трейлер",
@@ -1362,18 +1403,22 @@ private fun FilmDetailPage(
                         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         runCatching { context.startActivity(intent) }
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxSize()
                 )
             }
 
             // «Поділитися» with rounded 20dp choice bubble menu (In-App vs External)
-            Box(modifier = Modifier.weight(1f)) {
+            Box(
+                modifier = Modifier
+                    .weight(1f, fill = true)
+                    .fillMaxHeight()
+            ) {
                 QuickActionButton(
                     label = "Поділитися",
                     icon = Icons.Rounded.Share,
                     active = showShareMenu,
                     onClick = { showShareMenu = true },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxSize()
                 )
 
                 DropdownMenu(
@@ -1674,7 +1719,7 @@ private fun FilmDetailPage(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Clip
                                 )
                             }
                         }
@@ -1778,7 +1823,7 @@ private fun FilmDetailPage(
                                                     color = if (isCurrent) MaterialTheme.colorScheme.primary
                                                     else MaterialTheme.colorScheme.onSurface,
                                                     maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
+                                                    overflow = TextOverflow.Clip,
                                                     modifier = Modifier.weight(1f, fill = false)
                                                 )
                                                 if (isCurrent) {
@@ -1858,41 +1903,6 @@ private fun FilmDetailPage(
         }
     }
 
-    val specialsAccordionBlock: @Composable () -> Unit = {
-        // 4.6. Special Episodes Spoiler («Спеціальні епізоди» for TV shows — hidden completely when empty)
-        val showSpecialsCard = showSpecialEpisodes &&
-            film.mediaType.equals("tv", ignoreCase = true) &&
-            specialsLoaded &&
-            specialEpisodes.isNotEmpty()
-        if (showSpecialsCard) {
-            Spacer(Modifier.height(12.dp))
-            val specialItems = remember(specialEpisodes, watchedSpecialEpisodes) {
-                specialEpisodes.map { ep ->
-                    SpecialDisplayItem.Special(
-                        episode = ep,
-                        isWatched = watchedSpecialEpisodes.contains(ep.stableKey)
-                    )
-                }
-            }
-
-            SpecialEpisodesAccordion(
-                title = "Спеціальні епізоди",
-                items = specialItems,
-                expanded = specialsExpanded,
-                onToggleExpand = { specialsExpanded = !specialsExpanded },
-                onToggleWatched = { item ->
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onToggleWatchedSpecialEpisode(item.id)
-                },
-                onAddSpecial = { item, targetList ->
-                    val targetLists = if (targetList != null) listOf(targetList) else emptyList()
-                    onAddSpecialEpisode(item, targetLists)
-                },
-                customLists = availableCustomLists
-            )
-        }
-    }
-
     val similarAccordionBlock: @Composable () -> Unit = {
         // 4.7. Similar Films / Series Spoiler («Схожі» — lazy-loaded on expand with caching; hidden when empty)
         val showSimilarCard = showSimilarFilms && film.tmdbId > 0 && (!similarLoaded || similarItems.isNotEmpty())
@@ -1933,7 +1943,7 @@ private fun FilmDetailPage(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Clip
                             )
                         }
                         if (isLoadingSimilar) {
@@ -2013,7 +2023,7 @@ private fun FilmDetailPage(
                                                     fontWeight = FontWeight.Medium,
                                                     color = MaterialTheme.colorScheme.onSurface,
                                                     maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
+                                                    overflow = TextOverflow.Clip,
                                                     modifier = Modifier.weight(1f, fill = false)
                                                 )
                                                 cand.year?.let { yr ->
@@ -2030,7 +2040,7 @@ private fun FilmDetailPage(
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
+                                                    overflow = TextOverflow.Clip
                                                 )
                                             }
                                         }
@@ -2077,10 +2087,63 @@ private fun FilmDetailPage(
         }
     }
 
+    val seasonsAccordionBlock: @Composable () -> Unit = {
+        val showSeasonsCard = showRegularSeasons &&
+            film.mediaType.equals("tv", ignoreCase = true) &&
+            regularSeasonsLoaded &&
+            (regularSeasons.isNotEmpty() || specialEpisodes.isNotEmpty())
+        if (showSeasonsCard) {
+            Spacer(Modifier.height(12.dp))
+            val seasonItems = remember(regularSeasons, watchedSpecialEpisodes) {
+                regularSeasons.map { ep ->
+                    SpecialDisplayItem.Special(
+                        episode = ep,
+                        isWatched = watchedSpecialEpisodes.contains(ep.stableKey)
+                    )
+                }
+            }
+            val specialItems = remember(specialEpisodes, watchedSpecialEpisodes) {
+                specialEpisodes.map { ep ->
+                    SpecialDisplayItem.Special(
+                        episode = ep,
+                        isWatched = watchedSpecialEpisodes.contains(ep.stableKey)
+                    )
+                }
+            }
+
+            RegularSeasonsAccordion(
+                title = "Сезони та серії",
+                mediaId = film.id,
+                items = seasonItems,
+                specialItems = specialItems,
+                expanded = seasonsExpanded,
+                onToggleExpand = { seasonsExpanded = !seasonsExpanded },
+                onToggleWatched = { item ->
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onToggleWatchedSpecialEpisode(item.id)
+                },
+                onToggleSeasonWatched = { seasonNum, markWatched ->
+                    val keys = regularSeasons.filter { it.seasonNumber == seasonNum }.map { it.stableKey }
+                    viewModel.setEpisodesWatchedBatch(keys, markWatched)
+                },
+                onToggleCategoryWatched = { cat, markWatched ->
+                    val keys = specialEpisodes.filter { it.category == cat }.map { it.stableKey }
+                    viewModel.setEpisodesWatchedBatch(keys, markWatched)
+                },
+                onAddSeasonItem = { item, targetList ->
+                    val targetLists = if (targetList != null) listOf(targetList) else emptyList()
+                    onAddSpecialEpisode(item, targetLists)
+                },
+                customLists = availableCustomLists
+            )
+        }
+    }
+
     val reorderableAccordionsBlock: @Composable () -> Unit = {
         seriesBlockOrder.distinct().forEach { block ->
             when (block) {
-                SeriesAccordionBlock.SPECIAL_EPISODES -> specialsAccordionBlock()
+                SeriesAccordionBlock.SEASONS,
+                SeriesAccordionBlock.SPECIAL_EPISODES -> seasonsAccordionBlock()
                 SeriesAccordionBlock.SIMILAR -> similarAccordionBlock()
             }
         }
@@ -2158,13 +2221,14 @@ private fun FilmDetailPage(
                         .fillMaxHeight()
                         .verticalScroll(scrollState)
                         .padding(bottom = 16.dp)
+                        .navigationBarsPadding()
                 ) {
                     headerBlock(false)
                     actionControlsBlock()
 
                     // Rating + «Переглянути ще раз?» row — shown only for watched films
                     AnimatedVisibility(
-                        visible = film.isWatched,
+                        visible = isInLibrary && film.isWatched,
                         enter = expandVertically() + fadeIn(),
                         exit = shrinkVertically() + fadeOut()
                     ) {
@@ -2224,7 +2288,7 @@ private fun FilmDetailPage(
                     footerAndTasteBlock()
                 }
                 VerticalDivider(
-                    modifier = Modifier.fillMaxHeight(),
+                    modifier = Modifier.fillMaxSize(),
                     thickness = 1.dp,
                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                 )
@@ -2234,6 +2298,7 @@ private fun FilmDetailPage(
                         .fillMaxHeight()
                         .verticalScroll(rightPaneScrollState)
                         .padding(bottom = 24.dp)
+                        .navigationBarsPadding()
                 ) {
                     vibeTagsBlock(true)
                     descriptionCardBlock()
@@ -2248,13 +2313,14 @@ private fun FilmDetailPage(
                     .imePadding()
                     .verticalScroll(scrollState)
                     .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .navigationBarsPadding()
             ) {
                 headerBlock(true)
                 actionControlsBlock()
 
                 // Rating + «Переглянути ще раз?» row — shown only for watched films
                 AnimatedVisibility(
-                    visible = film.isWatched,
+                    visible = isInLibrary && film.isWatched,
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut()
                 ) {
@@ -2580,7 +2646,7 @@ private fun FilmTasteRatingBlock(
                     label = "ratingBlockRatedContainer"
                 )
                 val borderColor by animateColorAsState(
-                    targetValue = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+                    targetValue = MaterialTheme.colorScheme.primary,
                     animationSpec = colorSpec,
                     label = "ratingBlockRatedBorder"
                 )
@@ -2785,11 +2851,11 @@ private fun TasteRatingButton(
 }
 
 @Composable
-private fun VibeTagPill(
+fun VibeTagPill(
     vibeTag: String,
     onClick: () -> Unit
 ) {
-    val tagShape = RoundedCornerShape(8.dp)
+    val tagShape = RoundedCornerShape(6.dp)
     Surface(
         modifier = Modifier
             .heightIn(min = 24.dp)
@@ -2808,7 +2874,7 @@ private fun VibeTagPill(
             contentAlignment = Alignment.Center
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -2825,9 +2891,92 @@ private fun VibeTagPill(
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
                     softWrap = false,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Clip
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun WatchStatusToggleButton(
+    isWatched: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(12.dp)
+    val colorSpec = remember { tween<Color>(durationMillis = 200, easing = FastOutSlowInEasing) }
+    val containerColor by animateColorAsState(
+        targetValue = if (isWatched) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.surfaceContainerLow,
+        animationSpec = colorSpec,
+        label = "watchStatusContainer"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isWatched) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.outlineVariant,
+        animationSpec = colorSpec,
+        label = "watchStatusBorder"
+    )
+    val iconColor by animateColorAsState(
+        targetValue = if (isWatched) MaterialTheme.colorScheme.onPrimary
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = colorSpec,
+        label = "watchStatusIcon"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (isWatched) MaterialTheme.colorScheme.onPrimary
+        else MaterialTheme.colorScheme.onSurface,
+        animationSpec = colorSpec,
+        label = "watchStatusText"
+    )
+    val label = if (isWatched) "Переглянуто" else "Дивитись"
+
+    Surface(
+        modifier = modifier
+            .clip(shape)
+            .clickable(onClick = onClick),
+        shape = shape,
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(horizontal = 3.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            AnimatedContent(
+                targetState = isWatched,
+                transitionSpec = {
+                    fadeIn(tween(150)) togetherWith fadeOut(tween(120))
+                },
+                label = "watchStatusIconTransition"
+            ) { watched ->
+                Icon(
+                    imageVector = if (watched) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                    contentDescription = label,
+                    tint = iconColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.5.sp,
+                    letterSpacing = (-0.1).sp
+                ),
+                fontWeight = if (isWatched) FontWeight.SemiBold else FontWeight.Medium,
+                color = textColor,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip
+            )
         }
     }
 }
@@ -2855,9 +3004,11 @@ private fun QuickActionButton(
         )
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 3.dp, vertical = 10.dp),
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(horizontal = 3.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.Center
         ) {
             Icon(
                 imageVector = icon,
@@ -2866,6 +3017,7 @@ private fun QuickActionButton(
                 else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
             )
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(
@@ -2877,7 +3029,7 @@ private fun QuickActionButton(
                 else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 softWrap = false,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Clip
             )
         }
     }

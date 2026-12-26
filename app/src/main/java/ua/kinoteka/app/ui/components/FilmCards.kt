@@ -84,6 +84,7 @@ import androidx.compose.ui.window.Dialog
 import ua.kinoteka.app.data.model.AppUser
 import ua.kinoteka.app.data.model.TasteEvaluationResult
 import ua.kinoteka.app.data.model.TasteVerdict
+import ua.kinoteka.app.ui.screens.VibeTagPill
 import ua.kinoteka.app.ui.screens.buildShareMovieText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -117,6 +118,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import ua.kinoteka.app.data.local.FilmEntity
 import ua.kinoteka.app.data.model.ListDensity
+import ua.kinoteka.app.data.model.MediaCategory
 import ua.kinoteka.app.util.Formatters
 
 @Composable
@@ -320,7 +322,7 @@ fun FilmListCard(
                                         Color.Transparent
                                     )
                                 ),
-                                shape = CircleShape
+                                shape = RoundedCornerShape(10.dp)
                             ),
                         contentAlignment = Alignment.Center
                     ) {
@@ -470,13 +472,22 @@ fun FilmListCard(
                     }
                 }
 
-                if (!isMini && film.genres.isNotEmpty()) {
+                if (!isMini) {
+                    val mediaCategory = MediaCategory.resolve(film.mediaType, film.genreIds)
+                    val displayGenres = remember(mediaCategory, film.genres) {
+                        MediaCategory.deduplicateGenres(mediaCategory, film.genres)
+                    }
                     Spacer(Modifier.height(if (isCompact) 4.dp else 6.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        film.genres.take(density.maxGenreTags).forEach { genre ->
+                        GenreTagChip(
+                            genre = mediaCategory.labelUkSingular,
+                            enabled = !isEditMode,
+                            onClick = { onGenreClick(mediaCategory.labelUkSingular) }
+                        )
+                        displayGenres.take(density.maxGenreTags).forEach { genre ->
                             GenreTagChip(
                                 genre = genre,
                                 enabled = !isEditMode,
@@ -724,7 +735,7 @@ fun SharedBadgeChip(
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val pillShape = RoundedCornerShape(8.dp)
+    val pillShape = RoundedCornerShape(10.dp)
     Surface(
         modifier = modifier
             .clip(pillShape)
@@ -1030,18 +1041,24 @@ fun FilmQuickPreviewSheet(
                         }
                     }
 
-                    // Clickable Genre Chips -> closes sheet and opens GenreScreen
-                    if (film.genres.isNotEmpty()) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            film.genres.take(4).forEach { genre ->
-                                GenreTagChip(
-                                    genre = genre,
-                                    onClick = { dismissAndThen { onGenreClick(genre) } }
-                                )
-                            }
+                    // Clickable Content Type + Genre Chips -> closes sheet and opens GenreScreen
+                    val mediaCategory = MediaCategory.resolve(film.mediaType, film.genreIds)
+                    val displayGenres = remember(mediaCategory, film.genres) {
+                        MediaCategory.deduplicateGenres(mediaCategory, film.genres)
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        GenreTagChip(
+                            genre = mediaCategory.labelUkSingular,
+                            onClick = { dismissAndThen { onGenreClick(mediaCategory.labelUkSingular) } }
+                        )
+                        displayGenres.take(4).forEach { genre ->
+                            GenreTagChip(
+                                genre = genre,
+                                onClick = { dismissAndThen { onGenreClick(genre) } }
+                            )
                         }
                     }
 
@@ -1053,48 +1070,14 @@ fun FilmQuickPreviewSheet(
                             modifier = Modifier.padding(top = 2.dp)
                         ) {
                             film.vibeTags.forEach { vibeTag ->
-                                val tagShape = RoundedCornerShape(50)
-                                Surface(
-                                    shape = tagShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                                    border = BorderStroke(
-                                        1.dp,
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
-                                    ),
-                                    tonalElevation = 0.dp,
-                                    shadowElevation = 0.dp,
-                                    modifier = if (onVibeTagClick != null) {
-                                        Modifier
-                                            .clip(tagShape)
-                                            .clickable {
-                                                dismissAndThen { onVibeTagClick(vibeTag) }
-                                            }
-                                    } else {
-                                        Modifier
+                                VibeTagPill(
+                                    vibeTag = vibeTag,
+                                    onClick = {
+                                        if (onVibeTagClick != null) {
+                                            dismissAndThen { onVibeTagClick(vibeTag) }
+                                        }
                                     }
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.AutoAwesome,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(12.dp)
-                                        )
-                                        Text(
-                                            text = vibeTag,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
+                                )
                             }
                         }
                     }

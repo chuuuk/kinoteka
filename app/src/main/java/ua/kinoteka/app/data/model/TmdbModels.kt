@@ -293,7 +293,15 @@ enum class SpecialEpisodeCategory(val labelUk: String, val sortOrder: Int) {
     CHRISTMAS_NEW_YEAR("Різдвяні / Новорічні", 1),
     HALLOWEEN("Геловін", 2),
     OTHER_HOLIDAYS("Інші свята", 3),
-    SPECIALS("Спецвипуски", 4)
+    SPECIALS("Спецвипуски", 4);
+
+    val shortHolidayLabel: String?
+        get() = when (this) {
+            CHRISTMAS_NEW_YEAR -> "Різдво"
+            HALLOWEEN -> "Геловін"
+            OTHER_HOLIDAYS -> "Свято"
+            ALL, SPECIALS -> null
+        }
 }
 
 typealias SpecialEpisodeTheme = SpecialEpisodeCategory
@@ -459,18 +467,20 @@ object ThemedEpisodeSerializer {
  * Reorderable accordion blocks shown on TV series detail cards.
  */
 enum class SeriesAccordionBlock(val key: String, val labelUk: String) {
-    SPECIAL_EPISODES("special_episodes", "Спеціальні епізоди"),
+    SEASONS("seasons", "Сезони та серії"),
+    SPECIAL_EPISODES("special_episodes", "Святкові й тематичні"),
     SIMILAR("similar", "Схожі");
 
     companion object {
         val defaultOrder: List<SeriesAccordionBlock> = listOf(
+            SEASONS,
             SPECIAL_EPISODES,
             SIMILAR
         )
 
         fun fromKey(key: String?): SeriesAccordionBlock? {
             val clean = key?.trim()?.lowercase() ?: return null
-            if (clean == "themed_episodes") return SPECIAL_EPISODES
+            if (clean == "themed_episodes" || clean == "seasons") return SEASONS
             return entries.firstOrNull { it.key.equals(clean, ignoreCase = true) }
         }
 

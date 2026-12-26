@@ -7,6 +7,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -25,7 +26,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -122,17 +129,18 @@ fun EngineeringScreen(
 
     val engineeringScrollState = rememberScrollState()
     val isEngineeringScrolled by remember {
-        derivedStateOf { engineeringScrollState.value > 10 }
+        derivedStateOf { engineeringScrollState.value > 15 }
     }
     val engineeringHeaderAlpha by animateFloatAsState(
         targetValue = if (isEngineeringScrolled) 1f else 0f,
         animationSpec = tween(200, easing = FastOutSlowInEasing),
         label = "engineeringHeaderAlpha"
     )
-    val engineeringHeaderColor = lerp(
-        MaterialTheme.colorScheme.surfaceContainer,
-        MaterialTheme.colorScheme.primary,
-        0.04f
+    val engineeringHeaderColor = MaterialTheme.colorScheme.surfaceContainer
+    val animatedTopBarBg by animateColorAsState(
+        targetValue = engineeringHeaderColor,
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        label = "engineeringTopBarBg"
     )
 
     // All spoilers collapsed by default
@@ -239,45 +247,48 @@ fun EngineeringScreen(
         topBar = {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = Color.Transparent,
+                color = animatedTopBarBg,
                 shadowElevation = 0.dp
             ) {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .graphicsLayer { alpha = engineeringHeaderAlpha }
-                            .background(engineeringHeaderColor)
-                    )
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        TopAppBar(
-                            title = { Text("Інженерне меню") },
-                            navigationIcon = {
-                                IconButton(onClick = onBack) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                        contentDescription = "Назад"
-                                    )
-                                }
-                            },
-                            colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = Color.Transparent,
-                                scrolledContainerColor = Color.Transparent
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    TopAppBar(
+                        title = {
+                            Text(
+                                text = "Інженерне меню",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
                             )
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = onBack) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Назад"
+                                )
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = Color.Transparent,
+                            scrolledContainerColor = Color.Transparent
                         )
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f * engineeringHeaderAlpha),
-                            thickness = 1.dp
-                        )
-                    }
+                    )
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f * engineeringHeaderAlpha),
+                        thickness = 1.dp
+                    )
                 }
             }
         }
     ) { innerPadding ->
+        val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(
+                    top = innerPadding.calculateTopPadding(),
+                    start = innerPadding.calculateStartPadding(LocalLayoutDirection.current),
+                    end = innerPadding.calculateEndPadding(LocalLayoutDirection.current)
+                ),
             contentAlignment = Alignment.TopCenter
         ) {
         Column(
@@ -285,7 +296,7 @@ fun EngineeringScreen(
                 .fillMaxWidth()
                 .widthIn(max = 720.dp)
                 .verticalScroll(engineeringScrollState)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 84.dp + bottomInset),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // 1. Версія та історія змін
@@ -302,9 +313,14 @@ fun EngineeringScreen(
                 )
                 Text(
                     text = "v1.5.6\n" +
-                        "• Додано фільтр «Мультсеріали» через MediaCategory.CARTOON_SERIES; чип типу контенту показується першим перед жанрами на картках, екрані деталей і в шорт-шиті.\n" +
-                        "• Уніфіковано спільний VibeTagPill у швидкому перегляді; прозорий низ під жестовою навігацією в MainLibraryScreen.\n" +
-                        "• Збережено гейтинг TV/аніме-серіалів (без TMDB для фільмів/мультфільмів) і блок SEASONS у SeriesAccordionBlock (ThemedEpisodesAccordion очікує підняття даних у FilmDetailPagerScreen).\n\n" +
+                        "• Фільтр «Мультсеріали» (MediaCategory.CARTOON_SERIES): чип типу контенту показується першим перед жанрами, дедублікація тегів та клікабельність чипів на картках, екрані деталей і в шорт-шиті.\n" +
+                        "• Уніфікований VibeTagPill, гейтинг TV/аніме-серіалів (без TMDB для фільмів/мультфільмів) та регулярні сезони (1..N) окремо від спецвипусків.\n" +
+                        "• Статус перегляду «Не переглянуто» / «Переглянуто» в акцентних кольорах теми; блок оцінки й «Ще раз?» показуються лише в «Переглянуто», а кольори блоку оцінки узгоджені з «Ще раз?».\n" +
+                        "• Бейдж «Спільне / Спільний» у RoundedCornerShape(10.dp), уніфіковані теги й перемикачі сезонів у RoundedCornerShape(10.dp) із рамкою, єдина непрозора шапка з жирним заголовком на всіх екранах.\n" +
+                        "• Акордеон і серії: компактна іконка ока для масової відмітки сезону, збереження активного сезону, фіксація кнопок «око» і «+» у верхньому рядку, плавне розкриття опису, біжучий рядок із паузою для довгих назв і святкова мітка лише за збігом.\n" +
+                        "• Блок «Святкові й тематичні» з лічильником переглянутих під активний фільтр (включно з короткометражними роликами).\n" +
+                        "• Прозорий низ під жестовою навігацією без підкладки та системного скраму (Light/Dark/AMOLED і модальні шторки).\n" +
+                        "• Дані та синхронізація: видалення зі спільного списку іншим учасником без відкату під час злиття та захист імені користувача у Firebase при перевстановленні.\n\n" +
                         "v1.5.5\n" +
                         "• Покращили UI: плавніша анімація оцінки та кнопки «Ще раз», компактніші теги й прозорий низ під жестами.\n\n" +
                         "v1.5.4\n" +

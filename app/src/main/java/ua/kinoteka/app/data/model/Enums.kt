@@ -93,18 +93,58 @@ enum class SortDirection {
 enum class MediaCategory(val key: String, val labelUk: String) {
     MOVIE("movie", "Фільми"),
     TV("tv", "Серіали"),
-    CARTOON("cartoon", "Мультфільми");
+    CARTOON("cartoon", "Мультфільми"),
+    CARTOON_SERIES("cartoon_series", "Мультсеріали");
 
     companion object {
         const val ANIMATION_GENRE_ID = 16
 
         fun resolve(mediaType: String, genreIds: List<Int>): MediaCategory {
-            if (genreIds.contains(ANIMATION_GENRE_ID)) return CARTOON
-            return if (mediaType.equals("tv", ignoreCase = true)) TV else MOVIE
+            val isAnimation = genreIds.contains(ANIMATION_GENRE_ID)
+            val isTv = mediaType.equals("tv", ignoreCase = true)
+            return when {
+                isAnimation && isTv -> CARTOON_SERIES
+                isAnimation -> CARTOON
+                isTv -> TV
+                else -> MOVIE
+            }
         }
 
         fun fromKey(key: String?): MediaCategory = entries.find { it.key == key } ?: MOVIE
+
+        fun fromLabelUk(label: String?): MediaCategory? {
+            val normalized = label?.trim()?.lowercase() ?: return null
+            return entries.find {
+                it.labelUk.lowercase() == normalized || it.labelUkSingular.lowercase() == normalized
+            }
+        }
+
+        fun deduplicateGenres(mediaCategory: MediaCategory, genres: List<String>): List<String> {
+            val excluded = buildSet {
+                add(mediaCategory.labelUkSingular.lowercase())
+                add(mediaCategory.labelUk.lowercase())
+                if (mediaCategory == CARTOON || mediaCategory == CARTOON_SERIES) {
+                    add("мультфільм")
+                    add("мультфільми")
+                    add("мультсеріал")
+                    add("мультсеріали")
+                    add("анімація")
+                }
+            }
+            return genres
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && it.lowercase() !in excluded }
+                .distinctBy { it.lowercase() }
+        }
     }
+
+    val labelUkSingular: String
+        get() = when (this) {
+            MOVIE -> "Фільм"
+            TV -> "Серіал"
+            CARTOON -> "Мультфільм"
+            CARTOON_SERIES -> "Мультсеріал"
+        }
 }
 
 object BuiltInTabs {

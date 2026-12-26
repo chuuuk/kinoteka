@@ -52,7 +52,7 @@ class PreferencesRepository(private val context: Context) {
         val SHOW_WHERE_TO_WATCH = booleanPreferencesKey("show_where_to_watch_button")
         val IS_TV_SYNC_ENABLED = booleanPreferencesKey("is_tv_sync_enabled")
         val PAIRED_TV_DEVICE_ID = stringPreferencesKey("paired_tv_device_id")
-        val SHOW_SPECIAL_EPISODES = booleanPreferencesKey("show_special_episodes")
+        val SHOW_REGULAR_SEASONS = booleanPreferencesKey("show_regular_seasons")
         val SHOW_THEMED_EPISODES = booleanPreferencesKey("show_themed_episodes")
         val SHOW_SIMILAR_FILMS = booleanPreferencesKey("show_similar_films")
         val SERIES_BLOCK_ORDER = stringPreferencesKey("series_block_order_json")
@@ -160,7 +160,7 @@ class PreferencesRepository(private val context: Context) {
             showWhereToWatchButton = prefs[Keys.SHOW_WHERE_TO_WATCH] ?: false,
             isTvSyncEnabled = prefs[Keys.IS_TV_SYNC_ENABLED] ?: false,
             pairedTvDeviceId = prefs[Keys.PAIRED_TV_DEVICE_ID] ?: "",
-            showSpecialEpisodes = prefs[Keys.SHOW_SPECIAL_EPISODES] ?: true,
+            showRegularSeasons = prefs[Keys.SHOW_REGULAR_SEASONS] ?: true,
             showThemedEpisodes = prefs[Keys.SHOW_THEMED_EPISODES] ?: false,
             showSimilarFilms = prefs[Keys.SHOW_SIMILAR_FILMS] ?: true,
             seriesBlockOrder = seriesBlockOrder,
@@ -232,8 +232,8 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun setShowSpecialEpisodes(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.SHOW_SPECIAL_EPISODES] = enabled }
+    suspend fun setShowRegularSeasons(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_REGULAR_SEASONS] = enabled }
     }
 
     suspend fun setShowThemedEpisodes(enabled: Boolean) {
@@ -267,6 +267,20 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.WATCHED_SPECIAL_EPISODES] = current
         }
         return nowWatched
+    }
+
+    suspend fun setEpisodesWatchedBatch(episodeKeys: List<String>, markWatched: Boolean) {
+        val keys = episodeKeys.map { it.trim() }.filter { it.isNotBlank() }
+        if (keys.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = (prefs[Keys.WATCHED_SPECIAL_EPISODES] ?: emptySet()).toMutableSet()
+            if (markWatched) {
+                current.addAll(keys)
+            } else {
+                current.removeAll(keys.toSet())
+            }
+            prefs[Keys.WATCHED_SPECIAL_EPISODES] = current
+        }
     }
 
     suspend fun setCustomFirebaseConfig(config: FirebaseCustomConfig?) {
@@ -450,7 +464,7 @@ class PreferencesRepository(private val context: Context) {
             it[Keys.SHOW_WHERE_TO_WATCH] = false
             it[Keys.IS_TV_SYNC_ENABLED] = false
             it[Keys.PAIRED_TV_DEVICE_ID] = ""
-            it[Keys.SHOW_SPECIAL_EPISODES] = true
+            it[Keys.SHOW_REGULAR_SEASONS] = true
             it[Keys.SHOW_THEMED_EPISODES] = false
             it[Keys.SHOW_SIMILAR_FILMS] = true
             it.remove(Keys.SERIES_BLOCK_ORDER)

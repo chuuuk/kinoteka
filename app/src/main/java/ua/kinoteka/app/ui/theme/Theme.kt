@@ -133,6 +133,10 @@ fun KinotekaTheme(
             SideEffect {
                 val window = (view.context as? Activity)?.window
                 if (window != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        window.isNavigationBarContrastEnforced = false
+                    }
+                    window.navigationBarColor = android.graphics.Color.TRANSPARENT
                     val controller = WindowCompat.getInsetsController(window, window.decorView)
                     controller.isAppearanceLightStatusBars = !isDark
                     controller.isAppearanceLightNavigationBars = !isDark

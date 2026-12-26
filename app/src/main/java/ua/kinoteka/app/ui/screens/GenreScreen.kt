@@ -1,6 +1,8 @@
 package ua.kinoteka.app.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -10,9 +12,17 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -25,6 +35,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,10 +53,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import ua.kinoteka.app.data.local.FilmEntity
+import ua.kinoteka.app.data.model.MediaCategory
 import ua.kinoteka.app.data.model.ViewMode
 import ua.kinoteka.app.ui.components.ActionBannerModel
 import ua.kinoteka.app.ui.components.FilmListCard
@@ -73,9 +88,15 @@ fun GenreScreen(
     val otherUsers by viewModel.otherRegisteredUsers.collectAsState()
     val peerLibraryIndex by viewModel.peerLibraryIndex.collectAsState()
     val sharedListFilmIds by viewModel.sharedListFilmIds.collectAsState()
-    val genreFilms = remember(allFilms, genreName) {
+    val matchedCategory = remember(genreName) { MediaCategory.fromLabelUk(genreName) }
+    val genreFilms = remember(allFilms, genreName, matchedCategory) {
         allFilms.filter { film ->
-            film.genres.any { it.equals(genreName, ignoreCase = true) }
+            if (matchedCategory != null) {
+                MediaCategory.resolve(film.mediaType, film.genreIds) == matchedCategory ||
+                    film.genres.any { it.equals(genreName, ignoreCase = true) }
+            } else {
+                film.genres.any { it.equals(genreName, ignoreCase = true) }
+            }
         }.sortedByDescending { it.addedAt }
     }
 
@@ -124,36 +145,62 @@ fun GenreScreen(
             )
         },
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "$genreName (${genreFilms.size})",
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+            val headerSurfaceColor = MaterialTheme.colorScheme.surfaceContainer
+            val isScrolled by remember(prefs.viewMode, listState, gridState) {
+                derivedStateOf {
+                    if (prefs.viewMode == ViewMode.LIST) {
+                        listState.canScrollBackward
+                    } else {
+                        gridState.canScrollBackward
                     }
-                },
-                actions = {
-                    IconButton(onClick = { viewModel.toggleViewMode() }) {
-                        Icon(
-                            imageVector = if (prefs.viewMode == ViewMode.LIST) {
-                                Icons.Rounded.GridView
-                            } else {
-                                Icons.AutoMirrored.Rounded.FormatListBulleted
-                            },
-                            contentDescription = "Змінити вигляд"
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
+                }
+            }
+            val animatedHeaderBg by animateColorAsState(
+                targetValue = headerSurfaceColor,
+                animationSpec = tween(200, easing = FastOutSlowInEasing),
+                label = "genreTopBarBg"
             )
+            val genreHeaderAlpha by animateFloatAsState(
+                targetValue = if (isScrolled) 1f else 0f,
+                animationSpec = tween(200, easing = FastOutSlowInEasing),
+                label = "genreHeaderAlpha"
+            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = "$genreName (${genreFilms.size})",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = { viewModel.toggleViewMode() }) {
+                            Icon(
+                                imageVector = if (prefs.viewMode == ViewMode.LIST) {
+                                    Icons.Rounded.GridView
+                                } else {
+                                    Icons.AutoMirrored.Rounded.FormatListBulleted
+                                },
+                                contentDescription = "Змінити вигляд"
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = animatedHeaderBg,
+                        scrolledContainerColor = headerSurfaceColor
+                    )
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f * genreHeaderAlpha))
+            }
         }
     ) { innerPadding ->
+        val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val itemFadeInSpec = remember { tween<Float>(220, easing = FastOutSlowInEasing) }
         val itemFadeOutSpec = remember { tween<Float>(180, easing = FastOutSlowInEasing) }
         val itemPlacementSpec = remember {
@@ -168,14 +215,18 @@ fun GenreScreen(
             label = "genreViewModeTransition",
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(
+                    top = innerPadding.calculateTopPadding(),
+                    start = innerPadding.calculateStartPadding(LocalLayoutDirection.current),
+                    end = innerPadding.calculateEndPadding(LocalLayoutDirection.current)
+                )
         ) { mode ->
             Box(modifier = Modifier.fillMaxSize()) {
                 if (mode == ViewMode.LIST) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + bottomInset),
                         verticalArrangement = Arrangement.spacedBy(prefs.listDensity.listSpacingDp.dp)
                     ) {
                         itemsIndexed(genreFilms, key = { _, f -> f.id }) { index, film ->
@@ -217,7 +268,7 @@ fun GenreScreen(
                         state = gridState,
                         columns = GridCells.Fixed(prefs.shelfColumns),
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + bottomInset),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {

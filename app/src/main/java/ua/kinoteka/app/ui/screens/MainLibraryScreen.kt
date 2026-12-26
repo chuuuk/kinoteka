@@ -38,13 +38,18 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -206,7 +211,6 @@ import ua.kinoteka.app.ui.components.ListFastScrollBar
 import ua.kinoteka.app.ui.components.PosterImage
 import ua.kinoteka.app.ui.components.ReorderableTabRow
 import ua.kinoteka.app.ui.components.ScrollToTopButton
-import ua.kinoteka.app.ui.components.SharedBadgeChip
 import ua.kinoteka.app.ui.components.SpecialDisplayItem
 import ua.kinoteka.app.ui.components.SpecialsStackedBarCard
 import ua.kinoteka.app.ui.components.TabDeleteConfirmDialog
@@ -641,9 +645,9 @@ fun MainLibraryScreen(
                     filterScrollCollapsePx = 0f
                 }
 
-                if (dy < -12f && !lockSearchBarVisible) {
+                if (dy > 12f && !lockSearchBarVisible) {
                     isSearchBarVisible = false
-                } else if (dy > 10f) {
+                } else if (dy < -10f) {
                     isSearchBarVisible = true
                 }
                 return Offset.Zero
@@ -651,11 +655,7 @@ fun MainLibraryScreen(
         }
     }
 
-    val headerSurfaceColor = lerp(
-        MaterialTheme.colorScheme.surfaceContainer,
-        MaterialTheme.colorScheme.primary,
-        0.04f
-    )
+    val headerSurfaceColor = MaterialTheme.colorScheme.surfaceContainer
 
     fun handleToggleWatched(film: FilmEntity) {
         viewModel.toggleWatched(film) { previous, updated ->
@@ -686,18 +686,18 @@ fun MainLibraryScreen(
             )
         }
     ) { innerPadding ->
+        val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         Row(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
-                .padding(bottom = innerPadding.calculateBottomPadding())
+                .padding(top = innerPadding.calculateTopPadding(), start = innerPadding.calculateStartPadding(LocalLayoutDirection.current), end = innerPadding.calculateEndPadding(LocalLayoutDirection.current))
         ) {
             if (windowInfo.useNavigationRail && tabs.isNotEmpty()) {
                 NavigationRail(
                     containerColor = headerSurfaceColor,
                     modifier = Modifier
                         .fillMaxHeight()
-                        .statusBarsPadding()
                 ) {
                     Column(
                         modifier = Modifier
@@ -767,6 +767,7 @@ fun MainLibraryScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
+                    .nestedScroll(searchBarNestedScroll)
             ) {
             // Distinct Tonal Header Block
             Surface(
@@ -778,7 +779,6 @@ fun MainLibraryScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .statusBarsPadding()
                 ) {
                     // Smoothly morph between standard TopAppBar and contextual Multi-Select Edit Bar
                     AnimatedContent(
@@ -1608,9 +1608,8 @@ fun MainLibraryScreen(
                         state = discoverListState,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f)
-                            .nestedScroll(searchBarNestedScroll),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 84.dp),
+                            .weight(1f),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 84.dp + bottomInset),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         item(key = "discover_header") {
@@ -1720,7 +1719,6 @@ fun MainLibraryScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .nestedScroll(searchBarNestedScroll)
                 ) { pageIndex ->
                     val pageTab = tabs.getOrNull(pageIndex) ?: return@HorizontalPager
                     val pageIsCustomTab = !pageTab.isBuiltIn
@@ -1775,15 +1773,15 @@ fun MainLibraryScreen(
                         ) { mode ->
                             Box(modifier = Modifier.fillMaxSize()) {
                                 if (mode == ViewMode.LIST && !isWideListGrid) {
-                                    LazyColumn(
-                                        state = pageListState,
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentPadding = PaddingValues(
-                                            start = 16.dp,
-                                            end = 16.dp,
-                                            top = 8.dp,
-                                            bottom = 84.dp
-                                        ),
+                                     LazyColumn(
+                                         state = pageListState,
+                                         modifier = Modifier.fillMaxSize(),
+                                         contentPadding = PaddingValues(
+                                             start = 16.dp,
+                                             end = 16.dp,
+                                             top = 8.dp,
+                                             bottom = 84.dp + bottomInset
+                                         ),
                                         verticalArrangement = Arrangement.spacedBy(prefs.listDensity.listSpacingDp.dp)
                                     ) {
                                         items(displayItems, key = { it.stableKey }) { displayItem ->
@@ -2039,16 +2037,16 @@ fun MainLibraryScreen(
                                         modifier = Modifier.align(Alignment.CenterEnd)
                                     )
                                 } else if (mode == ViewMode.LIST && isWideListGrid) {
-                                    LazyVerticalGrid(
-                                        state = pageGridState,
-                                        columns = GridCells.Adaptive(minSize = 320.dp),
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentPadding = PaddingValues(
-                                            start = 16.dp,
-                                            end = 16.dp,
-                                            top = 8.dp,
-                                            bottom = 84.dp
-                                        ),
+                                     LazyVerticalGrid(
+                                         state = pageGridState,
+                                         columns = GridCells.Adaptive(minSize = 320.dp),
+                                         modifier = Modifier.fillMaxSize(),
+                                         contentPadding = PaddingValues(
+                                             start = 16.dp,
+                                             end = 16.dp,
+                                             top = 8.dp,
+                                             bottom = 84.dp + bottomInset
+                                         ),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         verticalArrangement = Arrangement.spacedBy(prefs.listDensity.listSpacingDp.dp)
                                     ) {
@@ -2314,16 +2312,16 @@ fun MainLibraryScreen(
                                         modifier = Modifier.align(Alignment.CenterEnd)
                                     )
                                 } else {
-                                    LazyVerticalGrid(
-                                        state = pageGridState,
-                                        columns = if (isWideListGrid) GridCells.Adaptive(minSize = 136.dp) else GridCells.Fixed(prefs.shelfColumns),
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentPadding = PaddingValues(
-                                            start = 16.dp,
-                                            end = 16.dp,
-                                            top = 8.dp,
-                                            bottom = 84.dp
-                                        ),
+                                     LazyVerticalGrid(
+                                         state = pageGridState,
+                                         columns = if (isWideListGrid) GridCells.Adaptive(minSize = 136.dp) else GridCells.Fixed(prefs.shelfColumns),
+                                         modifier = Modifier.fillMaxSize(),
+                                         contentPadding = PaddingValues(
+                                             start = 16.dp,
+                                             end = 16.dp,
+                                             top = 8.dp,
+                                             bottom = 84.dp + bottomInset
+                                         ),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {

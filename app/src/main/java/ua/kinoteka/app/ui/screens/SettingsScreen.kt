@@ -6,6 +6,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -31,13 +32,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -506,17 +513,18 @@ fun SettingsScreen(
 
     val settingsScrollState = rememberScrollState()
     val isSettingsScrolled by remember {
-        derivedStateOf { settingsScrollState.value > 10 }
+        derivedStateOf { settingsScrollState.value > 15 }
     }
     val settingsHeaderAlpha by animateFloatAsState(
         targetValue = if (isSettingsScrolled) 1f else 0f,
         animationSpec = tween(200, easing = FastOutSlowInEasing),
         label = "settingsHeaderAlpha"
     )
-    val themeHeaderColor = lerp(
-        MaterialTheme.colorScheme.surfaceContainer,
-        MaterialTheme.colorScheme.primary,
-        0.04f
+    val themeHeaderColor = MaterialTheme.colorScheme.surfaceContainer
+    val animatedTopBarBg by animateColorAsState(
+        targetValue = themeHeaderColor,
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        label = "settingsTopBarBg"
     )
 
     Scaffold(
@@ -525,35 +533,32 @@ fun SettingsScreen(
         topBar = {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = Color.Transparent,
+                color = animatedTopBarBg,
                 shadowElevation = 0.dp
             ) {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .graphicsLayer { alpha = settingsHeaderAlpha }
-                            .background(themeHeaderColor)
-                    )
-
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        TopAppBar(
-                            title = { Text("Налаштування") },
-                            navigationIcon = {
-                                IconButton(onClick = onBack) {
-                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
-                                }
-                            },
-                            colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = Color.Transparent,
-                                scrolledContainerColor = Color.Transparent
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    TopAppBar(
+                        title = {
+                            Text(
+                                text = "Налаштування",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
                             )
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = Color.Transparent,
+                            scrolledContainerColor = Color.Transparent
                         )
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f * settingsHeaderAlpha),
-                            thickness = 1.dp
-                        )
-                    }
+                    )
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f * settingsHeaderAlpha),
+                        thickness = 1.dp
+                    )
                 }
             }
         },
@@ -629,10 +634,15 @@ fun SettingsScreen(
             }
         }
     ) { innerPadding ->
+        val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(
+                    top = innerPadding.calculateTopPadding(),
+                    start = innerPadding.calculateStartPadding(LocalLayoutDirection.current),
+                    end = innerPadding.calculateEndPadding(LocalLayoutDirection.current)
+                ),
             contentAlignment = Alignment.TopCenter
         ) {
         Column(
@@ -640,7 +650,7 @@ fun SettingsScreen(
                 .fillMaxWidth()
                 .widthIn(max = 720.dp)
                 .verticalScroll(settingsScrollState)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 84.dp + bottomInset),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // 1. Single-tap «Акаунт» card (visible only when signed in; no expand chevron)
@@ -1135,16 +1145,16 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. Функції карток (Де подивитись, Відкрити на TV, Спеціальні епізоди, Схожі)
+            // 4. Функції карток (Де подивитись, Відкрити на TV, Сезони та серії, Схожі)
             val activeCardFeaturesCount = listOf(
                 savedPrefs.showWhereToWatchButton,
                 savedPrefs.isTvSyncEnabled,
-                savedPrefs.showSpecialEpisodes,
+                savedPrefs.showRegularSeasons,
                 savedPrefs.showSimilarFilms
             ).count { it }
             SettingsAccordionCard(
                 title = "Функції карток",
-                subtitle = "Увімкнено: $activeCardFeaturesCount з 4 · Де подивитись, TV, спецвипуски, схожі",
+                subtitle = "Увімкнено: $activeCardFeaturesCount з 4 · Де подивитись, TV, сезони, схожі",
                 expanded = cardFeaturesExpanded,
                 onToggle = { cardFeaturesExpanded = !cardFeaturesExpanded }
             ) {
@@ -1391,7 +1401,7 @@ fun SettingsScreen(
                     modifier = Modifier.padding(vertical = 2.dp)
                 )
 
-                // «Спеціальні епізоди» toggle (TV Season 0 specials grouped by holiday/theme)
+                // «Сезони та серії» toggle (TV regular seasons 1..N accordion on series cards/details)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1399,20 +1409,20 @@ fun SettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(
-                            text = "Спеціальні епізоди",
+                            text = "Сезони та серії",
                             style = MaterialTheme.typography.bodyLarge,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Спеціальні епізоди та тематичні серії (Season 0 + регулярні сезони) на картках серіалів",
+                            text = "Регулярні сезони (1..N) з епізодами та відмітками перегляду на картках серіалів",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Switch(
-                        checked = savedPrefs.showSpecialEpisodes,
-                        onCheckedChange = { viewModel.setShowSpecialEpisodes(it) }
+                        checked = savedPrefs.showRegularSeasons,
+                        onCheckedChange = { viewModel.setShowRegularSeasons(it) }
                     )
                 }
 

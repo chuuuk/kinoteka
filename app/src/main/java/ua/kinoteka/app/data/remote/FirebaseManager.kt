@@ -285,14 +285,30 @@ class FirebaseManager(private val context: Context) {
         AppLogger.info(LogSource.FIREBASE, "Вихід з акаунту виконано")
     }
 
-    suspend fun upsertCurrentUser(displayName: String) {
+    suspend fun upsertCurrentUser(displayName: String, preferRemote: Boolean = true) {
         val db = activeFirestore ?: return
         val user = activeAuth?.currentUser ?: return
         val email = user.email.orEmpty().trim()
-        val resolvedName = displayName.trim()
-            .ifBlank { user.displayName?.trim().orEmpty() }
-            .ifBlank { email.substringBefore("@") }
-            .ifBlank { "Користувач" }
+
+        var remoteName: String? = null
+        try {
+            val doc = db.collection(COLLECTION_USERS).document(user.uid).get(Source.SERVER).await()
+            remoteName = doc.getString("displayName")?.trim()?.takeIf { it.isNotBlank() }
+        } catch (_: Exception) {}
+
+        val resolvedName = if (preferRemote) {
+            remoteName.orEmpty()
+                .ifBlank { displayName.trim() }
+                .ifBlank { user.displayName?.trim().orEmpty() }
+                .ifBlank { email.substringBefore("@") }
+                .ifBlank { "Користувач" }
+        } else {
+            displayName.trim()
+                .ifBlank { remoteName.orEmpty() }
+                .ifBlank { user.displayName?.trim().orEmpty() }
+                .ifBlank { email.substringBefore("@") }
+                .ifBlank { "Користувач" }
+        }
 
         try {
             val currentDoc = runCatching {

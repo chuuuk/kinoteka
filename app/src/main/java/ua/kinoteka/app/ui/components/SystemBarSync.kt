@@ -1,6 +1,7 @@
 package ua.kinoteka.app.ui.components
 
 import android.app.Activity
+import android.os.Build
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -24,6 +25,10 @@ fun SyncDialogWindowSystemBars() {
     SideEffect {
         val dialogWindow = (view.parent as? DialogWindowProvider)?.window
         val targetWindow = dialogWindow ?: activityWindow ?: return@SideEffect
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            targetWindow.isNavigationBarContrastEnforced = false
+        }
+        targetWindow.navigationBarColor = android.graphics.Color.TRANSPARENT
         val controller = WindowCompat.getInsetsController(targetWindow, view)
         controller.isAppearanceLightStatusBars = isLightSurface
         controller.isAppearanceLightNavigationBars = isLightSurface

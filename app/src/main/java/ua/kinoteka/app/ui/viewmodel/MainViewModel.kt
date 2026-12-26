@@ -2564,9 +2564,11 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
 
     // --- Card Features: Special Episodes, Themed Episodes, Block Order, Similar Films & Watch Target ---
 
-    fun setShowSpecialEpisodes(enabled: Boolean) {
+
+
+    fun setShowRegularSeasons(enabled: Boolean) {
         viewModelScope.launch {
-            repository.preferencesRepository.setShowSpecialEpisodes(enabled)
+            repository.preferencesRepository.setShowRegularSeasons(enabled)
         }
     }
 
@@ -2592,6 +2594,11 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         setSeriesBlockOrder(ua.kinoteka.app.data.model.SeriesAccordionBlock.defaultOrder)
     }
 
+    suspend fun loadTvRegularSeasons(
+        tmdbId: Int,
+        seasonsCount: Int
+    ): List<SpecialEpisodeItem> = repository.getTvRegularSeasons(tmdbId, seasonsCount)
+
     suspend fun loadTvSpecialEpisodes(
         tmdbId: Int,
         seasonsCount: Int? = null,
@@ -2609,6 +2616,12 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     fun toggleWatchedSpecialEpisode(episodeKey: String) {
         viewModelScope.launch {
             repository.toggleWatchedSpecialEpisode(episodeKey)
+        }
+    }
+
+    fun setEpisodesWatchedBatch(episodeKeys: List<String>, markWatched: Boolean) {
+        viewModelScope.launch {
+            repository.setEpisodesWatchedBatch(episodeKeys, markWatched)
         }
     }
 

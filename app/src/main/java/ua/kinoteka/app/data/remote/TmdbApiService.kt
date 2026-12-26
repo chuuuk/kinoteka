@@ -1110,8 +1110,11 @@ class TmdbApiService(private val client: OkHttpClient) {
                 query.categories.contains(MediaCategory.CARTOON)
             val wantTv = query.categories.isEmpty() ||
                 query.categories.contains(MediaCategory.TV) ||
-                query.categories.contains(MediaCategory.CARTOON)
+                query.categories.contains(MediaCategory.CARTOON) ||
+                query.categories.contains(MediaCategory.CARTOON_SERIES)
             val onlyCartoon = query.categories == setOf(MediaCategory.CARTOON)
+            val onlyCartoonSeries = query.categories == setOf(MediaCategory.CARTOON_SERIES)
+            val forceCartoonGenre = onlyCartoon || onlyCartoonSeries
 
             val combined = mutableListOf<TmdbSearchResult>()
 
@@ -1119,7 +1122,7 @@ class TmdbApiService(private val client: OkHttpClient) {
                 val params = buildDiscoverParams(
                     mediaType = "movie",
                     query = query,
-                    forceCartoonGenre = onlyCartoon
+                    forceCartoonGenre = forceCartoonGenre
                 )
                 runCatching {
                     val json = executeGet("/discover/movie", params, apiKey)
@@ -1144,7 +1147,7 @@ class TmdbApiService(private val client: OkHttpClient) {
             if (deduped.any { !TitleLocalizationHelper.isValidDisplayTitle(it.title) }) {
                 val enTitlesById = mutableMapOf<String, String>()
                 if (wantMovies) {
-                    val enParams = buildDiscoverParams("movie", query, onlyCartoon).toMutableMap()
+                    val enParams = buildDiscoverParams("movie", query, forceCartoonGenre).toMutableMap()
                     enParams["language"] = "en-US"
                     runCatching {
                         val json = executeGet("/discover/movie", enParams, apiKey)
@@ -1154,7 +1157,7 @@ class TmdbApiService(private val client: OkHttpClient) {
                     }
                 }
                 if (wantTv) {
-                    val enParams = buildDiscoverParams("tv", query, onlyCartoon).toMutableMap()
+                    val enParams = buildDiscoverParams("tv", query, forceCartoonGenre).toMutableMap()
                     enParams["language"] = "en-US"
                     runCatching {
                         val json = executeGet("/discover/tv", enParams, apiKey)
@@ -1319,6 +1322,27 @@ class TmdbApiService(private val client: OkHttpClient) {
             compareBy<ua.kinoteka.app.data.model.SpecialEpisodeItem> { it.seasonNumber }
                 .thenBy { it.episodeNumber }
         )
+    }
+
+    /**
+     * Loads standard TMDB seasons 1..N for a TV series.
+     */
+    suspend fun fetchTvRegularSeasons(
+        tmdbId: Int,
+        apiKey: String,
+        numSeasons: Int
+    ): List<ua.kinoteka.app.data.model.SpecialEpisodeItem> = withContext(Dispatchers.IO) {
+        val results = java.util.Collections.synchronizedList(mutableListOf<ua.kinoteka.app.data.model.SpecialEpisodeItem>())
+        coroutineScope {
+            val maxSeason = minOf(numSeasons, 20)
+            for (s in 1..maxSeason) {
+                launch {
+                    val sEpisodes = fetchSeasonEpisodes(tmdbId, s, apiKey, null)
+                    results.addAll(sEpisodes)
+                }
+            }
+        }
+        results.sortedWith(compareBy<ua.kinoteka.app.data.model.SpecialEpisodeItem> { it.seasonNumber }.thenBy { it.episodeNumber })
     }
 
     private suspend fun fetchSeasonEpisodes(

@@ -111,6 +111,7 @@ class KinotekaRepository(
     private val collectionDetailsCache = ConcurrentHashMap<Int, TmdbCollectionDetails>()
     private val vibeTagsInFlight = ConcurrentHashMap<String, Boolean>()
     private val tasteEvalCache = ConcurrentHashMap<String, TasteEvaluationResult>()
+    private val recentlyRemovedSharedFilms = ConcurrentHashMap<String, Long>()
     private val cloudWriteDebounceMs = 2000L
     private val pendingCloudFilms = ConcurrentHashMap<String, Pair<FilmEntity, List<String>>>()
     private val cloudFlushJobs = ConcurrentHashMap<String, kotlinx.coroutines.Job>()
@@ -349,6 +350,10 @@ class KinotekaRepository(
             }
             _sharedListFilmIds.value = activeSharedIds.toSet()
 
+            val knownSharedListNames = sharedListsCache.values
+                .map { it.name.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+                .toSet()
             val existingLocalById = filmDao.getAllFilmsOnce().associateBy { it.id }
             val allIds = (personalFilmsCache.keys + sharedFilmFallback.keys).distinct()
             val mergedFilms = allIds.mapNotNull { filmId ->
@@ -356,7 +361,10 @@ class KinotekaRepository(
                 val localExisting = existingLocalById[filmId]
                 val sharedListsForFilm = sharedMembershipsByFilm[filmId].orEmpty()
                 if (personal != null) {
-                    val combinedLists = (personal.customLists + sharedListsForFilm).distinct()
+                    val personalOnlyLists = personal.customLists.filter {
+                        it.trim().lowercase() !in knownSharedListNames
+                    }
+                    val combinedLists = (personalOnlyLists + sharedListsForFilm).distinct()
                     val preservedVibes = personal.vibeTags.ifEmpty { localExisting?.vibeTags.orEmpty() }
                     val preservedThemed = if (personal.themedEpisodesJson.isNotBlank() && personal.themedEpisodesJson != "[]") {
                         personal.themedEpisodesJson
@@ -479,7 +487,18 @@ class KinotekaRepository(
             },
             onSharedListFilms = { listDocId, films ->
                 repoScope.launch {
-                    sharedListFilmsCache[listDocId] = films.associateBy { it.id }
+                    val now = System.currentTimeMillis()
+                    val filtered = films.filter { film ->
+                        val key = "${listDocId}_${film.id}"
+                        val removedAt = recentlyRemovedSharedFilms[key] ?: 0L
+                        if (now - removedAt < 5000L) {
+                            false
+                        } else {
+                            if (removedAt > 0L) recentlyRemovedSharedFilms.remove(key)
+                            true
+                        }
+                    }
+                    sharedListFilmsCache[listDocId] = filtered.associateBy { it.id }
                     rebuildMergedRoomState()
                 }
             },
@@ -506,8 +525,7 @@ class KinotekaRepository(
             },
             onRemoteDisplayName = { remoteName ->
                 repoScope.launch {
-                    val currentName = preferencesRepository.getPreferencesOnce().displayName.trim()
-                    if (currentName.isBlank() && remoteName.isNotBlank()) {
+                    if (remoteName.isNotBlank()) {
                         preferencesRepository.setDisplayName(remoteName)
                     }
                 }
@@ -624,7 +642,7 @@ class KinotekaRepository(
         preferencesRepository.commitEditableSettings(draft)
         if (firebaseManager.isSignedIn) {
             if (newName != previousName) {
-                firebaseManager.upsertCurrentUser(newName)
+                firebaseManager.upsertCurrentUser(newName, preferRemote = false)
             }
             if (isCurrentUserAdminNow) {
                 val savedNow = preferencesRepository.getPreferencesOnce()
@@ -708,6 +726,16 @@ class KinotekaRepository(
 
     suspend fun adminDeleteUserPreservingHistory(targetUser: AppUser): Result<Unit> = runOnAppScope {
         firebaseManager.adminDeleteUserPreservingHistory(targetUser)
+    }
+
+    suspend fun getTvRegularSeasons(
+        tmdbId: Int,
+        numSeasons: Int
+    ): List<SpecialEpisodeItem> {
+        if (tmdbId <= 0) return emptyList()
+        val apiKey = effectiveTmdbKey()
+        if (apiKey.isBlank()) return emptyList()
+        return tmdbApi.fetchTvRegularSeasons(tmdbId, apiKey, numSeasons)
     }
 
     /**
@@ -965,6 +993,9 @@ class KinotekaRepository(
     suspend fun toggleWatchedSpecialEpisode(episodeKey: String): Boolean =
         preferencesRepository.toggleWatchedSpecialEpisode(episodeKey)
 
+    suspend fun setEpisodesWatchedBatch(episodeKeys: List<String>, markWatched: Boolean) =
+        preferencesRepository.setEpisodesWatchedBatch(episodeKeys, markWatched)
+
     /**
      * Lazily loads similar movies/TV shows for [film] (cached in memory per film.id).
      * Uses TMDB recommendations/similar and enriches with brief Ukrainian «Чому схоже» notes
@@ -1095,8 +1126,8 @@ class KinotekaRepository(
 
                 if (firebaseManager.isSignedIn && config.firebaseConfig != null) {
                     val updated = preferencesRepository.getPreferencesOnce()
-                    firebaseManager.upsertCurrentUser(updated.displayName)
-                    firebaseManager.migrateLegacyFilmsIfEligible(updated.displayName)
+                    val restoredName = restoreOrUpsertDisplayName(updated.displayName)
+                    firebaseManager.migrateLegacyFilmsIfEligible(restoredName)
                     startCloudSync()
                     pullSharedApiKeysIfAvailable()
                     NotificationPollWorker.schedule(appContext)
@@ -1667,6 +1698,7 @@ class KinotekaRepository(
         }
         removedSharedLists.forEach { listName ->
             val docId = sharedDocIdByName[listName] ?: return@forEach
+            recentlyRemovedSharedFilms["${docId}_${film.id}"] = System.currentTimeMillis()
             firebaseManager.deleteFilmFromSharedList(docId, film.id)
         }
     }
@@ -1938,8 +1970,14 @@ class KinotekaRepository(
             inWatchlist = inWatchlist,
             updatedAt = System.currentTimeMillis()
         )
+        val previousLists = film.customLists
         filmDao.upsert(updated)
-        syncFilmToCloudDestinations(updated, previousLists = film.customLists)
+        try {
+            pushCloudFilm(updated, previousLists = previousLists)
+        } catch (e: Exception) {
+            filmDao.upsert(film)
+            throw e
+        }
         return updated
     }
 
@@ -1951,6 +1989,8 @@ class KinotekaRepository(
         if (films.isEmpty()) return
         val sharedDocIdByName = sharedDocIdByNameMap()
         val allIds = films.map { it.id }
+        val previousFilms = films.map { film -> filmDao.getById(film.id) ?: film }
+
         syncMergeMutex.withLock {
             val idsToRemove = films.filter { it.isPersonal }.map { it.id }.toSet()
             if (idsToRemove.isNotEmpty()) {
@@ -1961,7 +2001,25 @@ class KinotekaRepository(
         allIds.chunked(500).forEach { chunk ->
             filmDao.deleteByIds(chunk)
         }
-        firebaseManager.deleteFilmsBatch(films, sharedDocIdByName)
+        try {
+            films.forEach { film ->
+                val removedSharedLists = film.customLists.filter { sharedDocIdByName.containsKey(it) }
+                removedSharedLists.forEach { listName ->
+                    val docId = sharedDocIdByName[listName] ?: return@forEach
+                    recentlyRemovedSharedFilms["${docId}_${film.id}"] = System.currentTimeMillis()
+                }
+            }
+            firebaseManager.deleteFilmsBatch(films, sharedDocIdByName)
+        } catch (e: Exception) {
+            previousFilms.forEach { filmDao.upsert(it) }
+            syncMergeMutex.withLock {
+                previousFilms.filter { it.isPersonal }.forEach {
+                    personalFilmsCache = personalFilmsCache + (it.id to it)
+                }
+            }
+            rebuildMergedRoomState()
+            throw e
+        }
     }
 
     suspend fun resolveTrailerKey(film: FilmEntity): String? {
