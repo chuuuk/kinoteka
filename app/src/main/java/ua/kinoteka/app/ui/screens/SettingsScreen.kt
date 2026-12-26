@@ -172,6 +172,7 @@ import ua.kinoteka.app.ui.components.KinotekaSnackbarHost
 import ua.kinoteka.app.ui.components.TabDeleteConfirmDialog
 import ua.kinoteka.app.ui.components.UnifiedAiSettingsSpoiler
 import ua.kinoteka.app.ui.components.UniversalConfigDialog
+import ua.kinoteka.app.ui.util.rememberImeDismissal
 import ua.kinoteka.app.ui.viewmodel.LibraryTab
 import ua.kinoteka.app.ui.viewmodel.MainViewModel
 import ua.kinoteka.app.util.BackupManager
@@ -228,6 +229,24 @@ fun SettingsScreen(
     val haptics = LocalHapticFeedback.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val dismissIme = rememberImeDismissal()
+
+    val onBackWrapped: () -> Unit = {
+        dismissIme.dismiss()
+        onBack()
+    }
+    val onOpenBulkImportWrapped: () -> Unit = {
+        dismissIme.dismiss()
+        onOpenBulkImport()
+    }
+    val onOpenEngineeringWrapped: () -> Unit = {
+        dismissIme.dismiss()
+        onOpenEngineering()
+    }
+    val onOpenQuickSignInExportWrapped: (String?) -> Unit = { uid ->
+        dismissIme.dismiss()
+        onOpenQuickSignInExport(uid)
+    }
 
     // Live system notification / alarm / battery optimization permission states
     var notificationsAllowed by remember {
@@ -520,12 +539,12 @@ fun SettingsScreen(
         animationSpec = tween(200, easing = FastOutSlowInEasing),
         label = "settingsHeaderAlpha"
     )
-    val themeHeaderColor = MaterialTheme.colorScheme.surfaceContainer
-    val animatedTopBarBg by animateColorAsState(
-        targetValue = themeHeaderColor,
-        animationSpec = tween(200, easing = FastOutSlowInEasing),
-        label = "settingsTopBarBg"
+    val themeHeaderColor = lerp(
+        MaterialTheme.colorScheme.surfaceContainer,
+        MaterialTheme.colorScheme.primary,
+        0.04f
     )
+    val animatedTopBarBg = themeHeaderColor.copy(alpha = settingsHeaderAlpha)
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -546,7 +565,7 @@ fun SettingsScreen(
                             )
                         },
                         navigationIcon = {
-                            IconButton(onClick = onBack) {
+                            IconButton(onClick = onBackWrapped) {
                                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
                             }
                         },
@@ -773,7 +792,7 @@ fun SettingsScreen(
 
                     // Prominent lightweight Quick Sign-In Bundle Export button (opens full-screen destination)
                     Button(
-                        onClick = { onOpenQuickSignInExport(null) },
+                        onClick = { onOpenQuickSignInExportWrapped(null) },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1426,6 +1445,31 @@ fun SettingsScreen(
                     )
                 }
 
+                // «Тематичні серії» toggle (themed/special episode chips inside the «Сезони та серії» accordion)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Тематичні серії",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Святкові й тематичні епізоди (Season 0) як чипи у розділі «Сезони та серії»",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = savedPrefs.showThemedEpisodes,
+                        onCheckedChange = { viewModel.setShowThemedEpisodes(it) }
+                    )
+                }
+
                 HorizontalDivider(
                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
                     modifier = Modifier.padding(vertical = 2.dp)
@@ -1571,7 +1615,7 @@ fun SettingsScreen(
                 onToggle = { dataExpanded = !dataExpanded }
             ) {
                 OutlinedButton(
-                    onClick = onOpenBulkImport,
+                    onClick = onOpenBulkImportWrapped,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
@@ -1831,7 +1875,7 @@ fun SettingsScreen(
                             if (versionTapCount >= 5) {
                                 versionTapCount = 0
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onOpenEngineering()
+                                onOpenEngineeringWrapped()
                             }
                         }
                         .padding(horizontal = 4.dp, vertical = 4.dp)
@@ -1866,7 +1910,7 @@ fun SettingsScreen(
             },
             onExportQuickSignInForUser = { user ->
                 showAdminUsersSheet = false
-                onOpenQuickSignInExport(user.uid)
+                onOpenQuickSignInExportWrapped(user.uid)
             },
             onNotify = { msg ->
                 scope.launch { snackbarHostState.showSnackbar(msg) }
@@ -2105,7 +2149,7 @@ fun SettingsScreen(
                 showAccountModal = false
                 viewModel.signOut()
                 Toast.makeText(context, "Ви вийшли з акаунту", Toast.LENGTH_SHORT).show()
-                onBack()
+                onBackWrapped()
             }
         )
     }

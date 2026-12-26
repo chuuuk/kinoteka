@@ -67,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import ua.kinoteka.app.ui.components.KinotekaSnackbarHost
+import ua.kinoteka.app.ui.util.rememberImeDismissal
 import ua.kinoteka.app.ui.viewmodel.MainViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -78,6 +79,11 @@ fun BulkImportScreen(
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val dismissIme = rememberImeDismissal()
+    val onBackWrapped: () -> Unit = {
+        dismissIme.dismiss()
+        onBack()
+    }
     val state by viewModel.bulkImportState.collectAsState()
     val customLists by viewModel.orderedCustomLists.collectAsState()
     var rawJsonText by remember { mutableStateOf("") }
@@ -127,7 +133,7 @@ fun BulkImportScreen(
                         )
                     },
                     navigationIcon = {
-                        IconButton(onClick = onBack, enabled = !state.isRunning) {
+                        IconButton(onClick = onBackWrapped, enabled = !state.isRunning) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
                         }
                     },

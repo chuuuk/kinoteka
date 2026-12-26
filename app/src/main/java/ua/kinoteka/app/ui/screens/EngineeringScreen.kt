@@ -104,6 +104,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import ua.kinoteka.app.ui.components.KinotekaSnackbarHost
+import ua.kinoteka.app.ui.util.rememberImeDismissal
 import ua.kinoteka.app.util.AppLogger
 import ua.kinoteka.app.util.LogLevel
 import ua.kinoteka.app.util.NotificationHelper
@@ -126,6 +127,11 @@ fun EngineeringScreen(
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val dismissIme = rememberImeDismissal()
+    val onBackWrapped: () -> Unit = {
+        dismissIme.dismiss()
+        onBack()
+    }
 
     val engineeringScrollState = rememberScrollState()
     val isEngineeringScrolled by remember {
@@ -136,12 +142,12 @@ fun EngineeringScreen(
         animationSpec = tween(200, easing = FastOutSlowInEasing),
         label = "engineeringHeaderAlpha"
     )
-    val engineeringHeaderColor = MaterialTheme.colorScheme.surfaceContainer
-    val animatedTopBarBg by animateColorAsState(
-        targetValue = engineeringHeaderColor,
-        animationSpec = tween(200, easing = FastOutSlowInEasing),
-        label = "engineeringTopBarBg"
+    val engineeringHeaderColor = lerp(
+        MaterialTheme.colorScheme.surfaceContainer,
+        MaterialTheme.colorScheme.primary,
+        0.04f
     )
+    val animatedTopBarBg = engineeringHeaderColor.copy(alpha = engineeringHeaderAlpha)
 
     // All spoilers collapsed by default
     var changelogExpanded by remember { mutableStateOf(false) }
@@ -260,7 +266,7 @@ fun EngineeringScreen(
                             )
                         },
                         navigationIcon = {
-                            IconButton(onClick = onBack) {
+                            IconButton(onClick = onBackWrapped) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                     contentDescription = "Назад"

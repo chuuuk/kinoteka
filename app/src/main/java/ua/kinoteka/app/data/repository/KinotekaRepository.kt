@@ -388,6 +388,7 @@ class KinotekaRepository(
                     sharedFilm.copy(
                         customLists = sharedListsForFilm.distinct(),
                         isPersonal = false,
+                        inWatchlist = false,
                         vibeTags = preservedVibes,
                         themedEpisodesJson = preservedThemed
                     )

@@ -70,6 +70,7 @@ import kotlinx.coroutines.launch
 import ua.kinoteka.app.ui.components.KinotekaDynamicLogo
 import ua.kinoteka.app.ui.components.KinotekaSnackbarHost
 import ua.kinoteka.app.ui.components.QuickSignInDialog
+import ua.kinoteka.app.ui.util.rememberImeDismissal
 import ua.kinoteka.app.ui.viewmodel.MainViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -81,6 +82,11 @@ fun AuthGateScreen(
     val authState by viewModel.authState.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val dismissIme = rememberImeDismissal()
+    val onOpenSettingsWrapped: () -> Unit = {
+        dismissIme.dismiss()
+        onOpenSettings()
+    }
     val snackbarHostState = remember { SnackbarHostState() }
 
     var email by rememberSaveable { mutableStateOf("") }
@@ -129,7 +135,7 @@ fun AuthGateScreen(
                         }
                     },
                     actions = {
-                        IconButton(onClick = onOpenSettings) {
+                        IconButton(onClick = onOpenSettingsWrapped) {
                             Icon(
                                 imageVector = Icons.Rounded.Settings,
                                 contentDescription = "Налаштування",

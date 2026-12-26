@@ -219,6 +219,7 @@ import ua.kinoteka.app.ui.components.WhereToWatchBottomSheet
 import ua.kinoteka.app.ui.components.isFilmShared
 import ua.kinoteka.app.ui.theme.ImdbGold
 import ua.kinoteka.app.ui.util.rememberAdaptiveWindowInfo
+import ua.kinoteka.app.ui.util.rememberImeDismissal
 import ua.kinoteka.app.ui.viewmodel.LibraryDisplayItem
 import ua.kinoteka.app.ui.viewmodel.LibraryTab
 import ua.kinoteka.app.ui.viewmodel.MainViewModel
@@ -284,12 +285,36 @@ fun MainLibraryScreen(
     val density = LocalDensity.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val dismissIme = rememberImeDismissal()
     val haptics = LocalHapticFeedback.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val isImeVisible = WindowInsets.isImeVisible
     val searchFocusRequester = remember { FocusRequester() }
     var isSearchFocused by remember { mutableStateOf(false) }
     var isSearchBarVisible by remember { mutableStateOf(true) }
+
+    // Navigation callbacks: dismiss the IME and clear text-field focus before leaving the library
+    // (including the in-composition detail overlay, where MainLibraryScreen stays mounted).
+    val onOpenFilmDetailWrapped: (List<String>, Int, Boolean, Boolean) -> Unit = { filmIds, index, fromPreview, scrollToThemed ->
+        dismissIme.dismiss()
+        onOpenFilmDetail(filmIds, index, fromPreview, scrollToThemed)
+    }
+    val onOpenNotificationFilmWrapped: (FilmNotification) -> Unit = { notif ->
+        dismissIme.dismiss()
+        onOpenNotificationFilm(notif)
+    }
+    val onOpenExternalFilmWrapped: (Int, String, List<String>) -> Unit = { tmdbId, mediaType, preselectedLists ->
+        dismissIme.dismiss()
+        onOpenExternalFilm(tmdbId, mediaType, preselectedLists)
+    }
+    val onOpenSearchTmdbWrapped: () -> Unit = {
+        dismissIme.dismiss()
+        onOpenSearchTmdb()
+    }
+    val onOpenSettingsWrapped: () -> Unit = {
+        dismissIme.dismiss()
+        onOpenSettings()
+    }
 
     // Step-by-step Back navigation hierarchy before ever closing the app:
     // 1. IME visible -> system dismisses keyboard first (enabled = false while IME visible).
@@ -298,7 +323,7 @@ fun MainLibraryScreen(
     BackHandler(enabled = !isImeVisible && (isSearchFocused || searchQuery.isNotEmpty())) {
         when {
             isSearchFocused -> {
-                focusManager.clearFocus()
+                dismissIme.dismiss()
                 isSearchFocused = false
             }
             searchQuery.isNotEmpty() -> {
@@ -312,7 +337,7 @@ fun MainLibraryScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP && isSearchFocused) {
-                focusManager.clearFocus()
+                dismissIme.dismiss()
                 isSearchFocused = false
             }
         }
@@ -645,9 +670,9 @@ fun MainLibraryScreen(
                     filterScrollCollapsePx = 0f
                 }
 
-                if (dy > 12f && !lockSearchBarVisible) {
+                if (dy < -12f && !lockSearchBarVisible) {
                     isSearchBarVisible = false
-                } else if (dy < -10f) {
+                } else if (dy > 10f) {
                     isSearchBarVisible = true
                 }
                 return Offset.Zero
@@ -655,7 +680,11 @@ fun MainLibraryScreen(
         }
     }
 
-    val headerSurfaceColor = MaterialTheme.colorScheme.surfaceContainer
+    val headerSurfaceColor = lerp(
+        MaterialTheme.colorScheme.surfaceContainer,
+        MaterialTheme.colorScheme.primary,
+        0.04f
+    )
 
     fun handleToggleWatched(film: FilmEntity) {
         viewModel.toggleWatched(film) { previous, updated ->
@@ -691,13 +720,13 @@ fun MainLibraryScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
-                .padding(top = innerPadding.calculateTopPadding(), start = innerPadding.calculateStartPadding(LocalLayoutDirection.current), end = innerPadding.calculateEndPadding(LocalLayoutDirection.current))
         ) {
             if (windowInfo.useNavigationRail && tabs.isNotEmpty()) {
                 NavigationRail(
                     containerColor = headerSurfaceColor,
                     modifier = Modifier
                         .fillMaxHeight()
+                        .statusBarsPadding()
                 ) {
                     Column(
                         modifier = Modifier
@@ -767,7 +796,6 @@ fun MainLibraryScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .nestedScroll(searchBarNestedScroll)
             ) {
             // Distinct Tonal Header Block
             Surface(
@@ -779,6 +807,7 @@ fun MainLibraryScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .statusBarsPadding()
                 ) {
                     // Smoothly morph between standard TopAppBar and contextual Multi-Select Edit Bar
                     AnimatedContent(
@@ -1477,7 +1506,7 @@ fun MainLibraryScreen(
                                     LibraryRecommendationSolidCard(
                                         film = savedFilm,
                                         reason = resolved.match.matchReason,
-                                        onClick = { onOpenFilmDetail(listOf(savedFilm.id), 0, false, savedFilm.mediaType.equals("tv", ignoreCase = true) && savedFilm.themedEpisodesJson != "[]") },
+                                        onClick = { onOpenFilmDetailWrapped(listOf(savedFilm.id), 0, false, savedFilm.mediaType.equals("tv", ignoreCase = true) && savedFilm.themedEpisodesJson != "[]") },
                                         onToggleFavorite = { viewModel.toggleFavorite(savedFilm.id) },
                                         onToggleWatched = { handleToggleWatched(savedFilm) }
                                     )
@@ -1497,7 +1526,7 @@ fun MainLibraryScreen(
                                     ExternalRecommendationDashedCard(
                                         resolved = wrapped,
                                         isAdding = isAdding,
-                                        onClick = { onOpenExternalFilm(tmdb.tmdbId, tmdb.mediaType, targetListsForPlot) },
+                                        onClick = { onOpenExternalFilmWrapped(tmdb.tmdbId, tmdb.mediaType, targetListsForPlot) },
                                         onQuickAdd = {
                                             viewModel.addFilmFromInlineSearch(
                                                 result = tmdb,
@@ -1608,7 +1637,8 @@ fun MainLibraryScreen(
                         state = discoverListState,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f),
+                            .weight(1f)
+                            .nestedScroll(searchBarNestedScroll),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 84.dp + bottomInset),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -1652,7 +1682,7 @@ fun MainLibraryScreen(
                                     item = extItem,
                                     isAdding = isAdding,
                                     onCardClick = {
-                                        onOpenExternalFilm(
+                                        onOpenExternalFilmWrapped(
                                             extItem.tmdbId,
                                             extItem.mediaType,
                                             targetListsForDiscover
@@ -1719,6 +1749,7 @@ fun MainLibraryScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
+                        .nestedScroll(searchBarNestedScroll)
                 ) { pageIndex ->
                     val pageTab = tabs.getOrNull(pageIndex) ?: return@HorizontalPager
                     val pageIsCustomTab = !pageTab.isBuiltIn
@@ -1743,7 +1774,7 @@ fun MainLibraryScreen(
                             onFocusSearch = {
                                 isSearchBarVisible = true
                                 runCatching { searchFocusRequester.requestFocus() }
-                                    .onFailure { onOpenSearchTmdb() }
+                                    .onFailure { onOpenSearchTmdbWrapped() }
                             },
                             onGeminiFill = if (pageIsCustomTab && prefs.showGeminiTabButton) {
                                 {
@@ -1819,7 +1850,7 @@ fun MainLibraryScreen(
                                                             if (pageInEdit) {
                                                                 toggleFilmSelection(filmItem.id)
                                                             } else {
-                                                                onOpenFilmDetail(pageFilmIds, displayItem.flatIndex, false, filmItem.mediaType.equals("tv", ignoreCase = true) && filmItem.themedEpisodesJson != "[]")
+                                                                onOpenFilmDetailWrapped(pageFilmIds, displayItem.flatIndex, false, filmItem.mediaType.equals("tv", ignoreCase = true) && filmItem.themedEpisodesJson != "[]")
                                                             }
                                                         },
                                                         onLongClick = {
@@ -1859,7 +1890,7 @@ fun MainLibraryScreen(
                                                         onFilmClick = { flatIdx ->
                                                             val clickedFilm = pageFilms.getOrNull(flatIdx)
                                                             val scrollToThemed = displayItem.collectionId < 0 || (clickedFilm != null && (clickedFilm.mediaType.equals("tv", ignoreCase = true) || clickedFilm.themedEpisodesJson != "[]"))
-                                                            onOpenFilmDetail(pageFilmIds, flatIdx, false, scrollToThemed)
+                                                            onOpenFilmDetailWrapped(pageFilmIds, flatIdx, false, scrollToThemed)
                                                         },
                                                         onFilmLongClick = { f ->
                                                             closeNotificationsPopover()
@@ -1927,7 +1958,7 @@ fun MainLibraryScreen(
                                                         if (next) viewModel.loadCollectionDetails(col.collectionId)
                                                     },
                                                     onPartClick = { part ->
-                                                        onOpenExternalFilm(part.tmdbId, part.mediaType, targetListsForPage)
+                                                        onOpenExternalFilmWrapped(part.tmdbId, part.mediaType, targetListsForPage)
                                                     },
                                                     onAddPart = { part ->
                                                         viewModel.addFilmFromInlineSearch(
@@ -1973,7 +2004,7 @@ fun MainLibraryScreen(
                                                     item = extItem,
                                                     isAdding = isAdding,
                                                     onCardClick = {
-                                                        onOpenExternalFilm(
+                                                        onOpenExternalFilmWrapped(
                                                             extItem.tmdbId,
                                                             extItem.mediaType,
                                                             targetListsForPage
@@ -2095,7 +2126,7 @@ fun MainLibraryScreen(
                                                             if (pageInEdit) {
                                                                 toggleFilmSelection(filmItem.id)
                                                             } else {
-                                                                onOpenFilmDetail(pageFilmIds, displayItem.flatIndex, false, filmItem.mediaType.equals("tv", ignoreCase = true) && filmItem.themedEpisodesJson != "[]")
+                                                                onOpenFilmDetailWrapped(pageFilmIds, displayItem.flatIndex, false, filmItem.mediaType.equals("tv", ignoreCase = true) && filmItem.themedEpisodesJson != "[]")
                                                             }
                                                         },
                                                         onLongClick = {
@@ -2129,7 +2160,7 @@ fun MainLibraryScreen(
                                                         onFilmClick = { flatIdx ->
                                                             val clickedFilm = pageFilms.getOrNull(flatIdx)
                                                             val scrollToThemed = displayItem.collectionId < 0 || (clickedFilm != null && (clickedFilm.mediaType.equals("tv", ignoreCase = true) || clickedFilm.themedEpisodesJson != "[]"))
-                                                            onOpenFilmDetail(pageFilmIds, flatIdx, false, scrollToThemed)
+                                                            onOpenFilmDetailWrapped(pageFilmIds, flatIdx, false, scrollToThemed)
                                                         },
                                                         onFilmLongClick = { f ->
                                                             closeNotificationsPopover()
@@ -2201,7 +2232,7 @@ fun MainLibraryScreen(
                                                         if (next) viewModel.loadCollectionDetails(col.collectionId)
                                                     },
                                                     onPartClick = { part ->
-                                                        onOpenExternalFilm(part.tmdbId, part.mediaType, targetListsForPage)
+                                                        onOpenExternalFilmWrapped(part.tmdbId, part.mediaType, targetListsForPage)
                                                     },
                                                     onAddPart = { part ->
                                                         viewModel.addFilmFromInlineSearch(
@@ -2247,7 +2278,7 @@ fun MainLibraryScreen(
                                                     item = extItem,
                                                     isAdding = isAdding,
                                                     onCardClick = {
-                                                        onOpenExternalFilm(
+                                                        onOpenExternalFilmWrapped(
                                                             extItem.tmdbId,
                                                             extItem.mediaType,
                                                             targetListsForPage
@@ -2339,7 +2370,7 @@ fun MainLibraryScreen(
                                                             if (pageInEdit) {
                                                                 toggleFilmSelection(filmItem.id)
                                                             } else {
-                                                                onOpenFilmDetail(pageFilmIds, displayItem.flatIndex, false, filmItem.mediaType.equals("tv", ignoreCase = true) && filmItem.themedEpisodesJson != "[]")
+                                                                onOpenFilmDetailWrapped(pageFilmIds, displayItem.flatIndex, false, filmItem.mediaType.equals("tv", ignoreCase = true) && filmItem.themedEpisodesJson != "[]")
                                                             }
                                                         },
                                                         onLongClick = {
@@ -2385,7 +2416,7 @@ fun MainLibraryScreen(
                                                                     selectedFilmIds + stackIds
                                                                 }
                                                             } else {
-                                                                onOpenFilmDetail(pageFilmIds, flatIdx, false, true)
+                                                                onOpenFilmDetailWrapped(pageFilmIds, flatIdx, false, true)
                                                             }
                                                         },
                                                         modifier = Modifier.animateItem(
@@ -2429,7 +2460,7 @@ fun MainLibraryScreen(
                                                         if (next) viewModel.loadCollectionDetails(col.collectionId)
                                                     },
                                                     onPartClick = { part ->
-                                                        onOpenExternalFilm(part.tmdbId, part.mediaType, targetListsForPage)
+                                                        onOpenExternalFilmWrapped(part.tmdbId, part.mediaType, targetListsForPage)
                                                     },
                                                     onAddPart = { part ->
                                                         viewModel.addFilmFromInlineSearch(
@@ -2476,7 +2507,7 @@ fun MainLibraryScreen(
                                                     item = extItem,
                                                     isAdding = isAdding,
                                                     onCardClick = {
-                                                        onOpenExternalFilm(
+                                                        onOpenExternalFilmWrapped(
                                                             extItem.tmdbId,
                                                             extItem.mediaType,
                                                             targetListsForPage
@@ -2702,7 +2733,7 @@ fun MainLibraryScreen(
                                                             focusManager.clearFocus()
                                                             keyboardController?.hide()
                                                             closeNotificationsPopover()
-                                                            onOpenNotificationFilm(notif)
+                                                            onOpenNotificationFilmWrapped(notif)
                                                         },
                                                         onLongClick = {
                                                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -2871,7 +2902,7 @@ fun MainLibraryScreen(
                                                             focusManager.clearFocus()
                                                             keyboardController?.hide()
                                                             closeNotificationsPopover()
-                                                            onOpenNotificationFilm(notif)
+                                                            onOpenNotificationFilmWrapped(notif)
                                                         }
                                                     )
                                                 }
@@ -2996,7 +3027,7 @@ fun MainLibraryScreen(
                 onFilmClick = { flatIdx ->
                     val clickedFilm = latestFilms.getOrNull(flatIdx)
                     val scrollToThemed = stack.collectionId < 0 || (clickedFilm != null && (clickedFilm.mediaType.equals("tv", ignoreCase = true) || clickedFilm.themedEpisodesJson != "[]"))
-                    onOpenFilmDetail(snapshotIds, flatIdx, false, scrollToThemed)
+                    onOpenFilmDetailWrapped(snapshotIds, flatIdx, false, scrollToThemed)
                 },
                 onToggleWatched = { f -> handleToggleWatched(f) }
             )
@@ -3069,7 +3100,7 @@ fun MainLibraryScreen(
                         )
                     }
                 },
-                onOpenFullCard = { onOpenFilmDetail(snapshotIds, previewIndex, true, previewFilm.mediaType.equals("tv", ignoreCase = true) && previewFilm.themedEpisodesJson != "[]") },
+                onOpenFullCard = { onOpenFilmDetailWrapped(snapshotIds, previewIndex, true, previewFilm.mediaType.equals("tv", ignoreCase = true) && previewFilm.themedEpisodesJson != "[]") },
                 onWhereToWatch = if (prefs.showWhereToWatchButton || isTvPaired) {
                     { whereToWatchFilm = previewFilm }
                 } else null,
@@ -3179,13 +3210,13 @@ fun MainLibraryScreen(
             onRunQuery = { prompt -> viewModel.runGeminiRecommendations(prompt) },
             onOpenLibraryFilm = { film ->
                 showGeminiRecommendationsSheet = false
-                onOpenFilmDetail(listOf(film.id), 0, false, film.mediaType.equals("tv", ignoreCase = true) && film.themedEpisodesJson != "[]")
+                onOpenFilmDetailWrapped(listOf(film.id), 0, false, film.mediaType.equals("tv", ignoreCase = true) && film.themedEpisodesJson != "[]")
             },
             onToggleLibraryFavorite = { film -> viewModel.toggleFavorite(film.id) },
             onToggleLibraryWatched = { film -> handleToggleWatched(film) },
             onOpenExternalFilm = { tmdbId, mediaType ->
                 showGeminiRecommendationsSheet = false
-                onOpenExternalFilm(tmdbId, mediaType, targetListsForRec)
+                onOpenExternalFilmWrapped(tmdbId, mediaType, targetListsForRec)
             },
             onAddExternalRecommendation = { resolved, isFav ->
                 viewModel.addExternalRecommendationToLibrary(
@@ -3224,13 +3255,13 @@ fun MainLibraryScreen(
             },
             onOpenLibraryFilm = { film ->
                 activeVibeDiscoveryTag = null
-                onOpenFilmDetail(listOf(film.id), 0, false, film.mediaType.equals("tv", ignoreCase = true) && film.themedEpisodesJson != "[]")
+                onOpenFilmDetailWrapped(listOf(film.id), 0, false, film.mediaType.equals("tv", ignoreCase = true) && film.themedEpisodesJson != "[]")
             },
             onToggleLibraryFavorite = { film -> viewModel.toggleFavorite(film.id) },
             onToggleLibraryWatched = { film -> handleToggleWatched(film) },
             onOpenExternalFilm = { tmdbId, mediaType ->
                 activeVibeDiscoveryTag = null
-                onOpenExternalFilm(tmdbId, mediaType, targetListsForVibe)
+                onOpenExternalFilmWrapped(tmdbId, mediaType, targetListsForVibe)
             },
             onAddExternalRecommendation = { resolved, isFav ->
                 viewModel.addExternalRecommendationToLibrary(
@@ -3280,7 +3311,7 @@ fun MainLibraryScreen(
                 Button(
                     onClick = {
                         showGeminiKeyRequiredDialog = false
-                        onOpenSettings()
+                        onOpenSettingsWrapped()
                     },
                     shape = RoundedCornerShape(12.dp)
                 ) {

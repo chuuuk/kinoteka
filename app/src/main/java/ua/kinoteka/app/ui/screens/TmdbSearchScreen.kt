@@ -57,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -76,6 +77,7 @@ import ua.kinoteka.app.ui.components.FavoriteFlameButton
 import ua.kinoteka.app.ui.components.ImdbRatingInline
 import ua.kinoteka.app.ui.components.KinotekaSnackbarHost
 import ua.kinoteka.app.ui.components.PosterImage
+import ua.kinoteka.app.ui.util.rememberImeDismissal
 import ua.kinoteka.app.ui.viewmodel.MainViewModel
 import ua.kinoteka.app.util.Formatters
 
@@ -95,13 +97,21 @@ fun TmdbSearchScreen(
     val selectedFolder by viewModel.selectedSearchFolder.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val dismissIme = rememberImeDismissal()
 
     fun handleLeaveSearch() {
+        dismissIme.dismiss()
         viewModel.clearTmdbSearch()
         onBack()
     }
 
     BackHandler { handleLeaveSearch() }
+
+    // Leaving this route (back, preview/detail, or composition disposal) must not leave the
+    // keyboard or focus on the previous search field.
+    DisposableEffect(Unit) {
+        onDispose { dismissIme.dismiss() }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -335,6 +345,7 @@ fun TmdbSearchScreen(
                             isFavorite = existingFilm?.isFavorite == true,
                             isAdding = isAdding,
                             onCardClick = {
+                                dismissIme.dismiss()
                                 onOpenFilmPreview(
                                     item.tmdbId,
                                     item.mediaType,

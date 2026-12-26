@@ -72,6 +72,7 @@ fun RegularSeasonsAccordion(
     title: String = "Сезони та серії",
     items: List<SpecialDisplayItem>,
     specialItems: List<SpecialDisplayItem> = emptyList(),
+    showThemedEpisodes: Boolean = false,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
     onToggleWatched: (SpecialDisplayItem) -> Unit,
@@ -262,8 +263,8 @@ fun RegularSeasonsAccordion(
                         }
                     }
 
-                    // Row BELOW seasons: Themed / Special section chips (if specialItems is non-empty)
-                    if (specialCategories.isNotEmpty()) {
+                    // Row BELOW seasons: Themed / Special section chips (only when themed episodes are enabled AND non-empty)
+                    if (showThemedEpisodes && specialCategories.isNotEmpty()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

@@ -474,13 +474,12 @@ enum class SeriesAccordionBlock(val key: String, val labelUk: String) {
     companion object {
         val defaultOrder: List<SeriesAccordionBlock> = listOf(
             SEASONS,
-            SPECIAL_EPISODES,
             SIMILAR
         )
 
         fun fromKey(key: String?): SeriesAccordionBlock? {
             val clean = key?.trim()?.lowercase() ?: return null
-            if (clean == "themed_episodes" || clean == "seasons") return SEASONS
+            if (clean == "themed_episodes" || clean == "special_episodes" || clean == "seasons") return SEASONS
             return entries.firstOrNull { it.key.equals(clean, ignoreCase = true) }
         }
 

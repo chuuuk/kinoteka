@@ -672,7 +672,7 @@ class FirebaseManager(private val context: Context) {
             themedEpisodesJson = themedEpisodesJson,
             seasonNumber = doc.getLong("seasonNumber")?.toInt() ?: 0,
             episodeNumber = doc.getLong("episodeNumber")?.toInt() ?: 0,
-            inWatchlist = doc.getBoolean("inWatchlist") ?: true,
+            inWatchlist = doc.getBoolean("inWatchlist") ?: customLists.isEmpty(),
             tasteRating = doc.getLong("tasteRating")?.toInt()
         )
     }.getOrNull()

@@ -25,10 +25,13 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -87,6 +90,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ua.kinoteka.app.ui.components.KinotekaSnackbarHost
+import ua.kinoteka.app.ui.util.rememberImeDismissal
 import ua.kinoteka.app.ui.viewmodel.MainViewModel
 import ua.kinoteka.app.util.UniversalConfigParser
 import java.security.SecureRandom
@@ -102,7 +106,7 @@ private enum class QuickExportTargetMode {
  * Full-screen destination for «Експорт файлу швидкого входу» with TopAppBar, scrollable content,
  * and a pinned bottom action bar respecting both navigation bar insets and IME (keyboard) padding.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun QuickSignInExportScreen(
     viewModel: MainViewModel,
@@ -123,6 +127,11 @@ fun QuickSignInExportScreen(
     val clipboard = LocalClipboardManager.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val dismissIme = rememberImeDismissal()
+    val onBackWrapped: () -> Unit = {
+        dismissIme.dismiss()
+        onBack()
+    }
 
     val existingPeerUsers = remember(managedUsers, currentAdminEmail) {
         val adminLower = currentAdminEmail.trim().lowercase()
@@ -189,7 +198,7 @@ fun QuickSignInExportScreen(
                 onSuccess = {
                     pendingExportJson = null
                     Toast.makeText(context, "Файл швидкого входу збережено", Toast.LENGTH_SHORT).show()
-                    onBack()
+                    onBackWrapped()
                 },
                 onFailure = { err ->
                     errorMessage = err.message ?: "Помилка запису файлу"
@@ -250,7 +259,7 @@ fun QuickSignInExportScreen(
                     },
                     navigationIcon = {
                         IconButton(
-                            onClick = { if (!isWorking) onBack() },
+                            onClick = { if (!isWorking) onBackWrapped() },
                             enabled = !isWorking
                         ) {
                             Icon(
@@ -289,7 +298,7 @@ fun QuickSignInExportScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedButton(
-                            onClick = { if (!isWorking) onBack() },
+                            onClick = { if (!isWorking) onBackWrapped() },
                             enabled = !isWorking,
                             shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -604,6 +613,8 @@ fun QuickSignInExportScreen(
                 }
 
                 QuickExportTargetMode.NEW_USER -> {
+                    val emailBiv = remember { BringIntoViewRequester() }
+                    val nameBiv = remember { BringIntoViewRequester() }
                     OutlinedTextField(
                         value = newEmail,
                         onValueChange = {
@@ -616,7 +627,10 @@ fun QuickSignInExportScreen(
                         enabled = !isWorking,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .bringIntoViewRequester(emailBiv)
+                            .onFocusChanged { if (it.isFocused) scope.launch { emailBiv.bringIntoView() } }
                     )
                     OutlinedTextField(
                         value = newDisplayName,
@@ -625,7 +639,10 @@ fun QuickSignInExportScreen(
                         singleLine = true,
                         enabled = !isWorking,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .bringIntoViewRequester(nameBiv)
+                            .onFocusChanged { if (it.isFocused) scope.launch { nameBiv.bringIntoView() } }
                     )
                 }
 
@@ -633,6 +650,7 @@ fun QuickSignInExportScreen(
             }
 
             if (targetMode != QuickExportTargetMode.BASE_FIREBASE_ONLY) {
+                val passwordBiv = remember { BringIntoViewRequester() }
                 OutlinedTextField(
                     value = password,
                     onValueChange = {
@@ -666,7 +684,10 @@ fun QuickSignInExportScreen(
                         }
                     },
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(passwordBiv)
+                        .onFocusChanged { if (it.isFocused) scope.launch { passwordBiv.bringIntoView() } }
                 )
 
                 if (targetMode == QuickExportTargetMode.NEW_USER) {

@@ -178,7 +178,7 @@ import ua.kinoteka.app.ui.components.GenreTagChip
 import ua.kinoteka.app.ui.components.ImdbRatingInline
 import ua.kinoteka.app.ui.components.KinotekaActionBannerHost
 import ua.kinoteka.app.ui.components.PosterImage
-import ua.kinoteka.app.ui.components.SharedBadgeChip
+import ua.kinoteka.app.ui.components.SharedBadge
 import ua.kinoteka.app.ui.components.RegularSeasonsAccordion
 import ua.kinoteka.app.ui.components.SpecialDisplayItem
 import ua.kinoteka.app.ui.components.SpecialsStackedBarCard
@@ -188,6 +188,7 @@ import ua.kinoteka.app.ui.components.VibeDiscoveryBottomSheet
 import ua.kinoteka.app.ui.components.WhereToWatchBottomSheet
 import ua.kinoteka.app.ui.components.isFilmShared
 import ua.kinoteka.app.ui.util.rememberAdaptiveWindowInfo
+import ua.kinoteka.app.ui.util.rememberImeDismissal
 import ua.kinoteka.app.ui.viewmodel.MainViewModel
 import ua.kinoteka.app.util.Formatters
 
@@ -221,6 +222,16 @@ fun FilmDetailPagerScreen(
     var listsSheetFilmId by remember { mutableStateOf<String?>(null) }
     var vibeDiscoveryQuery by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val dismissIme = rememberImeDismissal()
+
+    // A detail screen must not inherit the keyboard or focus left behind by the previous screen.
+    LaunchedEffect(Unit) {
+        dismissIme.dismiss()
+    }
+    val onOpenOtherFilmWrapped: (Int, String) -> Unit = { tmdbId, mediaType ->
+        dismissIme.dismiss()
+        onOpenOtherFilm(tmdbId, mediaType)
+    }
     val topBarHaptics = LocalHapticFeedback.current
     val isTvPaired = prefs.isTvSyncEnabled && prefs.pairedTvDeviceId.isNotBlank()
     val currentUid = authState.uid.orEmpty().trim()
@@ -275,7 +286,7 @@ fun FilmDetailPagerScreen(
             val isTitleScrolled by remember(pagerState.currentPage, pageScrollStates) {
                 derivedStateOf {
                     val currentScroll = pageScrollStates[pagerState.currentPage]?.value ?: 0
-                    currentScroll > 20
+                    currentScroll > 100
                 }
             }
 
@@ -285,16 +296,12 @@ fun FilmDetailPagerScreen(
                 label = "topBarHeaderAlpha"
             )
 
-            val themeHeaderColor = MaterialTheme.colorScheme.surfaceContainer
-            val animatedTopBarBg by animateColorAsState(
-                targetValue = if (isTitleScrolled && currentFilm != null) {
-                    themeHeaderColor
-                } else {
-                    Color.Transparent
-                },
-                animationSpec = tween(200, easing = FastOutSlowInEasing),
-                label = "topBarBgColor"
-            )
+            val themeHeaderColor = lerp(
+        MaterialTheme.colorScheme.surfaceContainer,
+        MaterialTheme.colorScheme.primary,
+        0.04f
+    )
+            val animatedTopBarBg = themeHeaderColor.copy(alpha = headerAlpha)
 
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -305,7 +312,7 @@ fun FilmDetailPagerScreen(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         TopAppBar(
                             navigationIcon = {
-                                IconButton(onClick = onBack) {
+                                IconButton(onClick = { dismissIme.dismiss(); onBack() }) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                         contentDescription = "Назад",
@@ -535,10 +542,13 @@ fun FilmDetailPagerScreen(
                         activeBanner = ActionBannerModel.Info(err.message ?: "Помилка перекладу")
                     }
                 },
-                onGenreClick = onOpenGenre,
+                onGenreClick = { genre ->
+                    dismissIme.dismiss()
+                    onOpenGenre(genre)
+                },
                 onOpenCollectionPart = { part ->
                     if (part.compositeId != film.id) {
-                        onOpenOtherFilm(part.tmdbId, part.mediaType)
+                        onOpenOtherFilmWrapped(part.tmdbId, part.mediaType)
                     }
                 },
                 onAddCollectionPart = { part ->
@@ -563,6 +573,7 @@ fun FilmDetailPagerScreen(
                 },
                 showWhereToWatchButton = prefs.showWhereToWatchButton || isTvPaired,
                 showRegularSeasons = prefs.showRegularSeasons,
+                showThemedEpisodes = prefs.showThemedEpisodes,
                 showSimilarFilms = prefs.showSimilarFilms,
                 seriesBlockOrder = prefs.seriesBlockOrder,
                 watchedSpecialEpisodes = prefs.watchedSpecialEpisodes,
@@ -648,7 +659,7 @@ fun FilmDetailPagerScreen(
             },
             onOpenLibraryFilm = { recFilm ->
                 vibeDiscoveryQuery = null
-                onOpenOtherFilm(recFilm.tmdbId, recFilm.mediaType)
+                onOpenOtherFilmWrapped(recFilm.tmdbId, recFilm.mediaType)
             },
             onToggleLibraryFavorite = { recFilm -> viewModel.toggleFavorite(recFilm.id) },
             onToggleLibraryWatched = { recFilm ->
@@ -662,7 +673,7 @@ fun FilmDetailPagerScreen(
             },
             onOpenExternalFilm = { tmdbId, mediaType ->
                 vibeDiscoveryQuery = null
-                onOpenOtherFilm(tmdbId, mediaType)
+                onOpenOtherFilmWrapped(tmdbId, mediaType)
             },
             onAddExternalRecommendation = { resolved, isFav ->
                 viewModel.addExternalRecommendationToLibrary(
@@ -723,6 +734,7 @@ private fun FilmDetailPage(
     onAddSpecialEpisode: (SpecialDisplayItem, List<String>) -> Unit,
     showWhereToWatchButton: Boolean,
     showRegularSeasons: Boolean,
+    showThemedEpisodes: Boolean,
     showSimilarFilms: Boolean,
     seriesBlockOrder: List<SeriesAccordionBlock>,
     watchedSpecialEpisodes: Set<String>,
@@ -744,9 +756,15 @@ private fun FilmDetailPage(
     val windowInfo = rememberAdaptiveWindowInfo()
     val rightPaneScrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
+    val dismissIme = rememberImeDismissal()
 
     var resolvedTrailerKey by remember(film.id, film.trailerKey) { mutableStateOf(film.trailerKey) }
     var showListsEditor by remember(film.id) { mutableStateOf(false) }
+
+    // Closing the lists editor (which contains a text field) must not leave the keyboard stuck.
+    LaunchedEffect(showListsEditor) {
+        if (!showListsEditor) dismissIme.dismiss()
+    }
     var draftLists by remember(film.id, film.customLists) { mutableStateOf(film.customLists.toSet()) }
     var newListInput by remember(film.id) { mutableStateOf("") }
     var showDeleteConfirm by remember(film.id) { mutableStateOf(false) }
@@ -1195,8 +1213,7 @@ private fun FilmDetailPage(
                         }
                         if (isSharedFilm) {
                             Box {
-                                SharedBadgeChip(
-                                    label = "Спільне",
+                                SharedBadge(
                                     onClick = if (sharedPeerMatches.isNotEmpty()) {
                                         { showSharedAuthorPopover = !showSharedAuthorPopover }
                                     } else null
@@ -2116,6 +2133,7 @@ private fun FilmDetailPage(
                 mediaId = film.id,
                 items = seasonItems,
                 specialItems = specialItems,
+                showThemedEpisodes = showThemedEpisodes,
                 expanded = seasonsExpanded,
                 onToggleExpand = { seasonsExpanded = !seasonsExpanded },
                 onToggleWatched = { item ->
@@ -2142,9 +2160,9 @@ private fun FilmDetailPage(
     val reorderableAccordionsBlock: @Composable () -> Unit = {
         seriesBlockOrder.distinct().forEach { block ->
             when (block) {
-                SeriesAccordionBlock.SEASONS,
-                SeriesAccordionBlock.SPECIAL_EPISODES -> seasonsAccordionBlock()
+                SeriesAccordionBlock.SEASONS -> seasonsAccordionBlock()
                 SeriesAccordionBlock.SIMILAR -> similarAccordionBlock()
+                SeriesAccordionBlock.SPECIAL_EPISODES -> { /* Themed episodes render inside `seasonsAccordionBlock` when enabled; no separate accordion. */ }
             }
         }
     }

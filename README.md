@@ -4,7 +4,7 @@
 
 **Android-застосунок для особистого та спільного обліку фільмів, серіалів і мультфільмів із хмарною синхронізацією, пошуком українських онлайн-кінотеатрів, ШІ-імпортом та вбудованими OTA-оновленнями**
 
-[![Версія](https://img.shields.io/badge/%D0%92%D0%B5%D1%80%D1%81%D1%96%D1%8F-v1.5.4-1B64D8?style=for-the-badge)](https://github.com/chuuuk/kinoteka/releases/latest)
+[![Версія](https://img.shields.io/badge/%D0%92%D0%B5%D1%80%D1%81%D1%96%D1%8F-v1.5.6-1B64D8?style=for-the-badge)](https://github.com/chuuuk/kinoteka/releases/latest)
 [![GitHub Release](https://img.shields.io/github/v/release/chuuuk/kinoteka?style=for-the-badge&label=GitHub%20Releases&color=1E1B3A)](https://github.com/chuuuk/kinoteka/releases/latest)
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026%2B)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](#-встановлення-apk)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](#-технологічний-стек-та-архітектура)
@@ -56,6 +56,15 @@
 - 🔔 **Сповіщення, прем'єри, нові серії та OTA-оновлення:**
   - Рекомендації фільмів між користувачами, система подяк, пріоритетні сповіщення про релізи «Бажане», посерійні сповіщення для серіалів із потижневим виходом серій, розклад **«Не турбувати»** та тихі сповіщення.
   - Тиха перевірка OTA-оновлень при запуску (через Firebase Hosting `version.json` із cache-busting і резервний **GitHub Releases API** `chuuuk/kinoteka`), завантаження APK із прогресом та пряме встановлення через `FileProvider`.
+
+---
+
+## 🚀 v1.5.6 (versionCode 73) — Release summary
+
+- **Стабільні UUID спільних списків:** спільні добірки ідентифікуються стабільним UUID (`shared_lists/{listId}`) і переживають синхронізацію між акаунтами, перевстановлення та мерджен; видалення фільму зі спільного списку більше не відкочується, якщо в локальному кеші залишився назва списку.
+- **Виправлено дефолт «Подивитись»:** нові/спільні фільми більше не стартують із `inWatchlist = true`; членство у «Подивитись» зберігається незалежно від приватних колекцій, тому додавання лише до колекції не виносить фільм у «Подивитись».
+- **UI/UX-прохід 1.5.6:** узгоджені чипи типів і дедуплікація жанрів, акордеони сезонів/спецвипусків, перемикач статусу перегляду, коректні відступи під gesture-bar та виправлення зазору під status-bar.
+- **Release:** чиста збірка `:app:clean :app:assembleRelease --no-daemon --rerun-tasks`; APK підписаний (`CN=Kinoteka`) і розповсюджується через GitHub Releases та OTA-маніфест Firebase Hosting `version.json`.
 
 ---
 

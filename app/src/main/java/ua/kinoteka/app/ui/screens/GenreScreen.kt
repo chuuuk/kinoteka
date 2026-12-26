@@ -1,5 +1,6 @@
 package ua.kinoteka.app.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -145,7 +146,11 @@ fun GenreScreen(
             )
         },
         topBar = {
-            val headerSurfaceColor = MaterialTheme.colorScheme.surfaceContainer
+            val headerSurfaceColor = lerp(
+        MaterialTheme.colorScheme.surfaceContainer,
+        MaterialTheme.colorScheme.primary,
+        0.04f
+    )
             val isScrolled by remember(prefs.viewMode, listState, gridState) {
                 derivedStateOf {
                     if (prefs.viewMode == ViewMode.LIST) {
@@ -155,17 +160,16 @@ fun GenreScreen(
                     }
                 }
             }
-            val animatedHeaderBg by animateColorAsState(
-                targetValue = headerSurfaceColor,
-                animationSpec = tween(200, easing = FastOutSlowInEasing),
-                label = "genreTopBarBg"
-            )
             val genreHeaderAlpha by animateFloatAsState(
                 targetValue = if (isScrolled) 1f else 0f,
                 animationSpec = tween(200, easing = FastOutSlowInEasing),
                 label = "genreHeaderAlpha"
             )
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(headerSurfaceColor.copy(alpha = genreHeaderAlpha))
+            ) {
                 TopAppBar(
                     title = {
                         Text(
@@ -192,8 +196,8 @@ fun GenreScreen(
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = animatedHeaderBg,
-                        scrolledContainerColor = headerSurfaceColor
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent
                     )
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f * genreHeaderAlpha))

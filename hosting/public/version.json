@@ -1,7 +1,7 @@
 {
-  "versionCode": 72,
-  "versionName": "1.5.5",
-  "apkUrl": "https://github.com/chuuuk/kinoteka/releases/download/v1.5.5/kinoteka-1.5.5.apk",
-  "sha256": "6DE2CF2B859B52BAEF7068439AD6CDE4786BFA4EAE93756E9D61F9D5C0F76C50",
-  "changelog": "Покращили UI: плавніша анімація оцінки та кнопки «Ще раз», компактніші теги й прозорий низ під жестами."
+    "versionCode":  73,
+    "versionName":  "1.5.6",
+    "apkUrl":  "https://github.com/chuuuk/kinoteka/releases/download/v1.5.6/kinoteka-1.5.6.apk",
+    "sha256":  "86878CFA92040B1F594C1B780907F4AD98EA12C2E805953A39A457561DE75ED6",
+    "changelog":  "v1.5.6 (code 73): стабільні UUID для спільних добірок — видалення фільму зі спільного списку більше не відкочується; виправлено дефолт «Подивитись» (inWatchlist=false для нових/спільних фільмів) і збережено незалежність членства в колекціях; UI-прохід: чипи типів, дедуплікація жанрів, акордеони сезонів/спецвипусків, статус перегляду та відступи під gesture-bar."
 }

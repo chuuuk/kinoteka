@@ -2,4 +2,5 @@
 <resources>
     <string name="app_name">Кінотека</string>
     <string name="share_receiver_label">Додати в Кінотеку</string>
+    <string name="shared_badge">Спільний</string>
 </resources>

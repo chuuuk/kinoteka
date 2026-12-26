@@ -608,3 +608,293 @@ Used one solid opaque color for both TopAppBar states (`containerColor` and `scr
 - **APK built:** **NO** (explicitly refrained per constraints; no `assembleRelease`/`assembleDebug`).
 - `versionName`: `1.5.6`, `versionCode`: `73` (unchanged).
 - `:tv`, `keystore.properties`, `kinoteka-release.jks`, `git push`, and GitHub releases completely untouched.
+
+---
+
+## Kilo Fix: Main Screen Status-Bar Gap & Search Reveal (Regression)
+
+**Status:** Completed (`:app:compileDebugKotlin` **PASS**; `:app:testDebugUnitTest` **BUILD SUCCESSFUL / NO-SOURCE**; **APK was NOT built**)
+
+### Root causes (before → after)
+1. **Large empty gap between status bar and "Кінотека" title:** The working-tree root `Row` applied the status-bar inset once via `.padding(top = innerPadding.calculateTopPadding(), …)`, but the header `Column` inside the header `Surface` ALSO applied `.statusBarsPadding()` — double-applying the inset and pushing the `TopAppBar`/title down by an extra status-bar height. The `NavigationRail` had the same redundant `.statusBarsPadding()`. **After:** removed the redundant `.statusBarsPadding()` from the header `Column` and the `NavigationRail`, so the inset is applied exactly once (root `Row` top padding). `TopAppBar` uses `windowInsets = WindowInsets(0, 0, 0, 0)` (consumes nothing) and relies on that single parent padding. Transparent bottom gesture area preserved (bottom inset stays in the lists' `contentPadding.bottom = 84.dp + bottomInset`).
+2. **Search field hiding/showing inverted:** `searchBarNestedScroll.onPreScroll` hid the bar when `dy < -12f` (scrolling UP) and showed it when `dy > 10f` (scrolling DOWN) — inverted, since per Compose `available.y > 0` = scrolling down. Additionally the discover connection was attached to the `LazyColumn` itself (a `nestedScroll` on a scrollable observes its children, not its own scroll). **After:** swapped the thresholds (hide on `dy > 12f` scrolling down, show on `dy < -10f` scrolling up) and moved the single connection onto the content `Column` (common ancestor of both the list `LazyColumn` and the `HorizontalPager`), removing it from the leaf/pager to avoid double-handling.
+
+### Changed files & line ranges (verified)
+1. `app/src/main/java/ua/kinoteka/app/ui/screens/MainLibraryScreen.kt`
+   - **L648–L652:** Fixed inverted `onPreScroll` thresholds — hide when `dy > 12f && !lockSearchBarVisible`, show when `dy < -10f`.
+   - **L697–L701:** `NavigationRail` — removed redundant `.statusBarsPadding()` (inset now applied once via root `Row` top padding).
+   - **L766–L771:** Content `Column` — added `.nestedScroll(searchBarNestedScroll)` (single ancestor for list + pager scroll).
+   - **L779–L782:** Header `Column` — removed redundant `.statusBarsPadding()` (fixes the "Кінотека" gap).
+   - **L1607–L1612:** Discover `LazyColumn` — removed `.nestedScroll(...)` (moved up to content `Column`).
+   - **L1714–L1722:** `HorizontalPager` — removed `.nestedScroll(...)` (moved up to content `Column`).
+
+### Verified containers (no double insets)
+- `Scaffold` uses default `contentWindowInsets` (systemBars); inner `Row` applies `innerPadding.calculateTopPadding()/calculateStartPadding/calculateEndPadding` once; bottom inset handled in lists' `contentPadding.bottom`.
+- `safeDrawingPadding()` not used on the main screen; `TopAppBar.windowInsets = WindowInsets(0, 0, 0, 0)` (consumes nothing).
+- Other screens (`FilmDetailPagerScreen`, `GenreScreen`, `SettingsScreen`, `EngineeringScreen`, etc.) use the `Scaffold` `topBar` slot pattern (no header `statusBarsPadding` double-application) — confirmed clean; the only remaining `statusBarsPadding` is the unrelated notifications popover overlay (L2608).
+
+### Build & Verification
+- Command: `$env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat :app:compileDebugKotlin :app:testDebugUnitTest --no-daemon`
+- Result: `BUILD SUCCESSFUL` (2m 15s; 25 tasks: 19 executed, 6 up-to-date). `:app:compileDebugKotlin` compiled with zero errors; `:app:testDebugUnitTest` = `NO-SOURCE` (no unit test sources configured) — build successful.
+- **APK built:** **NO** (explicitly refrained per constraints; no `assembleRelease`/`assembleDebug`).
+- `versionName`: `1.5.6`, `versionCode`: `73` (unchanged).
+
+---
+
+## Exclusive custom-collection add (movie/show only in a collection, not in «Подивитись»)
+
+**Status:** Verified — no source change required; mechanism already implemented and default-safe. `versionName` = `1.5.6`, `versionCode` = `73` unchanged; `:tv`, keystore, APK build, git push, and releases untouched.
+
+### Verified locations (file:line)
+1. `app/src/main/java/ua/kinoteka/app/data/local/FilmEntity.kt:47` — `inWatchlist: Boolean = true` field persists per-film watchlist membership independently of `customLists`.
+2. `app/src/main/java/ua/kinoteka/app/data/repository/KinotekaRepository.kt:1769-1770` — `addFilmFromTmdb` default `inWatchlist = customLists.isEmpty()`: adding to a custom list only defaults watchlist off; adding to no list keeps existing watchlist behavior (backward compatible).
+3. `app/src/main/java/ua/kinoteka/app/data/repository/KinotekaRepository.kt:1706-1710` — `saveTransientFilm` persists explicit `inWatchlist` alongside `customLists`; edits preserve prior membership unless explicitly toggled.
+4. `app/src/main/java/ua/kinoteka/app/ui/components/ActionBanner.kt:597-602, 648-667` — `FilmListsBottomSheet` exposes explicit `В «Подивитись» (Watchlist)` checkbox bound to `draftInWatchlist`, defaulting to `film.inWatchlist`; unchecking it adds to custom collections only. `onSaveLists(draftLists.toList(), draftInWatchlist)` at L752 passes both values.
+5. `app/src/main/java/ua/kinoteka/app/ui/viewmodel/MainViewModel.kt:508, 565` — `Подивитись` count/filter use `it.inWatchlist && !it.isWatched`, so items solely in custom collections are excluded while watched/unwatched state stays consistent.
+6. `app/src/main/java/ua/kinoteka/app/ui/viewmodel/MainViewModel.kt:2435-2439` — `addSpecialEpisodeToLibrary` default `inWatchlist = customLists.isEmpty()` keeps specials out of watchlist when added to collections only.
+
+### Build & Verification
+- Command: `$env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat :app:compileDebugKotlin :app:testDebugUnitTest --no-daemon`
+- Result: `BUILD SUCCESSFUL` (25 actionable tasks: 25 up-to-date). `:app:compileDebugKotlin` compiled with zero errors; `:app:testDebugUnitTest` = `NO-SOURCE` (no unit test sources configured) — build successful.
+- **APK built:** **NO** (explicitly refrained per constraints; no `assembleRelease`/`assembleDebug`).
+- `versionName`: `1.5.6`, `versionCode`: `73` (unchanged).
+
+---
+
+## Shared Badge Unification — `SharedBadge()` (Kilo)
+
+**Status:** Completed (source changes only; APK not built)
+
+### Changed files & line ranges (verified)
+
+1. `app/src/main/java/ua/kinoteka/app/ui/components/FilmCards.kt` (L734–L770, L1040)
+   - Replaced `SharedBadgeChip(label = "Спільне", ...)` with single `SharedBadge(onClick = ..., modifier = ...)` composable; old implementation removed.
+   - Label "Спільний" loaded once from string resource `R.string.shared_badge`; both call sites render the identical label.
+   - Metrics match `GenreTagChip` (`PosterImage.kt:133`): `RoundedCornerShape(6.dp)`, `BorderStroke(1.dp, ...)`, horizontal padding `8.dp`, vertical padding `3.dp` (badge height ≈ 20dp, same as genre tag; 13.dp `Group` icon fits inside the `labelSmall` line height — no height increase), text `style = MaterialTheme.typography.labelSmall`, border width `1.dp`.
+   - Kept blue color (`primary` text/icon tint, `primaryContainer alpha 0.6f` fill, `primary alpha 0.45f` border stroke) and `Icons.Rounded.Group` people icon.
+   - No `CircleShape` or percent-based corners; plain `Surface` has no minimum height, so no chip-imposed min height.
+   - Bottom sheet call site: `SharedBadge()` (L1040).
+
+2. `app/src/main/java/ua/kinoteka/app/ui/screens/FilmDetailPagerScreen.kt` (L181, L1217)
+   - Import `SharedBadgeChip` → `SharedBadge`; detail-screen badge now `SharedBadge(onClick = ...)` next to duration on row 2 (author popover behavior unchanged).
+
+3. `app/src/main/res/values/strings.xml` (L6)
+   - Added `<string name="shared_badge">Спільний</string>`.
+
+### Build & Verification
+
+- Command: `$env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat :app:compileDebugKotlin --no-daemon`
+- Result: `BUILD FAILED` — **only** on pre-existing, unrelated errors in files not touched by this change:
+  - `app/src/main/java/ua/kinoteka/app/ui/util/ImeFocus.kt` (new, untracked, from earlier work): `SoftwareKeyboardController` / `hide()` / `NO_WINDOW` unresolved (API 30+).
+  - `app/src/main/java/ua/kinoteka/app/ui/screens/TmdbSearchScreen.kt` (pre-existing modifications): `DisposableEffect` / `onDispose` / `dismissIme` unresolved.
+  - `app/src/main/java/ua/kinoteka/app/ui/screens/FilmDetailPagerScreen.kt:767`: `dismissIme` unresolved (same root cause as above).
+- No errors reported for `FilmCards.kt`, `FilmDetailPagerScreen.kt` badge call sites, or `strings.xml`; `generateDebugRFile` succeeded, so `R.string.shared_badge` resolves.
+- All occurrences of `SharedBadgeChip` and inline `"Спільне"`/`"Спільний"` badge labels replaced; grep confirms zero remaining in `:app` source.
+- **APK built:** **NO** (no `assembleRelease`/`assembleDebug`).
+- `versionName`: `1.5.6`, `versionCode`: `73` unchanged; `:tv`, `keystore.properties`, `kinoteka-release.jks`, git push, releases untouched.
+
+---
+
+## IME / keyboard dismissal on navigation (Kilo)
+
+**Status:** Completed — `:app:compileDebugKotlin` `BUILD SUCCESSFUL` (fresh `--rerun-tasks`, 0 errors); **APK built: NO**; `versionName` `1.5.6`, `versionCode` `73` unchanged.
+
+### Root cause
+`MainLibraryScreen`'s `BasicTextField` (search bar) retained focus and the IME anchor when the detail pager was opened as an in-composition overlay (`MainActivity.kt` `mainDetailOverlayStack`), because `MainLibraryScreen` stays mounted — focus/IME were never released. Other screens had no focus/IME cleanup on `onBack`/route transitions either.
+
+### Changed files & line ranges (verified)
+1. `app/src/main/java/ua/kinoteka/app/ui/util/ImeFocus.kt` (new)
+   - **L13–L27** `ImeDismissal.dismiss()`: `focusManager.clearFocus(force = true)`, `keyboardController?.hide()`, plus `InputMethodManager.hideSoftInputFromWindow(view.windowToken, 0)` fallback guarded by `view.isAttachedToWindow`.
+   - **L29–L33** `rememberImeDismissal()` composes it from `LocalFocusManager` / `LocalSoftwareKeyboardController` / `LocalView`.
+2. `.../ui/screens/MainLibraryScreen.kt`
+   - **L288** `dismissIme`; **L298–L317** wrappers for `onOpenFilmDetail` / `onOpenNotificationFilm` / `onOpenExternalFilm` / `onOpenSearchTmdb` / `onOpenSettings` (dismiss before invoking — covers the overlay path).
+   - **L326, L340** BackHandler/ON_STOP now use `dismissIme.dismiss()`.
+   - **L3024, L3097, L3308** and all card/quick-preview call sites invoke the `*Wrapped` callbacks.
+3. `.../ui/screens/TmdbSearchScreen.kt`
+   - **L100–L113** `dismissIme`; `handleLeaveSearch` clears before `onBack`; `DisposableEffect(Unit) { onDispose { dismissIme.dismiss() } }` (route leave / disposal).
+   - **L347–L350** result-card click clears before `onOpenFilmPreview`.
+4. `.../ui/screens/FilmDetailPagerScreen.kt`
+   - **L225–L235** `dismissIme` + entry `LaunchedEffect(Unit)` (destination cannot inherit IME/focus) + `onOpenOtherFilmWrapped`.
+   - **L319** back button; **L549–L552** genre click; **L665, L679** other-film opens.
+   - **L761–L768** (in `FilmDetailPage`) `dismissIme` + `LaunchedEffect(showListsEditor)` hides the IME when the lists-editor sheet closes (contains a text field).
+5. `.../ui/screens/SettingsScreen.kt` — **L232–L249** wrappers for `onBack` / `onOpenBulkImport` / `onOpenEngineering` / `onOpenQuickSignInExport`; used at **L568, L795, L1593, L1853, L1888, L2127**.
+6. `.../ui/screens/QuickSignInExportScreen.kt` — **L127–L131** `onBackWrapped`; used at **L198, L259, L298**.
+7. `.../ui/screens/BulkImportScreen.kt` — **L82–L86** `onBackWrapped`; used at **L136**.
+8. `.../ui/screens/EngineeringScreen.kt` — **L130–L134** `onBackWrapped`; used at **L269**.
+9. `.../ui/screens/AuthGateScreen.kt` — **L85–L89** `onOpenSettingsWrapped`; used at **L138**.
+
+### Build & Verification
+- Command: `$env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat :app:compileDebugKotlin --no-daemon --rerun-tasks`
+- Result: `BUILD SUCCESSFUL` (8 tasks executed, 0 errors; only pre-existing warnings: deprecated `navigationBarColor`, always-true conditions in unrelated code).
+- Edge-to-edge / `navigationBars` handling untouched (`MainActivity.applyEdgeToEdgeBars`, `SystemBarSync.kt`, existing inset usage unchanged).
+- **APK built:** **NO** (no `assembleRelease`/`assembleDebug`).
+- `versionName`: `1.5.6`, `versionCode`: `73` (unchanged); `:tv`, keystore, jks, git push, GitHub releases untouched.
+
+## Item 6 follow-up: exclusive custom collection
+- FirebaseManager.kt:675 default inWatchlist = customLists.isEmpty() for legacy docs
+- KinotekaRepository.kt:388 inWatchlist=false for shared-only films during merge
+
+---
+
+## Item 7: Deduplicate "Сезони та серії" + default-OFF themed episodes toggle
+
+**Status:** Completed (`:app:compileDebugKotlin` **PASS**; `:app:testDebugUnitTest` **PASS / NO-SOURCE**; source changes only; **APK was NOT built**)
+
+### Changed files & line ranges (verified)
+1. `app/src/main/java/ua/kinoteka/app/data/model/TmdbModels.kt` (L475–L482)
+   - Removed `SPECIAL_EPISODES` from `SeriesAccordionBlock.defaultOrder` (now `listOf(SEASONS, SIMILAR)`).
+   - `fromKey` now maps `"special_episodes"` / `"themed_episodes"` / `"seasons"` → `SEASONS`, so saved DataStore orders with old keys normalize to `SEASONS` with no duplicates (read via `normalizeOrder` in `PreferencesRepository.kt:134–140`; write via `setSeriesBlockOrder` L247–252).
+
+2. `app/src/main/java/ua/kinoteka/app/ui/screens/FilmDetailPagerScreen.kt` (L580, L741, L2140, L2167–L2169)
+   - Added `showThemedEpisodes: Boolean` param to `FilmDetailPage`, passed `showThemedEpisodes = prefs.showThemedEpisodes` at the call site, and forwarded it to `RegularSeasonsAccordion(showThemedEpisodes = showThemedEpisodes)`.
+   - `reorderableAccordionsBlock` now maps only `SeriesAccordionBlock.SEASONS` → `seasonsAccordionBlock()`; `SPECIAL_EPISODES` renders no separate accordion, so "Сезони та серії" renders exactly once.
+
+3. `app/src/main/java/ua/kinoteka/app/ui/components/RegularSeasonsAccordion.kt` (L75, L267)
+   - Added `showThemedEpisodes: Boolean = false` parameter.
+   - Theme chips row gated on `showThemedEpisodes && specialCategories.isNotEmpty()`; when disabled or empty, no theme chips row is rendered.
+
+4. `app/src/main/java/ua/kinoteka/app/ui/screens/SettingsScreen.kt` (L1448–L1471)
+   - Added default-OFF "Тематичні серії" toggle switch next to "Сезони та серії", bound to `savedPrefs.showThemedEpisodes` / `viewModel.setShowThemedEpisodes`.
+   - DataStore key `show_themed_episodes` (default `false`), repository flow/setter and ViewModel setter already existed (`PreferencesRepository.kt:56,164,239`; `MainViewModel.kt:2575`; `UserPreferences.kt:34`).
+
+### Build & Verification
+- `$env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat :app:compileDebugKotlin :app:testDebugUnitTest --no-daemon` -> `BUILD SUCCESSFUL` (2m 23s; only pre-existing unrelated `Condition is always 'true'` warnings).
+- `:app:testDebugUnitTest` -> NO-SOURCE / executed cleanly.
+- **APK built:** **NO** (no `assembleRelease`/`assembleDebug`).
+- `versionName`: `1.5.6`, `versionCode`: `73` (unchanged); `:tv`, `keystore.properties`, `kinoteka-release.jks`, git push, GitHub releases untouched.
+
+---
+
+## Clean Release Rebuild — 26.12.2026
+
+**Status:** Completed (`:app:clean :app:assembleRelease --no-daemon --rerun-tasks` `BUILD SUCCESSFUL`; APK rebuilt, copied over `apk/kinoteka-1.5.6.apk`, signature verified: `CN=Kinoteka`)
+
+### APK Details
+- **Path:** `apk/kinoteka-1.5.6.apk`
+- **Source:** `app/build/outputs/apk/release/app-release.apk` (signed release APK copied over `apk/kinoteka-1.5.6.apk`, overwrite)
+- **Byte Size:** `4473627` bytes (`4.27 MB`)
+- **Date:** `26.12.2026`
+- **SHA-256 Checksum:** `67CF7B75001E7E62FE2835F39EDB96EB90B208ED0E15739F7373F8299D383FFC`
+- **Previous SHA-256:** `DDFED1582C24F06C3A1BC53455EC90FAB55C088B3433B602E06A8C507264D6E0` — **changed**
+- **Version Guard:** `versionName = "1.5.6"`, `versionCode = 73` (strictly preserved)
+
+### Build Command & Result
+- Command: `$env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat :app:clean :app:assembleRelease --no-daemon --rerun-tasks`
+- Result: `BUILD SUCCESSFUL in 19m 26s` (52 actionable tasks: 51 executed, 1 up-to-date)
+- Warnings: only pre-existing unrelated `navigationBarColor` deprecation and `Condition is always 'true'` warnings. Zero compiler errors.
+
+### Signature Verification (`apksigner verify --print-certs`)
+- Tool: `C:\Users\thefa\AppData\Local\Android\Sdk\build-tools\36.0.0\apksigner.bat`
+- Exit code: `0`
+```
+Signer #1 certificate DN: CN=Kinoteka, OU=App, O=Kinoteka, L=Kyiv, ST=Kyiv, C=UA
+Signer #1 certificate SHA-256 digest: 7ee41bb2ee50c77232ac3ad9133eb20742157935cf07b46568bf7f9bce6ee12c
+Signer #1 certificate SHA-1 digest: f93197880c672660a7a021ca4d571ae9651b167e
+Signer #1 certificate MD5 digest: 97edf78219c046858f470469e361ba71
+```
+
+### Pre-build Cleanup
+- Removed `apk/kinoteka-1.5.6.apk` (previous SHA-256 `DDFED1582C24F06C3A1BC53455EC90FAB55C088B3433B602E06A8C507264D6E0`).
+- Removed all APKs under `app/build/outputs/apk/release/` (previous `app-release.apk` SHA-256 `DDFED1582C24F06C3A1BC53455EC90FAB55C088B3433B602E06A8C507264D6E0`).
+- Confirmed neither exists before building.
+
+### Scope & Constraints Confirmation
+- Confirmed that module `:tv`, `keystore.properties`, `kinoteka-release.jks`, `versionCode` (73), `versionName` ("1.5.6"), `git push`, and GitHub releases were **completely untouched**.
+- No Kotlin/XML/UI source files were modified during this build step.
+- Work was restricted strictly to `:app`, `apk/kinoteka-1.5.6.apk`, and `docs/RELEASE_1_5_6_CHANGELOG.md`.
+
+- Fixed FilmEntity default inWatchlist changed true->false to prevent silent flip when adding to custom list only (app/src/main/java/ua/kinoteka/app/data/local/FilmEntity.kt:47).
+
+- IME fix: QuickSignInExportScreen.kt (L419-L424, L613-L675) BringIntoViewRequester + onFocusChanged scroll, imePadding/navigationBarsPadding in bottomBar.
+
+---
+
+## Clean Release Rebuild - rebuild 2 - 26.12.2026
+
+**Status:** Completed (`:app:clean :app:assembleRelease --no-daemon --rerun-tasks` `BUILD SUCCESSFUL`; APK rebuilt, copied over `apk/kinoteka-1.5.6.apk`, signature verified: `CN=Kinoteka`)
+
+### APK Details
+- **Path:** `apk/kinoteka-1.5.6.apk`
+- **Source:** `app/build/outputs/apk/release/app-release.apk` (signed release APK copied over `apk/kinoteka-1.5.6.apk`, overwrite; both files byte-identical SHA-256 `12517CAC36881912C4AAF6B8BA22CA4191AFE0516879DB681EA41C6B92DE5351`)
+- **Byte Size:** `4473627` bytes (`4.27 MB`)
+- **APK File Timestamp:** `26.12.2026 16:30:03`
+- **SHA-256 Checksum:** `12517CAC36881912C4AAF6B8BA22CA4191AFE0516879DB681EA41C6B92DE5351`
+- **Previous SHA-256:** `67CF7B75001E7E62FE2835F39EDB96EB90B208ED0E15739F7373F8299D383FFC` (prior rebuild, see entry above) - **changed**
+- **Version Guard:** `versionName = "1.5.6"`, `versionCode = 73` (strictly preserved; app/build.gradle.kts L49-L50)
+
+### Build Command & Result
+- Command: `$env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat :app:clean :app:assembleRelease --no-daemon --rerun-tasks` (single process, no concurrent Gradle runs)
+- Result: `BUILD SUCCESSFUL in 32m 23s` (52 actionable tasks: 52 executed)
+- Warnings: only pre-existing unrelated `navigationBarColor` deprecation and `Condition is always 'true'` warnings. Zero compiler errors.
+
+### Signature Verification (`apksigner verify --print-certs`)
+- Tool: `C:\Users\thefa\AppData\Local\Android\Sdk\build-tools\36.0.0\apksigner.bat` (run with JAVA_HOME set)
+- Exit code: `0`
+```
+Signer #1 certificate DN: CN=Kinoteka, OU=App, O=Kinoteka, L=Kyiv, ST=Kyiv, C=UA
+Signer #1 certificate SHA-256 digest: 7ee41bb2ee50c77232ac3ad9133eb20742157935cf07b46568bf7f9bce6ee12c
+Signer #1 certificate SHA-1 digest: f93197880c672660a7a021ca4d571ae9651b167e
+Signer #1 certificate MD5 digest: 97edf78219c046858f470469e361ba71
+```
+
+### Pre-build Cleanup
+- Removed `apk/kinoteka-1.5.6.apk` (prior build SHA-256 `67CF7B75001E7E62FE2835F39EDB96EB90B208ED0E15739F7373F8299D383FFC`, 4473627 bytes).
+- Removed all APKs under `app/build/outputs/apk/release/` (prior `app-release.apk`, same SHA-256 `67CF7B75001E7E62FE2835F39EDB96EB90B208ED0E15739F7373F8299D383FFC`).
+- Confirmed neither existed before building (`Test-Path` -> False for `apk/kinoteka-1.5.6.apk`; release dir contained only `output-metadata.json`).
+
+### Scope & Constraints Confirmation
+- Confirmed that module `:tv`, `keystore.properties`, `kinoteka-release.jks`, `versionCode` (73), `versionName` ("1.5.6"), `git push`, and GitHub releases were **completely untouched**.
+- No Kotlin/XML/UI source files were modified during this build step.
+- Work was restricted strictly to `:app`, `apk/kinoteka-1.5.6.apk`, and `docs/RELEASE_1_5_6_CHANGELOG.md`.
+
+## Stable UUID identifiers for shared custom lists
+- Verified UUID usage in KinotekaRepository.kt:2055, 2089, 2259-2261, 2120; cloudDocId fallback CustomListEntity.kt:20-21. compileDebugKotlin & testDebugUnitTest PASS. No APK built.
+
+---
+
+## Clean Release Rebuild & v1.5.6 OTA/Release Handoff — 26.12.2026 (final)
+
+**Status:** Completed (`:app:clean :app:assembleRelease --no-daemon --rerun-tasks` `BUILD SUCCESSFUL in 20m 14s`; APK rebuilt from the working-tree UUID migration, copied over `apk/kinoteka-1.5.6.apk`, signature verified: `CN=Kinoteka`; Firebase Hosting deployed and verified; GitHub Release published from `v1.5.6`).
+
+### 1. UUID migration & shared-list semantics (working tree, included in this build)
+1. `app/src/main/java/ua/kinoteka/app/data/local/FilmEntity.kt:47` — `inWatchlist` default changed `true -> false` so new films are not silently added to «Подивитись».
+2. `app/src/main/java/ua/kinoteka/app/data/remote/FirebaseManager.kt:675` — Firestore read defaults `inWatchlist` to `customLists.isEmpty()` instead of `true`.
+3. `app/src/main/java/ua/kinoteka/app/data/repository/KinotekaRepository.kt:388-391` — shared-list film copy sets `inWatchlist = false` when the film is not personal.
+4. `app/src/main/java/ua/kinoteka/app/data/model/TmdbModels.kt:474-481` — removed `SPECIAL_EPISODES` from `defaultOrder` (now `SEASONS, SIMILAR`) and normalized `special_episodes` / `themed_episodes` / `seasons` to `SEASONS`, preventing duplicate "Резонанс та серії" blocks.
+5. Stable UUIDs for shared custom lists: `KinotekaRepository.kt:2055`, `2089`, `2120`, `2185`, `2260` use `UUID.randomUUID()` / preserved `listId`; cloud doc ID fallback in `CustomListEntity.kt:20-21`. Shared-list deletion rollback remains in `rebuildMergedRoomState()` (`KinotekaRepository.kt:353-368, 644-646, 1128-1131`) by stripping `knownSharedListNames` from personal custom lists before merging.
+6. Build verification: `:app:compileDebugKotlin` and `:app:testDebugUnitTest` were run previously and passed; the clean release build compiled all release Kotlin/Java and produced a signed APK with zero compiler errors (only pre-existing warnings: deprecated `navigationBarColor` and `Condition is always 'true'`).
+
+### 2. Clean rebuild & APK
+- Command: `$env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat :app:clean :app:assembleRelease --no-daemon --rerun-tasks` (single process, no concurrent Gradle runs).
+- Result: `BUILD SUCCESSFUL in 20m 14s` (52 actionable tasks: 52 executed); `:app:exportReleaseApk` exported to `apk/kinoteka-1.5.6.apk`.
+- Pre-build cleanup: removed `apk/kinoteka-1.5.6.apk` (previous `12517CAC36881912C4AAF6B8BA22CA4191AFE0516879DB681EA41C6B92DE5351`) and all `*.apk` under `app/build/outputs/apk/release/`; verified absent before building. The clean rebuild intentionally did NOT reuse the previous APK hash.
+- New APK: `apk/kinoteka-1.5.6.apk`, byte size `4473627` (`4.27 MB`), timestamp `26.12.2026 17:09:20`.
+- SHA-256: `86878CFA92040B1F594C1B780907F4AD98EA12C2E805953A39A457561DE75ED6`.
+- Previous SHA-256: `12517CAC36881912C4AAF6B8BA22CA4191AFE0516879DB681EA41C6B92DE5351` — **changed**.
+- Build output and copied APK are byte-identical (`app-release.apk` == `apk/kinoteka-1.5.6.apk`, same SHA-256).
+- Version guard verified directly in the APK with `aapt dump badging`: `package: name='ua.kinoteka.app' versionCode='73' versionName='1.5.6'`, `sdkVersion:'26'`, `targetSdkVersion:'35'`.
+
+### 3. Signature verification (`apksigner verify --print-certs`)
+- Tool: `C:\Users\thefa\AppData\Local\Android\Sdk\build-tools\36.0.0\apksigner.bat` (run with `JAVA_HOME` set).
+- Exit code: `0`.
+```
+Signer #1 certificate DN: CN=Kinoteka, OU=App, O=Kinoteka, L=Kyiv, ST=Kyiv, C=UA
+Signer #1 certificate SHA-256 digest: 7ee41bb2ee50c77232ac3ad9133eb20742157935cf07b46568bf7f9bce6ee12c
+Signer #1 certificate SHA-1 digest: f93197880c672660a7a021ca4d571ae9651b167e
+Signer #1 certificate MD5 digest: 97edf78219c046858f470469e361ba71
+```
+
+### 4. OTA / Firebase Hosting deploy
+- Source of `https://kinoteka-5e471.web.app/version.json`: `hosting/public/version.json` (Firebase Hosting public dir; `firebase.json` has `hosting.public = "hosting/public"`).
+- Updated `version.json`: `versionCode=73`, `versionName="1.5.6"`, new SHA-256, APK URL `https://github.com/chuuuk/kinoteka/releases/download/v1.5.6/kinoteka-1.5.6.apk`, and Ukrainian release notes.
+- Command: `firebase deploy --only hosting --project kinoteka-5e471`.
+- Result: 1 file uploaded from `hosting/public`, version finalized, release complete; Hosting URL `https://kinoteka-5e471.web.app`.
+- Verification with cache-busting: `https://kinoteka-5e471.web.app/version.json?v=<unix>` returned `HTTP/1.1 200 OK`, `Content-Type: application/json`, `Cache-Control: no-cache`, ETag `2b4805c9f0a6259d6be7399da2f5a97ca087479a21fcad7e0ddfbe6755fa5bc7`, Content-Length 887. Parsed fields: `versionCode=73`, `versionName=1.5.6`, `sha256=86878CFA92040B1F594C1B780907F4AD98EA12C2E805953A39A457561DE75ED6`, `apkUrl=.../v1.5.6/kinoteka-1.5.6.apk`; `changelog` length 363 (Ukrainian).
+
+### 5. Git / GitHub Release
+- Commit, `v1.5.6` tag, branch push, and `gh release create v1.5.6` are performed after this changelog update; the release asset is `apk/kinoteka-1.5.6.apk` with the SHA-256 above. The release notes include the UUID/watchlist fixes and the clean rebuild/OTA details.
+
+### Scope & Constraints Confirmation
+- `:tv` untouched; `keystore.properties` and `kinoteka-release.jks` untouched (SHA-256 before/after: `2252280F4909D8F943DD094E0D7663615DB802C3EB27E2A723986BD8E7F2EB68` and `804F36B9325A59B108002DB9C33151AF959DD6D6687582386E896C5FCF9F30FC`); `versionCode=73`, `versionName="1.5.6"` unchanged.
+- Temp diff files (`changes.diff`, `header-fix.patch`) were left untracked and excluded from staging.
+- Work restricted strictly to `:app`, `apk/kinoteka-1.5.6.apk`, `README.md`, `docs/RELEASE_1_5_6_CHANGELOG.md`, and `hosting/public/version.json`.

@@ -113,6 +113,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -120,6 +121,7 @@ import ua.kinoteka.app.data.local.FilmEntity
 import ua.kinoteka.app.data.model.ListDensity
 import ua.kinoteka.app.data.model.MediaCategory
 import ua.kinoteka.app.util.Formatters
+import ua.kinoteka.app.R
 
 @Composable
 fun SelectionCircleBadge(
@@ -730,37 +732,35 @@ fun isFilmShared(
 }
 
 @Composable
-fun SharedBadgeChip(
-    label: String = "Спільне",
+fun SharedBadge(
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val pillShape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(6.dp)
     Surface(
         modifier = modifier
-            .clip(pillShape)
+            .clip(shape)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        shape = pillShape,
+        shape = shape,
         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Icon(
                 imageVector = Icons.Rounded.Group,
-                contentDescription = label,
+                contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(13.dp)
             )
             Text(
-                text = label,
+                text = stringResource(R.string.shared_badge),
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1,
                 softWrap = false
@@ -1037,7 +1037,7 @@ fun FilmQuickPreviewSheet(
                             )
                         }
                         if (isSharedFilm) {
-                            SharedBadgeChip(label = "Спільний")
+                            SharedBadge()
                         }
                     }
 
