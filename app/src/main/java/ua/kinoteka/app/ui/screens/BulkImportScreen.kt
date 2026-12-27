@@ -6,6 +6,9 @@ import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -33,8 +36,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -48,6 +55,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -61,11 +69,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.launch
+import ua.kinoteka.app.data.model.ImportHistoryEntry
 import ua.kinoteka.app.ui.components.KinotekaSnackbarHost
 import ua.kinoteka.app.ui.util.rememberImeDismissal
 import ua.kinoteka.app.ui.viewmodel.MainViewModel
@@ -86,9 +99,13 @@ fun BulkImportScreen(
     }
     val state by viewModel.bulkImportState.collectAsState()
     val customLists by viewModel.orderedCustomLists.collectAsState()
+    val importHistory by viewModel.importHistory.collectAsState()
     var rawJsonText by remember { mutableStateOf("") }
     var selectedFolder by remember { mutableStateOf<String?>(null) }
     var fileLoadError by remember { mutableStateOf<String?>(null) }
+    var isHistoryExpanded by remember { mutableStateOf(false) }
+    var pendingDeleteHistory by remember { mutableStateOf<ImportHistoryEntry?>(null) }
+    val historyDateFormat = remember { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -172,7 +189,7 @@ fun BulkImportScreen(
                     .fillMaxWidth()
                     .clip(formatCardShape)
                     .clickable {
-                        val promptText = "Я можу надіслати тобі фільми, серіали, мультфільми чи аніме в будь-якому форматі: текстовим списком, фото (скріншоти, полиці, списки) або відео. Розпізнай усе, прибери дублікати та об'єднай у єдиний JSON-масив для імпорту в застосунок «Кінотека» (відповідь дай лише у fenced json-блоці).\n\nПравила для кожного елемента:\n- query: оригінальна або українська назва\n- year: рік виходу (число, якщо відомо)\n- type: movie або tv\n- status: watchlist, watched або rewatch\n- lists: масив назв списків (необов'язково)\n\nПриклад формату:\n[{\"query\": \"Inception\", \"year\": 2010, \"type\": \"movie\", \"status\": \"watchlist\", \"lists\": [\"Різдвяні\"]}, {\"query\": \"Dexter\", \"year\": 2006, \"type\": \"tv\", \"status\": \"watched\"}]\n\nДалі я прикріплю фото/відео або вставлю свій список:"
+                        val promptText = "Я можу надіслати тобі фільми, серіали, мультфільми чи аніме в будь-якому форматі: текстовим списком, фото (скріншоти, полиці, списки) або відео. Розпізнай усе, прибери дублікати та об'єднай у єдиний JSON-масив для імпорту в застосунок «Кінотека» (відповідь дай лише у fenced json-блоці).\n\nПравила для кожного елемента:\n- query: назва (для серіалу або епізоду — назва базового серіалу, без зайвих спецвипусків/коментарів)\n- original_title: оригінальна назва (необов'язково, лише якщо відома точно)\n- year: рік виходу фільму або рік СТАРТУ серіалу (число, НЕ рік окремого епізоду)\n- type: \"movie\" або \"tv\"\n- country: ISO-код країни виробництва (необов'язково, наприклад \"US\", \"GB\", \"UA\" — обов'язково уточнюй для адаптацій і ремейків)\n- season: номер сезону (число, необов'язково; для епізодів або сезонів серіалу)\n- episode: номер серії (число, необов'язково; для конкретного епізоду)\n- status: watchlist, watched або rewatch\n- lists: масив назв списків (необов'язково; можна залишити порожнім [] або не додавати)\n\nПриклад формату:\n[{\"query\": \"Inception\", \"original_title\": \"Inception\", \"year\": 2010, \"type\": \"movie\", \"country\": \"US\", \"status\": \"watchlist\", \"lists\": []}, {\"query\": \"The Office\", \"original_title\": \"The Office\", \"year\": 2005, \"type\": \"tv\", \"country\": \"GB\", \"season\": 1, \"status\": \"watched\", \"lists\": []}, {\"query\": \"How I Met Your Mother\", \"original_title\": \"How I Met Your Mother\", \"year\": 2005, \"type\": \"tv\", \"country\": \"US\", \"season\": 2, \"episode\": 11, \"status\": \"rewatch\", \"lists\": [\"Назва списку\"]}]\n\nДалі я прикріплю фото/відео або вставлю свій список:"
                         runCatching {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                             cm?.setPrimaryClip(ClipData.newPlainText("Кінотека", promptText))
@@ -200,12 +217,12 @@ fun BulkImportScreen(
                             style = MaterialTheme.typography.titleSmall
                         )
                         Text(
-                            text = "[{\"query\": \"Inception\", \"year\": 2010, \"type\": \"movie\", \"status\": \"watchlist\", \"lists\": [\"Різдвяні\"]}]",
+                            text = "[{\"query\": \"Inception\", \"original_title\": \"Inception\", \"year\": 2010, \"type\": \"movie\", \"country\": \"US\", \"status\": \"watchlist\", \"lists\": [\"Назва списку\"]}]",
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "Підтримуються markdown-блоки (```json), типи movie/tv, статуси watchlist/watched/rewatch та автоматичне створення списків.",
+                            text = "Підтримуються markdown-блоки (```json), поля query / original_title / year (рік старту серіалу) / type (movie|tv) / country / season / episode / status (watchlist|watched|rewatch) / lists (необов'язково).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -374,6 +391,20 @@ fun BulkImportScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            if (summary.excludedCount > 0) {
+                                Text(
+                                    text = "Вилучено (спін-офи, коментарі, extras, документалі): ${summary.excludedCount}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (summary.duplicateItems.isNotEmpty()) {
+                                Text(
+                                    text = "Дублікати: ${summary.duplicateItems.size}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             if (summary.notFoundItems.isNotEmpty()) {
                                 Spacer(Modifier.height(4.dp))
                                 Text(
@@ -393,8 +424,171 @@ fun BulkImportScreen(
                     }
                 }
             }
+
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                modifier = Modifier.padding(top = 4.dp)
+            )
+
+            // Collapsed-by-default «Історія імпорту» spoiler
+            val historyCardShape = RoundedCornerShape(12.dp)
+            val historyChevronRotation by animateFloatAsState(
+                targetValue = if (isHistoryExpanded) 180f else 0f,
+                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                label = "historyChevronRotation"
+            )
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = historyCardShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(historyCardShape)
+                            .clickable { isHistoryExpanded = !isHistoryExpanded }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.History,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = if (importHistory.isEmpty()) "Історія імпорту"
+                            else "Історія імпорту (${importHistory.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = if (isHistoryExpanded) "Згорнути" else "Розгорнути",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .graphicsLayer { rotationZ = historyChevronRotation }
+                        )
+                    }
+
+                    AnimatedVisibility(visible = isHistoryExpanded) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (importHistory.isEmpty()) {
+                                Text(
+                                    text = "Ще немає завершених партій імпорту.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 2.dp, vertical = 4.dp)
+                                )
+                            } else {
+                                importHistory.forEach { entry ->
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainer,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                                        )
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = entry.sourceLabel,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                                Text(
+                                                    text = buildString {
+                                                        append(historyDateFormat.format(Date(entry.timestamp)))
+                                                        append(" · Елементів: ${entry.itemCount}")
+                                                        if (entry.targetLists.isNotEmpty()) {
+                                                            append(" · ${entry.targetLists.joinToString(", ")}")
+                                                        }
+                                                    },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { pendingDeleteHistory = entry },
+                                                enabled = !state.isRunning
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.DeleteOutline,
+                                                    contentDescription = "Видалити партію",
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         }
+    }
+
+    pendingDeleteHistory?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteHistory = null },
+            shape = RoundedCornerShape(16.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text("Видалити партію імпорту?") },
+            text = {
+                Text(
+                    "Будуть видалені лише елементи, створені цією партією і не змінені вручну (${entry.createdKeys.size}). " +
+                        "Вже наявні в бібліотеці фільми буде лише відкріплено від списків партії."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteHistory = null
+                        viewModel.deleteImportHistoryBatch(entry.id) { res ->
+                            scope.launch {
+                                snackbarHostState.currentSnackbarData?.dismiss()
+                                val message = res.fold(
+                                    onSuccess = { affected -> "Партію видалено (оновлено елементів: $affected)" },
+                                    onFailure = { err -> err.message ?: "Не вдалося видалити партію" }
+                                )
+                                snackbarHostState.showSnackbar(message)
+                            }
+                        }
+                    }
+                ) {
+                    Text("Видалити", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteHistory = null }) {
+                    Text("Скасувати")
+                }
+            }
+        )
     }
 }
 

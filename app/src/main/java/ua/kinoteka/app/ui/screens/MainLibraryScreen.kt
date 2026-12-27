@@ -238,7 +238,8 @@ fun MainLibraryScreen(
     tabRowState: LazyListState = rememberLazyListState(),
     listStates: MutableMap<String, LazyListState> = remember { mutableStateMapOf() },
     gridStates: MutableMap<String, LazyGridState> = remember { mutableStateMapOf() },
-    discoverListState: LazyListState = rememberLazyListState()
+    discoverListState: LazyListState = rememberLazyListState(),
+    isDetailOverlayOpen: Boolean = false
 ) {
     val prefs by viewModel.preferences.collectAsState()
     val tabs by viewModel.orderedTabs.collectAsState()
@@ -952,33 +953,20 @@ fun MainLibraryScreen(
                                             onClick = {
                                                 if (selectedFilms.isNotEmpty()) {
                                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    val savedIndex = if (prefs.viewMode == ViewMode.LIST) {
+                                                    val savedIndex = if (!usesGridLayout) {
                                                         activeListState.firstVisibleItemIndex
                                                     } else {
                                                         activeGridState.firstVisibleItemIndex
                                                     }
-                                                    val savedOffset = if (prefs.viewMode == ViewMode.LIST) {
+                                                    val savedOffset = if (!usesGridLayout) {
                                                         activeListState.firstVisibleItemScrollOffset
                                                     } else {
                                                         activeGridState.firstVisibleItemScrollOffset
                                                     }
                                                     lastDeletedScrollAnchor = savedIndex to savedOffset
-                                                    val remainingCount = (films.size - selectedFilms.size).coerceAtLeast(0)
                                                     viewModel.deleteFilms(selectedFilms)
                                                     exitEditMode()
                                                     activeBanner = ActionBannerModel.Deleted(selectedFilms)
-                                                    scope.launch {
-                                                        delay(40L)
-                                                        if (remainingCount > 0) {
-                                                            val clampedIdx = savedIndex.coerceAtMost(remainingCount - 1)
-                                                            val keepOffset = if (clampedIdx == savedIndex) savedOffset else 0
-                                                            if (prefs.viewMode == ViewMode.LIST) {
-                                                                activeListState.scrollToItem(clampedIdx, keepOffset)
-                                                            } else {
-                                                                activeGridState.scrollToItem(clampedIdx, keepOffset)
-                                                            }
-                                                        }
-                                                    }
                                                 }
                                             }
                                         ) {
@@ -1623,8 +1611,9 @@ fun MainLibraryScreen(
                 val itemFadeInSpec = remember { tween<Float>(220, easing = FastOutSlowInEasing) }
                 val itemFadeOutSpec = remember { tween<Float>(180, easing = FastOutSlowInEasing) }
                 val itemPlacementSpec = remember {
-                    tween<IntOffset>(durationMillis = 220, easing = FastOutSlowInEasing)
+                    tween<IntOffset>(durationMillis = 200, easing = FastOutSlowInEasing)
                 }
+                val gridItemPlacementSpec: androidx.compose.animation.core.FiniteAnimationSpec<IntOffset>? = null
 
                 val showInlineImdbSection = searchQuery.trim().length >= 2 &&
                     (inlineImdbState.isLoading || inlineImdbResults.isNotEmpty() || filteredImdbCollections.isNotEmpty())
@@ -2386,7 +2375,7 @@ fun MainLibraryScreen(
                                                         modifier = Modifier.animateItem(
                                                             fadeInSpec = itemFadeInSpec,
                                                             fadeOutSpec = itemFadeOutSpec,
-                                                            placementSpec = itemPlacementSpec
+                                                            placementSpec = gridItemPlacementSpec
                                                         )
                                                     )
                                                 }
@@ -2422,7 +2411,7 @@ fun MainLibraryScreen(
                                                         modifier = Modifier.animateItem(
                                                             fadeInSpec = itemFadeInSpec,
                                                             fadeOutSpec = itemFadeOutSpec,
-                                                            placementSpec = itemPlacementSpec
+                                                            placementSpec = gridItemPlacementSpec
                                                         )
                                                     )
                                                 }
@@ -2605,7 +2594,7 @@ fun MainLibraryScreen(
             if (anchor != null) {
                 scope.launch {
                     delay(60L)
-                    if (prefs.viewMode == ViewMode.LIST) {
+                    if (!usesGridLayout) {
                         activeListState.scrollToItem(anchor.first, anchor.second)
                     } else {
                         activeGridState.scrollToItem(anchor.first, anchor.second)
@@ -3200,14 +3189,33 @@ fun MainLibraryScreen(
         )
     }
 
+    var wasDetailOverlayOpen by remember { mutableStateOf(isDetailOverlayOpen) }
+    LaunchedEffect(isDetailOverlayOpen) {
+        if (wasDetailOverlayOpen && !isDetailOverlayOpen && recommendationsState.reopenOnReturn) {
+            showGeminiRecommendationsSheet = true
+            viewModel.clearRecommendationsReopenFlag()
+        }
+        wasDetailOverlayOpen = isDetailOverlayOpen
+    }
+
     // Unified Gemini AI Recommendations Bottom Sheet (opened directly from search bar ✨ button)
     if (showGeminiRecommendationsSheet) {
-        val targetListsForRec = if (isCustomTab) listOf(selectedTabId) else emptyList()
+        // Default Gemini/share imports to Watchlist ("Подивитись") with no auto-attached active tab filter.
+        val targetListsForRec = emptyList<String>()
         GeminiRecommendationsBottomSheet(
             personalFilms = allFilms.filter { it.isPersonal },
             state = recommendationsState,
-            onDismiss = { showGeminiRecommendationsSheet = false },
+            customListNames = customLists.map { it.name },
+            onDismiss = {
+                viewModel.clearRecommendationsSheetStateOnExplicitClose()
+                showGeminiRecommendationsSheet = false
+            },
+            onQueryChange = { q -> viewModel.updateRecommendationsQuery(q) },
+            onChipSelect = { chip -> viewModel.selectRecommendationChip(chip) },
             onRunQuery = { prompt -> viewModel.runGeminiRecommendations(prompt) },
+            onSaveScrollSnapshot = { idx, offset, reopen, wasExpanded ->
+                viewModel.saveRecommendationsScrollSnapshot(idx, offset, reopen, wasExpanded)
+            },
             onOpenLibraryFilm = { film ->
                 showGeminiRecommendationsSheet = false
                 onOpenFilmDetailWrapped(listOf(film.id), 0, false, film.mediaType.equals("tv", ignoreCase = true) && film.themedEpisodesJson != "[]")
@@ -3235,6 +3243,18 @@ fun MainLibraryScreen(
                             activeBanner = ActionBannerModel.Info(
                                 err.message ?: "Не вдалося додати стрічку"
                             )
+                        }
+                    )
+                }
+            },
+            onBatchAddToCollections = { listNames ->
+                viewModel.batchAddRecommendationsToCollections(listNames) { res ->
+                    res.fold(
+                        onSuccess = { count ->
+                            activeBanner = ActionBannerModel.Info("Додано до ${count} списків(ів)")
+                        },
+                        onFailure = { err ->
+                            activeBanner = ActionBannerModel.Info(err.message ?: "Не вдалося додати до списків")
                         }
                     )
                 }

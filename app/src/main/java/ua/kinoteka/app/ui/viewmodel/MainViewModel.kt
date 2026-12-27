@@ -29,6 +29,7 @@ import ua.kinoteka.app.data.model.AppUser
 import ua.kinoteka.app.data.model.BuiltInTabs
 import ua.kinoteka.app.data.model.BulkImportProgress
 import ua.kinoteka.app.data.model.BulkImportSummary
+import ua.kinoteka.app.data.model.ImportHistoryEntry
 import ua.kinoteka.app.data.model.FilmNotification
 import ua.kinoteka.app.data.model.FirebaseCustomConfig
 import ua.kinoteka.app.data.model.GeminiFillSummary
@@ -56,10 +57,13 @@ import ua.kinoteka.app.data.remote.FirebaseManager
 import ua.kinoteka.app.data.remote.SharedSyncStats
 import ua.kinoteka.app.data.remote.StreamingSearchResult
 import ua.kinoteka.app.data.repository.KinotekaRepository
+import ua.kinoteka.app.util.AppLogger
 import ua.kinoteka.app.util.AutoBackupInfo
 import ua.kinoteka.app.util.BackupRestoreSummary
 import ua.kinoteka.app.util.BulkImportParser
+import ua.kinoteka.app.util.LogSource
 import ua.kinoteka.app.util.Formatters
+import ua.kinoteka.app.ui.util.planBatchCollectionAssignment
 import ua.kinoteka.app.util.InstallLaunchOutcome
 import ua.kinoteka.app.util.OtaReleaseInfo
 import ua.kinoteka.app.util.OtaUpdateManager
@@ -170,11 +174,16 @@ data class GeminiAssistantUiState(
 
 data class GeminiRecommendationsUiState(
     val query: String = "",
+    val selectedChip: String? = null,
     val isLoading: Boolean = false,
     val fromLibrary: List<GeminiRecommendationItem> = emptyList(),
     val fromImdb: List<ResolvedExternalRecommendation> = emptyList(),
     val addingKeys: Set<String> = emptySet(),
     val addedFilmIdsByKey: Map<String, String> = emptyMap(),
+    val scrollFirstVisibleItemIndex: Int = 0,
+    val scrollFirstVisibleItemScrollOffset: Int = 0,
+    val wasExpanded: Boolean = false,
+    val reopenOnReturn: Boolean = false,
     val error: String? = null
 )
 
@@ -648,6 +657,9 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
     // --- Bulk Import ---
     private val _bulkImportState = MutableStateFlow(BulkImportUiState())
     val bulkImportState: StateFlow<BulkImportUiState> = _bulkImportState.asStateFlow()
+
+    val importHistory: StateFlow<List<ImportHistoryEntry>> = repository.importHistory
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // --- Gemini List Assistant, AI Recommendations & Plot Search ---
     private val _geminiAssistantState = MutableStateFlow(GeminiAssistantUiState())
@@ -1218,22 +1230,12 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         films.forEachIndexed { idx, film ->
             val groupKey = when {
                 film.collectionId != null && film.collectionId > 0 -> "col_${film.collectionId}"
-                film.id.startsWith("special_") -> "special_tv_${film.tmdbId}"
+                film.id.startsWith("special_") ||
+                    (film.mediaType == "tv" && film.seasonNumber > 0 && film.episodeNumber > 0) -> "special_tv_${film.tmdbId}"
                 else -> null
             }
             if (groupKey != null) {
                 grouped.getOrPut(groupKey) { mutableListOf() }.add(idx to film)
-            }
-        }
-
-        // 2. Include non-special parent series entries that share tmdbId with a specials group
-        films.forEachIndexed { idx, film ->
-            if (!film.id.startsWith("special_") && (film.collectionId == null || film.collectionId <= 0)) {
-                val specialKey = "special_tv_${film.tmdbId}"
-                val bucket = grouped[specialKey]
-                if (bucket != null && bucket.none { it.first == idx }) {
-                    bucket.add(idx to film)
-                }
             }
         }
 
@@ -1243,7 +1245,8 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         films.forEachIndexed { idx, film ->
             val groupKey = when {
                 film.collectionId != null && film.collectionId > 0 -> "col_${film.collectionId}"
-                grouped.containsKey("special_tv_${film.tmdbId}") -> "special_tv_${film.tmdbId}"
+                film.id.startsWith("special_") ||
+                    (film.mediaType == "tv" && film.seasonNumber > 0 && film.episodeNumber > 0) -> "special_tv_${film.tmdbId}"
                 else -> null
             }
             val bucket = if (groupKey != null) grouped[groupKey] else null
@@ -1251,6 +1254,8 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                 if (emittedGroups.add(groupKey)) {
                     val chronological = bucket.sortedWith(
                         compareBy<Pair<Int, FilmEntity>> { it.second.year ?: Int.MAX_VALUE }
+                            .thenBy { it.second.seasonNumber }
+                            .thenBy { it.second.episodeNumber }
                             .thenBy { it.second.addedAt }
                     )
                     val numericColId = if (groupKey.startsWith("col_")) {
@@ -1560,9 +1565,9 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         }
     }
 
-    fun updateFilmLists(film: FilmEntity, newLists: List<String>, inWatchlist: Boolean = film.inWatchlist) {
+    fun updateFilmLists(film: FilmEntity, newLists: List<String>, inWatchlist: Boolean = false) {
         viewModelScope.launch {
-            repository.updateFilmLists(film, newLists, inWatchlist)
+            repository.updateFilmLists(film, newLists, false)
         }
     }
 
@@ -2227,6 +2232,38 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         _recommendationsState.value = GeminiRecommendationsUiState()
     }
 
+    fun updateRecommendationsQuery(query: String) {
+        _recommendationsState.update { it.copy(query = query) }
+    }
+
+    fun selectRecommendationChip(chip: String?) {
+        _recommendationsState.update { it.copy(selectedChip = chip) }
+    }
+
+    fun saveRecommendationsScrollSnapshot(
+        firstVisibleItemIndex: Int,
+        firstVisibleItemScrollOffset: Int,
+        reopenOnReturn: Boolean,
+        wasExpanded: Boolean = _recommendationsState.value.wasExpanded
+    ) {
+        _recommendationsState.update {
+            it.copy(
+                scrollFirstVisibleItemIndex = firstVisibleItemIndex.coerceAtLeast(0),
+                scrollFirstVisibleItemScrollOffset = firstVisibleItemScrollOffset.coerceAtLeast(0),
+                wasExpanded = wasExpanded,
+                reopenOnReturn = reopenOnReturn
+            )
+        }
+    }
+
+    fun clearRecommendationsReopenFlag() {
+        _recommendationsState.update { it.copy(reopenOnReturn = false) }
+    }
+
+    fun clearRecommendationsSheetStateOnExplicitClose() {
+        _recommendationsState.update { it.copy(reopenOnReturn = false, wasExpanded = false) }
+    }
+
     fun runGeminiRecommendations(prompt: String) {
         val clean = prompt.trim()
         if (clean.isBlank()) return
@@ -2236,6 +2273,8 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                 it.copy(
                     query = clean,
                     isLoading = true,
+                    scrollFirstVisibleItemIndex = 0,
+                    scrollFirstVisibleItemScrollOffset = 0,
                     error = null
                 )
             }
@@ -2298,6 +2337,56 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
                 }
             )
             onResult(res)
+        }
+    }
+
+    fun batchAddRecommendationsToCollections(
+        listNames: List<String>,
+        onResult: (Result<Int>) -> Unit = {}
+    ) {
+        val cleaned = listNames.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleaned.isEmpty()) {
+            onResult(Result.failure(IllegalArgumentException("Оберіть хоча б один список")))
+            return
+        }
+        viewModelScope.launch {
+            val state = _recommendationsState.value
+            val libraryById = allFilms.value.filter { it.isPersonal }.associateBy { it.id }
+            val plan = planBatchCollectionAssignment(state, cleaned, libraryById)
+            var processed = 0
+            for (film in plan.updateLibraryFilms) {
+                try {
+                    repository.updateFilmLists(
+                        film = film,
+                        newLists = (film.customLists + cleaned).distinct(),
+                        inWatchlist = false
+                    )
+                    processed++
+                } catch (e: Exception) {
+                    AppLogger.error(LogSource.TMDB, "Не вдалося оновити списки для ${film.titleUk}", e)
+                }
+            }
+            for (ext in plan.createFromImdb) {
+                try {
+                    val added = repository.addFilmFromTmdb(
+                        tmdbId = ext.tmdb.tmdbId,
+                        mediaType = ext.tmdb.mediaType,
+                        isWatched = false,
+                        isRewatch = false,
+                        isFavorite = false,
+                        customLists = cleaned
+                    ).getOrThrow()
+                    _recommendationsState.update {
+                        it.copy(
+                            addedFilmIdsByKey = it.addedFilmIdsByKey + (ext.tmdb.compositeId to added.id)
+                        )
+                    }
+                    processed++
+                } catch (e: Exception) {
+                    AppLogger.error(LogSource.TMDB, "Не вдалося додати ${ext.tmdb.title} у списки", e)
+                }
+            }
+            onResult(Result.success(processed))
         }
     }
 
@@ -2630,7 +2719,11 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
 
     // --- Bulk Import ---
 
-    fun startBulkImport(rawInput: String, extraTargetList: String? = null) {
+    fun startBulkImport(
+        rawInput: String,
+        extraTargetList: String? = null,
+        preferredCountryIso: String? = null
+    ) {
         val parsed = BulkImportParser.parse(rawInput)
         if (parsed.isFailure) {
             _bulkImportState.value = BulkImportUiState(
@@ -2639,12 +2732,21 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
             return
         }
         val items = parsed.getOrThrow()
+        val country = preferredCountryIso
+            ?.trim()?.uppercase(Locale.US)
+            ?.takeIf { it.length == 2 && it.all(Char::isLetter) }
+            ?: preferences.value.importCountryIso
         viewModelScope.launch {
             _bulkImportState.value = BulkImportUiState(isRunning = true)
             try {
-                val summary = repository.bulkImport(items, extraTargetList = extraTargetList) { progress ->
-                    _bulkImportState.update { it.copy(progress = progress) }
-                }
+                val summary = repository.bulkImport(
+                    items = items,
+                    extraTargetList = extraTargetList,
+                    preferredCountryIso = country,
+                    onProgress = { progress ->
+                        _bulkImportState.update { it.copy(progress = progress) }
+                    }
+                )
                 _bulkImportState.value = BulkImportUiState(
                     isRunning = false,
                     summary = summary
@@ -2660,6 +2762,19 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
 
     fun resetBulkImportState() {
         _bulkImportState.value = BulkImportUiState()
+    }
+
+    fun setImportCountryIso(iso: String?) {
+        viewModelScope.launch {
+            repository.preferencesRepository.setImportCountryIso(iso)
+        }
+    }
+
+    fun deleteImportHistoryBatch(entryId: String, onComplete: (Result<Int>) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = repository.rollbackImportHistoryEntry(entryId)
+            onComplete(res)
+        }
     }
 
     class Factory(private val repository: KinotekaRepository) : ViewModelProvider.Factory {

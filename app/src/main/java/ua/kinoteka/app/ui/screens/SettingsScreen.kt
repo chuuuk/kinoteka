@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalFoundationApi::class)
+
 package ua.kinoteka.app.ui.screens
 
 import android.content.Intent
@@ -48,6 +50,9 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -126,6 +131,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -1212,6 +1218,7 @@ fun SettingsScreen(
                 var isPairingTv by remember { mutableStateOf(false) }
                 var tvPairingError by remember { mutableStateOf<String?>(null) }
                 var showTvLogsSheet by remember { mutableStateOf(false) }
+                val tvPairingBiv = remember { BringIntoViewRequester() }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1353,7 +1360,10 @@ fun SettingsScreen(
                                             keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
                                         ),
                                         shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .bringIntoViewRequester(tvPairingBiv)
+                                            .onFocusChanged { if (it.isFocused) scope.launch { tvPairingBiv.bringIntoView() } }
                                     )
                                     Button(
                                         onClick = {
@@ -2264,6 +2274,8 @@ private fun AccountProfileDialog(
 ) {
     var nameInput by remember(initialDisplayName) { mutableStateOf(initialDisplayName) }
     var isSaving by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val nameBiv = remember { BringIntoViewRequester() }
 
     Dialog(onDismissRequest = { if (!isSaving) onDismiss() }) {
         Surface(
@@ -2275,7 +2287,9 @@ private fun AccountProfileDialog(
             shadowElevation = 0.dp
         ) {
             Column(
-                modifier = Modifier.padding(20.dp),
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
@@ -2322,7 +2336,10 @@ private fun AccountProfileDialog(
                     singleLine = true,
                     enabled = !isSaving,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(nameBiv)
+                        .onFocusChanged { if (it.isFocused) scope.launch { nameBiv.bringIntoView() } }
                 )
 
                 Button(
@@ -3075,6 +3092,8 @@ private fun ManageListsSettingsDialog(
 ) {
     var newListName by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val listNameBiv = remember { BringIntoViewRequester() }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -3113,7 +3132,10 @@ private fun ManageListsSettingsDialog(
                         label = { Text("Новий список") },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .bringIntoViewRequester(listNameBiv)
+                            .onFocusChanged { if (it.isFocused) scope.launch { listNameBiv.bringIntoView() } }
                     )
                     Button(
                         onClick = {
@@ -3350,6 +3372,9 @@ private fun ApiKeyOverrideField(
     onWhereToGetClick: () -> Unit,
     onHelpClick: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
+    val keyBiv = remember { BringIntoViewRequester() }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -3421,7 +3446,10 @@ private fun ApiKeyOverrideField(
                     }
                 }
             },
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .bringIntoViewRequester(keyBiv)
+                .onFocusChanged { if (it.isFocused) scope.launch { keyBiv.bringIntoView() } }
         )
     }
 }

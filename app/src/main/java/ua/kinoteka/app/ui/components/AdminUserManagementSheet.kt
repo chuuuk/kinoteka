@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalFoundationApi::class)
+
 package ua.kinoteka.app.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
@@ -17,6 +19,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -61,6 +66,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
@@ -205,6 +211,10 @@ fun AdminUserManagementSheet(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        val newEmailBiv = remember { BringIntoViewRequester() }
+                        val newNameBiv = remember { BringIntoViewRequester() }
+                        val newPasswordBiv = remember { BringIntoViewRequester() }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -246,7 +256,10 @@ fun AdminUserManagementSheet(
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .bringIntoViewRequester(newEmailBiv)
+                                .onFocusChanged { if (it.isFocused) scope.launch { newEmailBiv.bringIntoView() } }
                         )
                         OutlinedTextField(
                             value = newName,
@@ -254,7 +267,10 @@ fun AdminUserManagementSheet(
                             label = { Text("Ім'я (необов'язково)") },
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .bringIntoViewRequester(newNameBiv)
+                                .onFocusChanged { if (it.isFocused) scope.launch { newNameBiv.bringIntoView() } }
                         )
 
                         AnimatedVisibility(visible = createAuthWithPassword) {
@@ -283,7 +299,10 @@ fun AdminUserManagementSheet(
                                         }
                                     },
                                     shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .bringIntoViewRequester(newPasswordBiv)
+                                        .onFocusChanged { if (it.isFocused) scope.launch { newPasswordBiv.bringIntoView() } }
                                 )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -443,7 +462,7 @@ fun AdminUserManagementSheet(
                                             }
                                         ) {
                                             Text(
-                                                text = if (!user.isPending) "Активний" else "Очікує входу",
+                                                 text = if (!user.isPending) "Активний" else "Очікує входу",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Medium,
                                                 color = if (!user.isPending) {
@@ -737,6 +756,11 @@ private fun EditUserCredentialsDialog(
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                val nameBiv = remember { BringIntoViewRequester() }
+                val emailBiv = remember { BringIntoViewRequester() }
+                val currentPassBiv = remember { BringIntoViewRequester() }
+                val newPassBiv = remember { BringIntoViewRequester() }
+
                 Text(
                     text = "Редагувати користувача",
                     style = MaterialTheme.typography.titleMedium,
@@ -759,7 +783,10 @@ private fun EditUserCredentialsDialog(
                     singleLine = true,
                     enabled = !isSaving,
                     shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(nameBiv)
+                        .onFocusChanged { if (it.isFocused) scope.launch { nameBiv.bringIntoView() } }
                 )
 
                 OutlinedTextField(
@@ -773,32 +800,38 @@ private fun EditUserCredentialsDialog(
                     enabled = !isSaving,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(emailBiv)
+                        .onFocusChanged { if (it.isFocused) scope.launch { emailBiv.bringIntoView() } }
                 )
 
                 if (!targetUser.isPending) {
-                    OutlinedTextField(
-                        value = currentPassInput,
-                        onValueChange = {
-                            currentPassInput = it
-                            errorText = null
-                        },
-                        label = { Text("Поточний пароль (для зміни Email/пароля)") },
-                        singleLine = true,
-                        enabled = !isSaving,
-                        visualTransformation = if (showPasswords) VisualTransformation.None else PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        trailingIcon = {
-                            IconButton(onClick = { showPasswords = !showPasswords }) {
-                                Icon(
-                                    imageVector = if (showPasswords) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    contentDescription = null
-                                )
-                            }
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                        OutlinedTextField(
+                            value = currentPassInput,
+                            onValueChange = {
+                                currentPassInput = it
+                                errorText = null
+                            },
+                            label = { Text("Поточний пароль (для зміни Email/пароля)") },
+                            singleLine = true,
+                            enabled = !isSaving,
+                            visualTransformation = if (showPasswords) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            trailingIcon = {
+                                IconButton(onClick = { showPasswords = !showPasswords }) {
+                                    Icon(
+                                        imageVector = if (showPasswords) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = null
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .bringIntoViewRequester(currentPassBiv)
+                                .onFocusChanged { if (it.isFocused) scope.launch { currentPassBiv.bringIntoView() } }
+                        )
                 }
 
                 OutlinedTextField(
@@ -818,7 +851,10 @@ private fun EditUserCredentialsDialog(
                     visualTransformation = if (showPasswords) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(newPassBiv)
+                        .onFocusChanged { if (it.isFocused) scope.launch { newPassBiv.bringIntoView() } }
                 )
 
                 if (!targetUser.isPending && targetUser.email.isNotBlank()) {

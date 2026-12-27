@@ -20,6 +20,7 @@ import ua.kinoteka.app.data.model.AiRoutingConfig
 import ua.kinoteka.app.data.model.BuiltInTabs
 import ua.kinoteka.app.data.model.ColorPalette
 import ua.kinoteka.app.data.model.FirebaseCustomConfig
+import ua.kinoteka.app.data.model.ImportHistoryEntry
 import ua.kinoteka.app.data.model.ListDensity
 import ua.kinoteka.app.data.model.SeriesAccordionBlock
 import ua.kinoteka.app.data.model.ThemeMode
@@ -27,6 +28,7 @@ import ua.kinoteka.app.data.model.ViewMode
 import ua.kinoteka.app.util.AiKeyValidator
 import ua.kinoteka.app.util.NotificationHelper
 import ua.kinoteka.app.util.SecureKeyStore
+import java.util.Locale
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "kinoteka_prefs")
 
@@ -65,6 +67,8 @@ class PreferencesRepository(private val context: Context) {
         val DND_SILENT_NOTIFICATIONS = booleanPreferencesKey("dnd_silent_notifications")
         val RELEASE_NOTIFICATIONS_ENABLED = booleanPreferencesKey("release_notifications_enabled")
         val SHOW_GEMINI_TAB_BUTTON = booleanPreferencesKey("show_gemini_tab_button")
+        val IMPORT_COUNTRY_ISO = stringPreferencesKey("bulk_import_country_iso")
+        val IMPORT_HISTORY_JSON = stringPreferencesKey("bulk_import_history_json")
         val NOTIFIED_EPISODE_KEYS = stringSetPreferencesKey("notified_episode_keys")
         val NOTIFIED_RELEASE_KEYS = stringSetPreferencesKey("notified_release_keys")
     }
@@ -172,7 +176,10 @@ class PreferencesRepository(private val context: Context) {
             dndEndMinute = (prefs[Keys.DND_END_MINUTE] ?: UserPreferences.DEFAULT_DND_END_MINUTE).coerceIn(0, 59),
             dndSilentNotifications = prefs[Keys.DND_SILENT_NOTIFICATIONS] ?: true,
             releaseNotificationsEnabled = prefs[Keys.RELEASE_NOTIFICATIONS_ENABLED] ?: true,
-            showGeminiTabButton = prefs[Keys.SHOW_GEMINI_TAB_BUTTON] ?: true
+            showGeminiTabButton = prefs[Keys.SHOW_GEMINI_TAB_BUTTON] ?: true,
+            importCountryIso = prefs[Keys.IMPORT_COUNTRY_ISO]
+                ?.trim()?.uppercase(Locale.US)
+                ?.takeIf { it.length == 2 && it.all(Char::isLetter) }
         )
         NotificationHelper.saveDndConfig(context, resolved)
         resolved
@@ -377,6 +384,40 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setShowGeminiTabButton(enabled: Boolean) {
         context.dataStore.edit { it[Keys.SHOW_GEMINI_TAB_BUTTON] = enabled }
+    }
+
+    suspend fun setImportCountryIso(iso: String?) {
+        val clean = iso?.trim()?.uppercase(Locale.US)
+            ?.takeIf { it.length == 2 && it.all(Char::isLetter) }
+        context.dataStore.edit { prefs ->
+            if (clean == null) {
+                prefs.remove(Keys.IMPORT_COUNTRY_ISO)
+            } else {
+                prefs[Keys.IMPORT_COUNTRY_ISO] = clean
+            }
+        }
+    }
+
+    val importHistoryFlow: Flow<List<ImportHistoryEntry>> = context.dataStore.data.map { prefs ->
+        ImportHistoryEntry.listFromJsonString(prefs[Keys.IMPORT_HISTORY_JSON])
+    }
+
+    suspend fun getImportHistoryOnce(): List<ImportHistoryEntry> = importHistoryFlow.first()
+
+    suspend fun recordImportHistory(entry: ImportHistoryEntry, maxEntries: Int = 50) {
+        context.dataStore.edit { prefs ->
+            val current = ImportHistoryEntry.listFromJsonString(prefs[Keys.IMPORT_HISTORY_JSON])
+            val updated = (listOf(entry) + current.filterNot { it.id == entry.id }).take(maxEntries)
+            prefs[Keys.IMPORT_HISTORY_JSON] = ImportHistoryEntry.listToJsonString(updated)
+        }
+    }
+
+    suspend fun removeImportHistoryEntry(entryId: String) {
+        context.dataStore.edit { prefs ->
+            val current = ImportHistoryEntry.listFromJsonString(prefs[Keys.IMPORT_HISTORY_JSON])
+            val updated = current.filterNot { it.id == entryId }
+            prefs[Keys.IMPORT_HISTORY_JSON] = ImportHistoryEntry.listToJsonString(updated)
+        }
     }
 
     suspend fun getNotifiedEpisodeKeysOnce(): Set<String> =

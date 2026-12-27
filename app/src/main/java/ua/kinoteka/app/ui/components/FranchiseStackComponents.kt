@@ -125,7 +125,6 @@ fun LibraryListStackCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .animateContentSize(animationSpec = tween(240, easing = FastOutSlowInEasing))
     ) {
         // Header stack card with 2 subtle peeking layers underneath when collapsed
         Box(modifier = Modifier.fillMaxWidth()) {
@@ -624,7 +623,6 @@ fun InlineImdbCollectionCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .animateContentSize(animationSpec = tween(240, easing = FastOutSlowInEasing))
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             if (!expanded) {
@@ -968,7 +966,6 @@ fun SpecialsStackedBarCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .animateContentSize(animationSpec = tween(240, easing = FastOutSlowInEasing))
     ) {
         // Stacked deck peeking layers underneath when collapsed
         Box(modifier = Modifier.fillMaxWidth()) {

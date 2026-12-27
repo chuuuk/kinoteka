@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalFoundationApi::class)
+
 package ua.kinoteka.app.ui.components
 
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -13,6 +15,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -43,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -119,6 +125,8 @@ fun LoginDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                val emailBiv = remember { BringIntoViewRequester() }
+                val passwordBiv = remember { BringIntoViewRequester() }
 
                 OutlinedTextField(
                     value = email,
@@ -131,7 +139,10 @@ fun LoginDialog(
                     enabled = !isLoading,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(emailBiv)
+                        .onFocusChanged { if (it.isFocused) scope.launch { emailBiv.bringIntoView() } }
                 )
 
                 OutlinedTextField(
@@ -159,7 +170,10 @@ fun LoginDialog(
                         }
                     },
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(passwordBiv)
+                        .onFocusChanged { if (it.isFocused) scope.launch { passwordBiv.bringIntoView() } }
                 )
 
                 AnimatedVisibility(visible = errorMessage != null) {
@@ -320,6 +334,8 @@ fun UniversalConfigDialog(
                     Text("Обрати файл (.txt / .json)")
                 }
 
+                val rawTextBiv = remember { BringIntoViewRequester() }
+
                 OutlinedTextField(
                     value = rawText,
                     onValueChange = {
@@ -331,7 +347,10 @@ fun UniversalConfigDialog(
                     minLines = 4,
                     maxLines = 8,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(rawTextBiv)
+                        .onFocusChanged { if (it.isFocused) scope.launch { rawTextBiv.bringIntoView() } }
                 )
 
                 AnimatedVisibility(visible = errorText != null) {
@@ -462,6 +481,8 @@ fun CustomFirebaseDialog(
                     Text("Імпортувати google-services.json")
                 }
 
+                val inputTextBiv = remember { BringIntoViewRequester() }
+
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = {
@@ -472,7 +493,10 @@ fun CustomFirebaseDialog(
                     minLines = 3,
                     maxLines = 5,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(inputTextBiv)
+                        .onFocusChanged { if (it.isFocused) scope.launch { inputTextBiv.bringIntoView() } }
                 )
 
                 AnimatedVisibility(visible = errorText != null) {
@@ -668,6 +692,8 @@ fun QuickSignInDialog(
                 }
 
                 // Compact, low-profile paste field below primary button
+                val quickSignInBiv = remember { BringIntoViewRequester() }
+
                 OutlinedTextField(
                     value = rawText,
                     onValueChange = {
@@ -690,7 +716,10 @@ fun QuickSignInDialog(
                         focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
                     ),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(quickSignInBiv)
+                        .onFocusChanged { if (it.isFocused) scope.launch { quickSignInBiv.bringIntoView() } }
                 )
 
                 AnimatedVisibility(visible = errorText != null) {

@@ -13,7 +13,8 @@ data class TmdbSearchResult(
     val englishTitle: String = "",
     val popularity: Double = 0.0,
     val voteCount: Int = 0,
-    val originCountries: List<String> = emptyList()
+    val originCountries: List<String> = emptyList(),
+    val originalLanguage: String = ""
 ) {
     val compositeId: String get() = "${mediaType}_$tmdbId"
     val posterUrl: String? get() = posterPath?.let { "https://image.tmdb.org/t/p/w500$it" }
@@ -156,6 +157,20 @@ data class TmdbDetailedItem(
     val director: String? = null
 )
 
+data class TmdbEpisodeInfo(
+    val tmdbId: Int,
+    val seriesTmdbId: Int,
+    val seasonNumber: Int,
+    val episodeNumber: Int,
+    val name: String,
+    val originalName: String,
+    val overview: String,
+    val airDate: String?,
+    val voteAverage: Double?,
+    val voteCount: Int,
+    val runtimeMinutes: Int?
+)
+
 data class TmdbCollectionSearchResult(
     val collectionId: Int,
     val name: String,
@@ -188,15 +203,26 @@ data class GeminiExtractionResult(
     val originalTitle: String? = null,
     val altTitle: String? = null,
     val year: Int? = null,
-    val type: String? = null // "movie" or "tv" or null
+    val type: String? = null, // "movie" or "tv" or null
+    val country: String? = null,
+    val cast: List<String> = emptyList()
 )
 
 data class BulkImportItem(
     val query: String,
     val year: Int?,
+    val country: String? = null,
     val type: String, // "movie" or "tv"
     val status: String, // "watchlist", "watched", "rewatch"
-    val lists: List<String>
+    val lists: List<String>,
+    val show: String? = null,
+    val season: Int? = null,
+    val episode: Int? = null,
+    val title: String? = null,
+    val originalTitle: String? = null,
+    val imdbId: String? = null,
+    val includeExcluded: Boolean = false,
+    val seriesYear: Int? = null
 )
 
 data class BulkImportProgress(
@@ -212,8 +238,13 @@ data class BulkImportSummary(
     val total: Int,
     val importedCount: Int,
     val skippedCount: Int,
-    val notFoundItems: List<String>
-)
+    val notFoundItems: List<String>,
+    val excludedItems: List<String> = emptyList(),
+    val duplicateItems: List<String> = emptyList()
+) {
+    val excludedCount: Int
+        get() = excludedItems.size
+}
 
 data class GeminiFillSummary(
     val addedTitles: List<String>,

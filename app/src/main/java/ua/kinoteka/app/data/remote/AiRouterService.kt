@@ -2,6 +2,7 @@ package ua.kinoteka.app.data.remote
 
 import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -13,6 +14,7 @@ import ua.kinoteka.app.data.model.AiProviderSettings
 import ua.kinoteka.app.data.model.AiProviderType
 import ua.kinoteka.app.data.model.AiRoutingConfig
 import ua.kinoteka.app.util.AppLogger
+import ua.kinoteka.app.util.GeminiRateLimitBackoff
 import ua.kinoteka.app.util.LogSource
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -139,7 +141,8 @@ object AiErrorClassifier {
  * 3. Logs full truncated server error bodies and returns clear localized Ukrainian reasons.
  */
 class AiRouterService(
-    private val client: OkHttpClient
+    private val client: OkHttpClient,
+    private val rateLimitDelayMillis: (Int) -> Long = { GeminiRateLimitBackoff.delayMillis(it) }
 ) {
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
@@ -265,7 +268,7 @@ class AiRouterService(
         throw primaryErr
     }
 
-    private fun executeOnSingleProvider(
+    private suspend fun executeOnSingleProvider(
         settings: AiProviderSettings,
         systemPrompt: String?,
         userText: String,
@@ -287,6 +290,7 @@ class AiRouterService(
 
         var lastErr: AiProviderException? = null
         var previousErrorSignature: String? = null
+        var rateLimitStreak = 0
 
         for ((idx, model) in models.withIndex()) {
             val hasNext = idx < models.lastIndex
@@ -319,7 +323,6 @@ class AiRouterService(
                 val classified = AiErrorClassifier.classifyThrowable(settings.type, e)
                 lastErr = classified
 
-                // Short-circuit model cascade on auth/key error or bad request (no point testing 3 models with a broken key)
                 if (classified.isAuthOrRequestError || !classified.isRetryableAcrossModels) {
                     AppLogger.warn(
                         LogSource.GEMINI,
@@ -328,7 +331,6 @@ class AiRouterService(
                     throw classified
                 }
 
-                // Short-circuit if consecutive models hit the exact same non-404 error signature (e.g., project-wide 429)
                 val sig = "${classified.httpCode}:${classified.localizedReasonUk}"
                 if (classified.httpCode != 404 && previousErrorSignature == sig && idx >= 1) {
                     AppLogger.warn(
@@ -339,15 +341,31 @@ class AiRouterService(
                 }
                 previousErrorSignature = sig
 
-                if (hasNext) {
-                    val nextModel = models[idx + 1]
-                    if (classified.httpCode == 429) {
-                        runCatching { Thread.sleep(500L) }
+                if (classified.httpCode == 429) {
+                    rateLimitStreak++
+                    if (rateLimitStreak > GeminiRateLimitBackoff.MAX_CONSECUTIVE_RATE_LIMITS) {
+                        AppLogger.warn(
+                            LogSource.GEMINI,
+                            "Short-circuit ${settings.type.id}: перевищено послідовних лімітів запитів ($rateLimitStreak)"
+                        )
+                        throw classified
                     }
-                    AppLogger.warn(
-                        LogSource.GEMINI,
-                        "${settings.type.id}/$model -> ${classified.localizedReasonUk}; перехід на $nextModel"
-                    )
+                    if (hasNext) {
+                        val delayMs = rateLimitDelayMillis(rateLimitStreak)
+                        AppLogger.warn(
+                            LogSource.GEMINI,
+                            "${settings.type.id}/$model -> ${classified.localizedReasonUk}; пауза ${delayMs} мс перед ${nextModelName(models, idx)}"
+                        )
+                        delay(delayMs)
+                    }
+                } else {
+                    rateLimitStreak = 0
+                    if (hasNext) {
+                        AppLogger.warn(
+                            LogSource.GEMINI,
+                            "${settings.type.id}/$model -> ${classified.localizedReasonUk}; перехід на ${models[idx + 1]}"
+                        )
+                    }
                 }
             }
         }
@@ -360,6 +378,8 @@ class AiRouterService(
             localizedReasonUk = "${settings.type.labelUk}: сервіс тимчасово недоступний"
         )
     }
+
+    private fun nextModelName(models: List<String>, idx: Int): String = models.getOrNull(idx + 1).orEmpty()
 
     private fun dispatchHttp(
         settings: AiProviderSettings,

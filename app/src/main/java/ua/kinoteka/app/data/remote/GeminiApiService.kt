@@ -328,13 +328,15 @@ class GeminiApiService(
                 Analyze this screenshot and identify the PRIMARY movie, TV series, or animated film featured in the post/screenshot (check headlines, posters, captions, TikTok/Instagram/Telegram text overlays, or scenes).
                 CRITICAL RULES:
                 1. "title": Extract the literal title of the PRIMARY movie/series featured in the screenshot as written on screen (in Ukrainian if written in Ukrainian, otherwise displayed language).
-                2. "originalTitle": Provide its official English or original international title (if known or recognizable; otherwise null).
-                3. "altTitle": Optional shorter or colloquial alternative title (e.g., without long documentary prefixes like "The Killing of ..." or without subtitles after ":" / "—", or null if not needed).
-                4. IGNORE prequels, sequels, franchises, or earlier movies mentioned ONLY as context or comparison! For example, if a post says "Сиквел «Одного разу в Голлівуді» — «Нові злощасні пригоди Кліффа Бута»", you MUST extract "title": "Нові злощасні пригоди Кліффа Бута", "originalTitle": "The Adventures of Cliff Booth" — NEVER the 2019 prequel!
-                5. "year": Integer release year ONLY if explicitly stated for the PRIMARY title or 100% unambiguous; otherwise return null (NEVER guess or copy a prequel's year!).
-                6. "mediaType": "movie" or "tv".
+                2. "originalTitle": Provide the original title ONLY if it is explicitly visible on the frame/screenshot. NEVER invent, guess, or translate "originalTitle" — return null if it is absent from the frame!
+                3. "altTitle": Optional shorter or colloquial alternative title visible on screen (without long prefixes or subtitles after ":" / "—"), or null if not needed.
+                4. IGNORE prequels, sequels, franchises, or earlier movies mentioned ONLY as context or comparison! For example, if a post says "Сиквел «Одного разу в Голлівуді» — «Нові злощасні пригоди Кліффа Бута»", you MUST extract "title": "Нові злощасні пригоди Кліффа Бута" — NEVER the 2019 prequel!
+                5. "year": Integer release year as a soft hint ONLY if explicitly stated for the PRIMARY title; otherwise return null (NEVER guess or copy a prequel's year!).
+                6. "country": Country or ISO code if visible on screen (e.g. "ES", "US", "UA"), otherwise null.
+                7. "cast": Array of actor/director names explicitly visible on screen, or [].
+                8. "mediaType": "movie" or "tv".
                 Return ONLY a valid raw JSON object with these exact keys (no markdown fences or extra text):
-                {"title": "Primary Title", "originalTitle": "English Title or null", "altTitle": "Shorter Title or null", "year": 2024, "mediaType": "movie"}
+                {"title": "Primary Title", "originalTitle": null, "altTitle": null, "year": null, "country": null, "cast": [], "mediaType": "movie"}
             """.trimIndent()
 
             val imageParts = JSONArray()
@@ -361,9 +363,19 @@ class GeminiApiService(
             val parsed = parseGeminiJsonObject(text)
             // Validate OCR-extracted strings against injection / control characters
             val safeTitle = PromptInjectionGuard.sanitizeImportText(parsed.title)
-            val safeOrig = parsed.originalTitle?.let { PromptInjectionGuard.sanitizeImportText(it) }
-            val safeAlt = parsed.altTitle?.let { PromptInjectionGuard.sanitizeImportText(it) }
-            val validated = parsed.copy(title = safeTitle, originalTitle = safeOrig, altTitle = safeAlt)
+            val safeOrig = parsed.originalTitle?.let { PromptInjectionGuard.sanitizeImportText(it) }?.takeIf { it.isNotBlank() }
+            val safeAlt = parsed.altTitle?.let { PromptInjectionGuard.sanitizeImportText(it) }?.takeIf { it.isNotBlank() }
+            val safeCountry = parsed.country?.let { PromptInjectionGuard.sanitizeImportText(it) }?.takeIf { it.isNotBlank() }
+            val safeCast = parsed.cast.mapNotNull { name ->
+                PromptInjectionGuard.sanitizeImportText(name).takeIf { it.isNotBlank() }
+            }.distinct()
+            val validated = parsed.copy(
+                title = safeTitle,
+                originalTitle = safeOrig,
+                altTitle = safeAlt,
+                country = safeCountry,
+                cast = safeCast
+            )
             val totalMs = SystemClock.elapsedRealtime() - totalStartMs
             AppLogger.info(
                 LogSource.GEMINI,
@@ -1826,14 +1838,26 @@ class GeminiApiService(
 
     private fun parseExtractionObject(obj: JSONObject): GeminiExtractionResult? {
         val title = obj.optString("title", "").trim()
-        val orig = obj.optString("originalTitle", "").trim()
+        val orig = obj.optString("originalTitle", "").ifBlank { obj.optString("original_title", "") }.trim()
             .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
-        val alt = obj.optString("altTitle", "").trim()
+        val alt = obj.optString("altTitle", "").ifBlank { obj.optString("alt_title", "") }.trim()
             .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
         val finalTitle = title.ifBlank { orig.orEmpty() }
         if (finalTitle.isBlank()) return null
 
         val year = parseSafeYear(obj)
+        val country = obj.optString("country", "").trim()
+            .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+        val cast = obj.optJSONArray("cast")?.let { arr ->
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val name = arr.optString(i, "").trim()
+                    if (name.isNotBlank() && !name.equals("null", ignoreCase = true)) {
+                        add(name)
+                    }
+                }
+            }.distinct()
+        } ?: emptyList()
         val rawType = obj.optString("mediaType", "").ifBlank { obj.optString("type", "") }
         val type = rawType.trim().lowercase().takeIf { it == "movie" || it == "tv" }
         return GeminiExtractionResult(
@@ -1841,7 +1865,9 @@ class GeminiApiService(
             originalTitle = orig,
             altTitle = alt,
             year = year,
-            type = type
+            type = type,
+            country = country,
+            cast = cast
         )
     }
 

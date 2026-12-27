@@ -176,8 +176,12 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.play.services)
 
-    implementation(platform(libs.firebase.bom))
-    implementation(libs.firebase.auth)
-    implementation(libs.firebase.firestore)
-    implementation(libs.androidx.work.runtime.ktx)
+implementation(platform(libs.firebase.bom))
+implementation(libs.firebase.auth)
+implementation(libs.firebase.firestore)
+implementation(libs.androidx.work.runtime.ktx)
+
+testImplementation(libs.junit)
+testImplementation(libs.kotlin.test)
+testImplementation(libs.kotlin.test.junit)
 }

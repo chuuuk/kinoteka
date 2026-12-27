@@ -18,9 +18,11 @@ import ua.kinoteka.app.data.model.TmdbCollectionDetails
 import ua.kinoteka.app.data.model.TmdbCollectionSearchResult
 import ua.kinoteka.app.data.model.TmdbDetailedItem
 import ua.kinoteka.app.data.model.TmdbDiscoverQuery
+import ua.kinoteka.app.data.model.TmdbEpisodeInfo
 import ua.kinoteka.app.data.model.TmdbSearchResult
 import ua.kinoteka.app.util.AppLogger
 import ua.kinoteka.app.util.Formatters
+import ua.kinoteka.app.util.ImdbKeyNormalizer
 import ua.kinoteka.app.util.LogSource
 import ua.kinoteka.app.util.TitleLocalizationHelper
 import java.util.Locale
@@ -558,8 +560,7 @@ class TmdbApiService(private val client: OkHttpClient) {
         imdbId: String,
         apiKey: String
     ): TmdbSearchResult? = withContext(Dispatchers.IO) {
-        val cleanId = imdbId.trim().lowercase(Locale.US)
-        if (!Regex("^tt\\d{6,10}$").matches(cleanId)) return@withContext null
+        val cleanId = ImdbKeyNormalizer.normalize(imdbId) ?: return@withContext null
         runCatching {
             val (ukJson, enJson) = coroutineScope {
                 val ukDef = async {
@@ -790,6 +791,81 @@ class TmdbApiService(private val client: OkHttpClient) {
             theatricalReleaseDate = theatricalDate,
             digitalReleaseDate = digitalDate,
             director = director
+        )
+    }
+
+    /**
+     * Loads a single TV episode from `/tv/{series}/season/{season}/episode/{episode}`.
+     * Returns null when the episode does not exist or TMDB answers 404.
+     */
+    suspend fun fetchEpisode(
+        seriesTmdbId: Int,
+        seasonNumber: Int,
+        episodeNumber: Int,
+        apiKey: String
+    ): TmdbEpisodeInfo? = withContext(Dispatchers.IO) {
+        if (seriesTmdbId <= 0 || seasonNumber <= 0 || episodeNumber <= 0 || apiKey.isBlank()) {
+            return@withContext null
+        }
+        runCatching {
+            val json = executeGet(
+                path = "/tv/$seriesTmdbId/episode/$seasonNumber/$episodeNumber",
+                params = mapOf("language" to "uk-UA"),
+                apiKey = apiKey,
+                suppress404ErrorLog = true
+            )
+            parseEpisodeJson(json, seriesTmdbId, seasonNumber, episodeNumber)
+        }.getOrNull()
+    }
+
+    /**
+     * Loads all episodes of one TV season from `/tv/{series}/season/{season}`.
+     */
+    suspend fun fetchSeasonEpisodeList(
+        seriesTmdbId: Int,
+        seasonNumber: Int,
+        apiKey: String
+    ): List<TmdbEpisodeInfo> = withContext(Dispatchers.IO) {
+        if (seriesTmdbId <= 0 || seasonNumber < 0 || apiKey.isBlank()) return@withContext emptyList()
+        val json = runCatching {
+            executeGet(
+                path = "/tv/$seriesTmdbId/season/$seasonNumber",
+                params = mapOf("language" to "uk-UA"),
+                apiKey = apiKey,
+                suppress404ErrorLog = true
+            )
+        }.getOrNull() ?: return@withContext emptyList()
+        val episodeArray = json.optJSONArray("episodes") ?: return@withContext emptyList()
+        (0 until episodeArray.length()).mapNotNull { index ->
+            val obj = episodeArray.optJSONObject(index) ?: return@mapNotNull null
+            val episodeNumber = obj.optInt("episode_number", -1)
+            if (episodeNumber <= 0) return@mapNotNull null
+            parseEpisodeJson(obj, seriesTmdbId, seasonNumber, episodeNumber)
+        }.distinctBy { it.episodeNumber }
+    }
+
+    private fun parseEpisodeJson(
+        obj: JSONObject,
+        seriesTmdbId: Int,
+        seasonNumber: Int,
+        episodeNumber: Int
+    ): TmdbEpisodeInfo {
+        val name = obj.optString("name", "").trim()
+        val originalName = obj.optString("original_name", "").trim().ifBlank { name }
+        val airDate = obj.optString("air_date", "").trim().takeIf { it.isNotBlank() && it != "null" }
+        val runtime = obj.optInt("runtime", 0).takeIf { it > 0 }
+        return TmdbEpisodeInfo(
+            tmdbId = obj.optInt("id", -1),
+            seriesTmdbId = seriesTmdbId,
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber,
+            name = name.ifBlank { "Серія $episodeNumber" },
+            originalName = originalName,
+            overview = obj.optString("overview", "").trim(),
+            airDate = airDate,
+            voteAverage = obj.optDouble("vote_average", 0.0).takeIf { !it.isNaN() && it > 0.0 },
+            voteCount = obj.optInt("vote_count", 0).coerceAtLeast(0),
+            runtimeMinutes = runtime
         )
     }
 
@@ -1666,7 +1742,8 @@ class TmdbApiService(private val client: OkHttpClient) {
                     genreIds = gIds,
                     popularity = popularity,
                     voteCount = voteCount,
-                    originCountries = origins
+                    originCountries = origins,
+                    originalLanguage = obj.optString("original_language", "").trim().lowercase(Locale.US)
                 )
             )
         }

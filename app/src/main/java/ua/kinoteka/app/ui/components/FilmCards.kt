@@ -1203,7 +1203,7 @@ fun FilmQuickPreviewSheet(
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        text = if (film.isWatched) "Подивитись" else "Переглянутий",
+                        text = if (film.isWatched) "Переглянутий" else "Дивитись",
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
                         softWrap = false,

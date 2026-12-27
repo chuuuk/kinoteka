@@ -451,6 +451,46 @@ private fun ShareReceiverBottomSheet(
                         }
 
                         if (manualSearchQuery != null) {
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        isLoading = true
+                                        errorMessage = null
+                                        val res = repository.searchSharedWithoutYear(manualSearchQuery)
+                                        isLoading = false
+                                        res.fold(
+                                            onSuccess = { list ->
+                                                if (list.isEmpty()) {
+                                                    errorMessage = "Не знайдено збігів без року для «$manualSearchQuery». Спробуйте знайти вручну."
+                                                } else {
+                                                    matches = list
+                                                    val bestNew = list.firstOrNull { !existingIds.contains(it.compositeId) }
+                                                    selectedIds = if (bestNew != null) setOf(bestNew.compositeId) else emptySet()
+                                                }
+                                            },
+                                            onFailure = { err ->
+                                                errorMessage = err.message ?: "Помилка пошуку без року"
+                                            }
+                                        )
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Шукати без року / в IMDb",
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+
                             Button(
                                 onClick = {
                                     val openMainIntent = Intent(context, MainActivity::class.java).apply {

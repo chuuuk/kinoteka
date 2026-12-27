@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -25,6 +26,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -54,6 +58,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -64,6 +69,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -662,31 +669,85 @@ private fun TargetFolderPill(
 fun GeminiRecommendationsBottomSheet(
     personalFilms: List<FilmEntity>,
     state: GeminiRecommendationsUiState,
+    customListNames: List<String> = emptyList(),
     onDismiss: () -> Unit,
+    onQueryChange: (String) -> Unit = {},
+    onChipSelect: (String?) -> Unit = {},
     onRunQuery: (prompt: String) -> Unit,
+    onSaveScrollSnapshot: (index: Int, offset: Int, reopenOnReturn: Boolean, wasExpanded: Boolean) -> Unit = { _, _, _, _ -> },
     onOpenLibraryFilm: (FilmEntity) -> Unit,
     onToggleLibraryFavorite: (FilmEntity) -> Unit,
     onToggleLibraryWatched: (FilmEntity) -> Unit,
     onOpenExternalFilm: (tmdbId: Int, mediaType: String) -> Unit,
     onAddExternalRecommendation: (ResolvedExternalRecommendation, isFavorite: Boolean) -> Unit,
+    onBatchAddToCollections: (List<String>) -> Unit = {},
     autoRunQuery: String? = null
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var promptText by remember { mutableStateOf(autoRunQuery?.takeIf { it.isNotBlank() } ?: state.query) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    val sheetScope = rememberCoroutineScope()
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = state.scrollFirstVisibleItemIndex,
+        initialFirstVisibleItemScrollOffset = state.scrollFirstVisibleItemScrollOffset
+    )
+    val promptText = autoRunQuery?.takeIf { it.isNotBlank() && state.query.isBlank() } ?: state.query
     var chips by remember { mutableStateOf(RecommendationChipProvider.generateChips()) }
     val filmsById = remember(personalFilms) { personalFilms.associateBy { it.id } }
+    var showBatchMenu by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.wasExpanded) {
+        if (state.wasExpanded && sheetState.currentValue != SheetValue.Expanded) {
+            runCatching { sheetState.expand() }
+        }
+    }
+
+    val libraryMatches = remember(state.fromLibrary, filmsById) {
+        state.fromLibrary.mapNotNull { rec ->
+            val film = rec.libraryId?.let { filmsById[it] } ?: return@mapNotNull null
+            rec to film
+        }
+    }
+    val hasResults = libraryMatches.isNotEmpty() || state.fromImdb.isNotEmpty()
+
+    // Restore exact scroll position (no smooth scroll or top jump) when reopening after movie details.
+    LaunchedEffect(hasResults, state.scrollFirstVisibleItemIndex, state.scrollFirstVisibleItemScrollOffset) {
+        if (hasResults && (state.scrollFirstVisibleItemIndex > 0 || state.scrollFirstVisibleItemScrollOffset > 0)) {
+            if (listState.firstVisibleItemIndex != state.scrollFirstVisibleItemIndex ||
+                listState.firstVisibleItemScrollOffset != state.scrollFirstVisibleItemScrollOffset
+            ) {
+                listState.scrollToItem(
+                    index = state.scrollFirstVisibleItemIndex,
+                    scrollOffset = state.scrollFirstVisibleItemScrollOffset
+                )
+            }
+        }
+    }
 
     fun submitQuery(raw: String) {
         val clean = raw.trim()
         if (clean.isBlank() || state.isLoading) return
-        promptText = clean
+        onQueryChange(clean)
         onRunQuery(clean)
+    }
+
+    fun captureAndNavigate(action: () -> Unit) {
+        val isExpandedNow = sheetState.currentValue == SheetValue.Expanded ||
+            sheetState.targetValue == SheetValue.Expanded
+        onSaveScrollSnapshot(
+            listState.firstVisibleItemIndex,
+            listState.firstVisibleItemScrollOffset,
+            true,
+            isExpandedNow
+        )
+        sheetScope.launch {
+            runCatching { sheetState.hide() }
+            action()
+        }
     }
 
     LaunchedEffect(autoRunQuery) {
         val cleanAuto = autoRunQuery?.trim().orEmpty()
         if (cleanAuto.isNotBlank()) {
-            promptText = cleanAuto
+            onQueryChange(cleanAuto)
             if (!state.isLoading && state.query != cleanAuto) {
                 onRunQuery(cleanAuto)
             }
@@ -700,263 +761,280 @@ fun GeminiRecommendationsBottomSheet(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         tonalElevation = 0.dp
     ) {
-        SyncDialogWindowSystemBars()
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 18.dp, end = 18.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // Header
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Box(modifier = Modifier.fillMaxWidth()) {
+            SyncDialogWindowSystemBars()
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .imePadding()
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(
+                    start = 18.dp,
+                    end = 18.dp,
+                    bottom = if (hasResults && !state.isLoading) 104.dp else 28.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp)
-                )
-                Text(
-                    text = "Рекомендації",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-
-            // Dynamic context-aware quick chips + shuffle button (0 API tokens)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Швидкі ідеї",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    val shuffleShape = RoundedCornerShape(10.dp)
-                    Surface(
-                        shape = shuffleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        tonalElevation = 0.dp,
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .clip(shuffleShape)
-                            .clickable(enabled = !state.isLoading) {
-                                chips = RecommendationChipProvider.generateChips(previousChips = chips)
-                            }
+                item(key = "rec_header") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Text(
+                            text = "Рекомендації",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                item(key = "rec_chips") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Оновити ідеї",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(15.dp)
-                            )
                             Text(
-                                text = "Інші ідеї",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.primary
+                                text = "Швидкі ідеї",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            val shuffleShape = RoundedCornerShape(10.dp)
+                            Surface(
+                                shape = shuffleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                tonalElevation = 0.dp,
+                                shadowElevation = 0.dp,
+                                modifier = Modifier
+                                    .clip(shuffleShape)
+                                    .clickable(enabled = !state.isLoading) {
+                                        chips = RecommendationChipProvider.generateChips(previousChips = chips)
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "Оновити ідеї",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "Інші ідеї",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            chips.forEach { chip ->
+                                val isSelected = state.selectedChip == chip
+                                val chipShape = RoundedCornerShape(12.dp)
+                                Surface(
+                                    shape = chipShape,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainer,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isSelected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    tonalElevation = 0.dp,
+                                    shadowElevation = 0.dp,
+                                    modifier = Modifier
+                                        .clip(chipShape)
+                                        .clickable(enabled = !state.isLoading) {
+                                            onChipSelect(chip)
+                                            submitQuery(chip)
+                                        }
+                                ) {
+                                    Text(
+                                        text = chip,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
 
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    chips.forEach { chip ->
-                        val chipShape = RoundedCornerShape(12.dp)
+                item(key = "rec_input") {
+                    OutlinedTextField(
+                        value = promptText,
+                        onValueChange = {
+                            onQueryChange(it)
+                            if (state.selectedChip != null && state.selectedChip != it) {
+                                onChipSelect(null)
+                            }
+                        },
+                        enabled = !state.isLoading,
+                        placeholder = {
+                            Text(
+                                text = "Що хочете подивитись зараз?...",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        },
+                        minLines = 1,
+                        maxLines = 3,
+                        shape = RoundedCornerShape(14.dp),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { submitQuery(promptText) }),
+                        trailingIcon = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(end = 4.dp)
+                            ) {
+                                if (promptText.isNotEmpty() && !state.isLoading) {
+                                    IconButton(
+                                        onClick = {
+                                            onQueryChange("")
+                                            onChipSelect(null)
+                                        },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Очистити",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { submitQuery(promptText) },
+                                    enabled = !state.isLoading && promptText.isNotBlank(),
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    if (state.isLoading) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                                            contentDescription = "Надіслати",
+                                            tint = if (promptText.isNotBlank()) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                if (state.isLoading) {
+                    item(key = "rec_loading") {
                         Surface(
-                            shape = chipShape,
+                            shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceContainer,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             tonalElevation = 0.dp,
                             shadowElevation = 0.dp,
-                            modifier = Modifier
-                                .clip(chipShape)
-                                .clickable(enabled = !state.isLoading) {
-                                    submitQuery(chip)
-                                }
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Підбираю найкраще з вашої бібліотеки та IMDb...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                }
+
+                if (state.error != null) {
+                    item(key = "rec_error") {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = chip,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                                text = state.error.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(12.dp)
                             )
                         }
                     }
                 }
-            }
 
-            // Free-text input with clear and send buttons
-            OutlinedTextField(
-                value = promptText,
-                onValueChange = { promptText = it },
-                enabled = !state.isLoading,
-                placeholder = {
-                    Text(
-                        text = "Що хочете подивитись зараз?...",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                },
-                minLines = 1,
-                maxLines = 3,
-                shape = RoundedCornerShape(14.dp),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { submitQuery(promptText) }),
-                trailingIcon = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(end = 4.dp)
-                    ) {
-                        if (promptText.isNotEmpty() && !state.isLoading) {
-                            IconButton(
-                                onClick = { promptText = "" },
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Очистити",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = { submitQuery(promptText) },
-                            enabled = !state.isLoading && promptText.isNotBlank(),
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            if (state.isLoading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Send,
-                                    contentDescription = "Надіслати",
-                                    tint = if (promptText.isNotBlank()) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            // Loading state card
-            AnimatedVisibility(visible = state.isLoading) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    tonalElevation = 0.dp,
-                    shadowElevation = 0.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                if (libraryMatches.isNotEmpty()) {
+                    item(key = "rec_lib_header") {
                         Text(
-                            text = "Підбираю найкраще з вашої бібліотеки та IMDb...",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "У вашій бібліотеці (${libraryMatches.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
-                }
-            }
-
-            // Error state card
-            AnimatedVisibility(visible = state.error != null) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
-                    tonalElevation = 0.dp,
-                    shadowElevation = 0.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = state.error.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-            }
-
-            // Top Group — «У вашій бібліотеці» (Normal Solid Cards)
-            val libraryMatches = remember(state.fromLibrary, filmsById) {
-                state.fromLibrary.mapNotNull { rec ->
-                    val film = rec.libraryId?.let { filmsById[it] } ?: return@mapNotNull null
-                    rec to film
-                }
-            }
-            if (libraryMatches.isNotEmpty()) {
-                Text(
-                    text = "У вашій бібліотеці (${libraryMatches.size})",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    libraryMatches.forEach { (rec, film) ->
+                    items(
+                        items = libraryMatches,
+                        key = { (rec, film) -> "rec_lib_${film.id}_${rec.reason.hashCode()}" }
+                    ) { (rec, film) ->
                         LibraryRecommendationSolidCard(
                             film = film,
                             reason = rec.reason,
                             episodes = rec.episodes,
-                            onClick = { onOpenLibraryFilm(film) },
+                            onClick = { captureAndNavigate { onOpenLibraryFilm(film) } },
                             onToggleFavorite = { onToggleLibraryFavorite(film) },
                             onToggleWatched = { onToggleLibraryWatched(film) }
                         )
                     }
                 }
-            }
 
-            // Bottom Group — «З бази IMDb» (Lighter Cards with Dashed Border)
-            if (state.fromImdb.isNotEmpty()) {
-                if (libraryMatches.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
-                }
-                Text(
-                    text = "З бази IMDb (${state.fromImdb.size})",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    state.fromImdb.forEach { ext ->
+                if (state.fromImdb.isNotEmpty()) {
+                    item(key = "rec_imdb_header") {
+                        Text(
+                            text = "З бази IMDb (${state.fromImdb.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = if (libraryMatches.isNotEmpty()) 4.dp else 0.dp)
+                        )
+                    }
+                    items(
+                        items = state.fromImdb,
+                        key = { ext -> "rec_imdb_${ext.tmdb.compositeId}" }
+                    ) { ext ->
                         val addedId = state.addedFilmIdsByKey[ext.tmdb.compositeId]
                         val savedFilm = addedId?.let { filmsById[it] } ?: filmsById[ext.tmdb.compositeId]
                         if (savedFilm != null) {
@@ -964,7 +1042,7 @@ fun GeminiRecommendationsBottomSheet(
                                 film = savedFilm,
                                 reason = ext.item.reason,
                                 episodes = ext.item.episodes,
-                                onClick = { onOpenLibraryFilm(savedFilm) },
+                                onClick = { captureAndNavigate { onOpenLibraryFilm(savedFilm) } },
                                 onToggleFavorite = { onToggleLibraryFavorite(savedFilm) },
                                 onToggleWatched = { onToggleLibraryWatched(savedFilm) }
                             )
@@ -973,7 +1051,7 @@ fun GeminiRecommendationsBottomSheet(
                             ExternalRecommendationDashedCard(
                                 resolved = ext,
                                 isAdding = isAdding,
-                                onClick = { onOpenExternalFilm(ext.tmdb.tmdbId, ext.tmdb.mediaType) },
+                                onClick = { captureAndNavigate { onOpenExternalFilm(ext.tmdb.tmdbId, ext.tmdb.mediaType) } },
                                 onQuickAdd = { onAddExternalRecommendation(ext, false) },
                                 onAddAsFavorite = { onAddExternalRecommendation(ext, true) }
                             )
@@ -981,10 +1059,41 @@ fun GeminiRecommendationsBottomSheet(
                     }
                 }
             }
+
+            if (hasResults && !state.isLoading) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(start = 18.dp, end = 18.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AnimatedVisibility(visible = showBatchMenu) {
+                        BatchCollectionsMenu(
+                            listNames = customListNames,
+                            query = promptText,
+                            onBatchAdd = { selected ->
+                                showBatchMenu = false
+                                onBatchAddToCollections(selected)
+                            }
+                        )
+                    }
+                    Button(
+                        onClick = { showBatchMenu = !showBatchMenu },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Додати до підбірки",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
         }
     }
 }
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LibraryRecommendationSolidCard(
@@ -1341,6 +1450,107 @@ fun ExternalRecommendationDashedCard(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatchCollectionsMenu(
+    listNames: List<String>,
+    query: String,
+    onBatchAdd: (List<String>) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val selectedLists = remember { mutableStateOf(emptySet<String>()) }
+    var newListName by remember { mutableStateOf(query.trim().takeIf { it.isNotEmpty() } ?: "") }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Додати до списків",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "+ Новий список",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                OutlinedTextField(
+                    value = newListName,
+                    onValueChange = { newListName = it },
+                    placeholder = { Text("Назва списку") },
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            if (listNames.isEmpty()) {
+                Text(
+                    text = "Немає доступних списків",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                listNames.forEach { name ->
+                    val isSelected = name in selectedLists.value
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                selectedLists.value = if (isSelected) {
+                                    selectedLists.value - name
+                                } else {
+                                    selectedLists.value + name
+                                }
+                            },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = isSelected,
+                            onCheckedChange = { checked ->
+                                selectedLists.value = if (checked) {
+                                    selectedLists.value + name
+                                } else {
+                                    selectedLists.value - name
+                                }
+                            }
+                        )
+                        Text(
+                            text = name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            val extra = newListName.takeIf { it.isNotBlank() }?.let { listOf(it) } ?: emptyList()
+            val allSelected = (selectedLists.value + extra).toList()
+            Button(
+                onClick = { onBatchAdd(allSelected.filter { it.isNotBlank() }) },
+                enabled = allSelected.filter { it.isNotBlank() }.isNotEmpty(),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Додати")
             }
         }
     }

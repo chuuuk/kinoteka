@@ -1341,7 +1341,7 @@ private fun FilmDetailPage(
     val actionControlsBlock: @Composable () -> Unit = {
         // Prominent «+ Додати в бібліотеку» button when opened from Search / Notification / Deep link
         AnimatedVisibility(
-            visible = !isInLibrary,
+            visible = !isInLibrary && !isSharedFilm,
             enter = expandVertically() + fadeIn(),
             exit = shrinkVertically() + fadeOut()
         ) {
@@ -1376,7 +1376,7 @@ private fun FilmDetailPage(
                 .height(IntrinsicSize.Max),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (isInLibrary) {
+            if (isInLibrary || isSharedFilm) {
                 WatchStatusToggleButton(
                     isWatched = film.isWatched,
                     onClick = {

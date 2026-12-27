@@ -10,7 +10,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [FilmEntity::class, CustomListEntity::class, LocalNotificationEntity::class],
-    version = 16,
+    version = 17,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -138,6 +138,18 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE films ADD COLUMN parentTmdbId INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE films ADD COLUMN parentImdbId TEXT")
+                db.execSQL("ALTER TABLE films ADD COLUMN parentCanonicalKey TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE films ADD COLUMN episodeTitle TEXT")
+                db.execSQL("ALTER TABLE films ADD COLUMN episodeAirYear INTEGER")
+                db.execSQL("ALTER TABLE films ADD COLUMN seriesStackKey TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE films ADD COLUMN seriesStackId TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -160,7 +172,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_12_13,
                         MIGRATION_13_14,
                         MIGRATION_14_15,
-                        MIGRATION_15_16
+                        MIGRATION_15_16,
+                        MIGRATION_16_17
                     )
                     .fallbackToDestructiveMigration(dropAllTables = false)
                     .build()

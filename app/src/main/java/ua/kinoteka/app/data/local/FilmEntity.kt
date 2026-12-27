@@ -45,7 +45,14 @@ data class FilmEntity(
     val seasonNumber: Int = 0,
     val episodeNumber: Int = 0,
     val inWatchlist: Boolean = false,
-    val tasteRating: Int? = null
+    val tasteRating: Int? = null,
+    val parentTmdbId: Int = 0,
+    val parentImdbId: String? = null,
+    val parentCanonicalKey: String = "",
+    val episodeTitle: String? = null,
+    val episodeAirYear: Int? = null,
+    val seriesStackKey: String = "",
+    val seriesStackId: String = ""
 ) {
     val mediaCategory: MediaCategory
         get() = MediaCategory.resolve(mediaType, genreIds)

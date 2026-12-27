@@ -42,7 +42,8 @@ data class UserPreferences(
     val dndEndMinute: Int = DEFAULT_DND_END_MINUTE,
     val dndSilentNotifications: Boolean = true,
     val releaseNotificationsEnabled: Boolean = true,
-    val showGeminiTabButton: Boolean = true
+    val showGeminiTabButton: Boolean = true,
+    val importCountryIso: String? = null
 ) {
     val hasNonDefaultAppearanceSettings: Boolean
         get() = themeMode != ThemeMode.SYSTEM ||
@@ -66,7 +67,8 @@ data class UserPreferences(
             tabOrder != BuiltInTabs.defaultOrder ||
             dndEnabled ||
             !releaseNotificationsEnabled ||
-            !showGeminiTabButton
+            !showGeminiTabButton ||
+            importCountryIso != null
 
     val dndStartFormatted: String
         get() = String.format(Locale.US, "%02d:%02d", dndStartHour.coerceIn(0, 23), dndStartMinute.coerceIn(0, 59))

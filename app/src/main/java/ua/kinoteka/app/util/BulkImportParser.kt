@@ -40,7 +40,28 @@ object BulkImportParser {
         val items = mutableListOf<BulkImportItem>()
         for (i in 0 until array.length()) {
             val obj = array.getJSONObject(i)
-            val query = obj.optString("query", "").trim()
+            val show = obj.optString("show", "").trim().ifEmpty { null }
+            val title = obj.optString("title", "").trim().ifEmpty { null }
+            val season: Int? = if (obj.has("season") && !obj.isNull("season")) {
+                val raw = obj.opt("season")
+                when (raw) {
+                    is Number -> raw.toInt().takeIf { it > 0 }
+                    is String -> raw.trim().toIntOrNull()?.takeIf { it > 0 }
+                    else -> null
+                }
+            } else null
+            val episode: Int? = if (obj.has("episode") && !obj.isNull("episode")) {
+                val raw = obj.opt("episode")
+                when (raw) {
+                    is Number -> raw.toInt().takeIf { it > 0 }
+                    is String -> raw.trim().toIntOrNull()?.takeIf { it > 0 }
+                    else -> null
+                }
+            } else null
+
+            val query = obj.optString("query", "").trim().ifEmpty {
+                listOfNotNull(title, show).firstOrNull().orEmpty()
+            }
             if (query.isEmpty()) continue
 
             val year: Int? = if (obj.has("year") && !obj.isNull("year")) {
@@ -53,6 +74,8 @@ object BulkImportParser {
             } else {
                 null
             }
+
+            val country = obj.optString("country", "").trim().ifEmpty { null }
 
             val rawType = obj.optString("type", "movie").trim().lowercase()
             val type = if (rawType == "tv") "tv" else "movie"
@@ -75,13 +98,31 @@ object BulkImportParser {
                 }
             }
 
+            val originalTitle = obj.optString("original_title", "")
+                .ifBlank { obj.optString("originalTitle", "") }
+                .trim()
+                .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+
+            val imdbId = ImdbKeyNormalizer.normalize(obj.optString("imdbId", "").ifBlank { obj.optString("imdb_id", "") }.trim())
+            val includeExcluded = obj.optBoolean("includeExcluded", false) ||
+                obj.optBoolean("include_exclusions", false)
+
             items.add(
                 BulkImportItem(
                     query = query,
                     year = year,
+                    country = country,
                     type = type,
                     status = status,
-                    lists = lists
+                    lists = lists,
+                    show = show,
+                    season = season,
+                    episode = episode,
+                    title = title,
+                    originalTitle = originalTitle,
+                    imdbId = imdbId,
+                    includeExcluded = includeExcluded,
+                    seriesYear = obj.optInt("series_year", 0).takeIf { it in 1880..2100 }
                 )
             )
         }

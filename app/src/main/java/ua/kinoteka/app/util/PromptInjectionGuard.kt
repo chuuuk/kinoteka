@@ -17,6 +17,7 @@ class PromptInjectionException(
 object PromptInjectionGuard {
     const val MAX_USER_QUERY_LENGTH = 400
     const val MAX_IMPORT_TEXT_LENGTH = 4000
+    const val MAX_BULK_JSON_IMPORT_LENGTH = 1_000_000
     const val BLOCKED_USER_MESSAGE = "Запит заблоковано системою безпеки"
 
     // Zero-width, directional override (bidi), BOM, and non-printable control characters
@@ -130,15 +131,14 @@ object PromptInjectionGuard {
      */
     @Throws(PromptInjectionException::class)
     fun sanitizeBulkJsonImport(raw: String): String {
+        require(raw.length <= MAX_BULK_JSON_IMPORT_LENGTH) { "JSON-імпорт занадто великий" }
         val cleaned = INVISIBLE_AND_CONTROL_REGEX.replace(raw, "")
             .replace("\r\n", "\n")
             .replace('\r', '\n')
             .trim()
-        val violation = detectViolation(cleaned, ALL_STRICT_RULES)
-        if (violation != null) {
-            logBlocked(violation)
-            throw PromptInjectionException(violation)
-        }
+        // Structured JSON array imports are validated by BulkImportParser (syntax, size/chunking,
+        // strict field whitelist). Do not apply free-form prompt-injection heuristics here to
+        // avoid false positives on legitimate titles/metadata.
         return cleaned
     }
 

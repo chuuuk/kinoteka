@@ -410,6 +410,7 @@ private fun KinotekaNavHost(
                                     listStates = mainListStates,
                                     gridStates = mainGridStates,
                                     discoverListState = mainDiscoverListState,
+                                    isDetailOverlayOpen = mainDetailOverlayStack.isNotEmpty(),
                                     onOpenFilmDetail = { filmIds, index, fromPreview, scrollToThemed ->
                                         mainDetailOverlayStack = mainDetailOverlayStack + DetailOverlayEntry(
                                             filmIds = filmIds,

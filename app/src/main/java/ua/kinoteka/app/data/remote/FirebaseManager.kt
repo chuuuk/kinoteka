@@ -673,7 +673,14 @@ class FirebaseManager(private val context: Context) {
             seasonNumber = doc.getLong("seasonNumber")?.toInt() ?: 0,
             episodeNumber = doc.getLong("episodeNumber")?.toInt() ?: 0,
             inWatchlist = doc.getBoolean("inWatchlist") ?: customLists.isEmpty(),
-            tasteRating = doc.getLong("tasteRating")?.toInt()
+            tasteRating = doc.getLong("tasteRating")?.toInt(),
+            parentTmdbId = doc.getLong("parentTmdbId")?.toInt() ?: 0,
+            parentImdbId = doc.getString("parentImdbId"),
+            parentCanonicalKey = doc.getString("parentCanonicalKey").orEmpty(),
+            episodeTitle = doc.getString("episodeTitle"),
+            episodeAirYear = doc.getLong("episodeAirYear")?.toInt(),
+            seriesStackKey = doc.getString("seriesStackKey").orEmpty(),
+            seriesStackId = doc.getString("seriesStackId").orEmpty()
         )
     }.getOrNull()
 
@@ -713,7 +720,14 @@ class FirebaseManager(private val context: Context) {
             "digitalReleaseDate" to film.digitalReleaseDate,
             "seasonNumber" to film.seasonNumber,
             "episodeNumber" to film.episodeNumber,
-            "tasteRating" to film.tasteRating
+            "tasteRating" to film.tasteRating,
+            "parentTmdbId" to film.parentTmdbId,
+            "parentImdbId" to film.parentImdbId,
+            "parentCanonicalKey" to film.parentCanonicalKey,
+            "episodeTitle" to film.episodeTitle,
+            "episodeAirYear" to film.episodeAirYear,
+            "seriesStackKey" to film.seriesStackKey,
+            "seriesStackId" to film.seriesStackId
         )
         // Non-destructive merge: never overwrite existing Firestore vibeTags or themedEpisodes with empty lists
         if (film.vibeTags.isNotEmpty()) {
