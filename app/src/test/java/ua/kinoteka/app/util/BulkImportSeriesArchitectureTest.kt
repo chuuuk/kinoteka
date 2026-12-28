@@ -65,7 +65,7 @@ class BulkImportSeriesArchitectureTest {
 
         assertEquals(1, groups.size)
         assertEquals(2, groups[0].items.size)
-        assertNull(groups[0].seriesStartYear)
+        assertEquals(2006, groups[0].seriesStartYear)
         assertEquals("How I Met Your Mother", groups[0].originalTitle)
         assertEquals("US", groups[0].preferredCountryIso)
     }

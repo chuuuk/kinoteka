@@ -3,8 +3,10 @@ package ua.kinoteka.app.util
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Test
+import ua.kinoteka.app.data.local.FilmEntity
 import ua.kinoteka.app.data.model.BulkImportItem
 import ua.kinoteka.app.data.model.TmdbSearchResult
+import ua.kinoteka.app.ui.viewmodel.groupFilmsForStacks
 
 class SeriesStackArchitectureTest {
 
@@ -140,5 +142,54 @@ class SeriesStackArchitectureTest {
             preferredCountryIso = "US"
         )
         assertEquals(1100, rankedHimym.first().tmdbId)
+    }
+
+    @Test
+    fun `season 0 specials and parent series card group into unified series stack`() {
+        val parentCard = FilmEntity(
+            id = "tv_101", tmdbId = 101, mediaType = "tv", category = "tv",
+            titleUk = "Doctor Who", originalTitle = "Doctor Who", overview = "", posterUrl = null,
+            year = 2005, imdbId = null, tmdbRating = null, genres = emptyList(),
+            genreIds = emptyList(), countries = listOf("GB"), runtimeMinutes = null,
+            seasonsCount = 13, trailerKey = null, isWatched = false, isRewatch = false,
+            customLists = emptyList(), addedBy = "user", addedByUid = "uid",
+            addedAt = 1000L, updatedAt = 1000L, isPersonal = true,
+            imdbRating = null,
+            seasonNumber = 0, episodeNumber = 0,
+            parentTmdbId = 101, parentCanonicalKey = "tv_101", seriesStackKey = "tv_101"
+        )
+        val seasonZeroSpecial = FilmEntity(
+            id = "tv_101_S0E1", tmdbId = 101, mediaType = "tv", category = "tv",
+            titleUk = "Doctor Who: Special", originalTitle = "Special", overview = "",
+            posterUrl = null, year = 2007, imdbId = null, tmdbRating = null,
+            genres = emptyList(), genreIds = emptyList(), countries = listOf("GB"),
+            runtimeMinutes = null, seasonsCount = 13, trailerKey = null,
+            isWatched = false, isRewatch = false, customLists = emptyList(),
+            addedBy = "user", addedByUid = "uid", addedAt = 1000L, updatedAt = 1000L,
+            isPersonal = true,
+            imdbRating = null,
+            seasonNumber = 0, episodeNumber = 1,
+            parentTmdbId = 101, parentCanonicalKey = "tv_101", seriesStackKey = "tv_101"
+        )
+        val regularEpisode = FilmEntity(
+            id = "tv_101_S1E1", tmdbId = 101, mediaType = "tv", category = "tv",
+            titleUk = "Doctor Who: Episode 1", originalTitle = "Episode 1", overview = "",
+            posterUrl = null, year = 2005, imdbId = null, tmdbRating = null,
+            genres = emptyList(), genreIds = emptyList(), countries = listOf("GB"),
+            runtimeMinutes = null, seasonsCount = 13, trailerKey = null,
+            isWatched = false, isRewatch = false, customLists = emptyList(),
+            addedBy = "user", addedByUid = "uid", addedAt = 1000L, updatedAt = 1000L,
+            isPersonal = true,
+            imdbRating = null,
+            seasonNumber = 1, episodeNumber = 1,
+            parentTmdbId = 101, parentCanonicalKey = "tv_101", seriesStackKey = "tv_101"
+        )
+
+        val displayItems = groupFilmsForStacks(listOf(parentCard, seasonZeroSpecial, regularEpisode))
+
+        assertEquals(1, displayItems.size)
+        val stack = displayItems[0] as ua.kinoteka.app.ui.viewmodel.LibraryDisplayItem.Stack
+        assertEquals(3, stack.films.size)
+        assertEquals("Doctor Who", stack.collectionName)
     }
 }

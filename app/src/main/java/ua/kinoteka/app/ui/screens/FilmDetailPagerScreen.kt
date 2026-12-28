@@ -2246,7 +2246,7 @@ private fun FilmDetailPage(
 
                     // Rating + «Переглянути ще раз?» row — shown only for watched films
                     AnimatedVisibility(
-                        visible = isInLibrary && film.isWatched,
+                        visible = (isInLibrary || isSharedFilm) && film.isWatched,
                         enter = expandVertically() + fadeIn(),
                         exit = shrinkVertically() + fadeOut()
                     ) {
@@ -2338,7 +2338,7 @@ private fun FilmDetailPage(
 
                 // Rating + «Переглянути ще раз?» row — shown only for watched films
                 AnimatedVisibility(
-                    visible = isInLibrary && film.isWatched,
+                    visible = (isInLibrary || isSharedFilm) && film.isWatched,
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut()
                 ) {

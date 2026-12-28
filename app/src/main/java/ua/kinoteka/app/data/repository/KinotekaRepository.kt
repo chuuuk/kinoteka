@@ -29,6 +29,9 @@ import ua.kinoteka.app.data.local.LocalNotificationDao
 import ua.kinoteka.app.data.model.AiProviderSettings
 import ua.kinoteka.app.data.model.AiRoutingConfig
 import ua.kinoteka.app.data.model.AppUser
+import ua.kinoteka.app.data.model.BulkImportReasonCode
+import ua.kinoteka.app.data.model.BulkImportRowDiagnostic
+import ua.kinoteka.app.data.model.BulkImportStatus
 import ua.kinoteka.app.data.model.BuiltInTabs
 import ua.kinoteka.app.data.model.BulkImportItem
 import ua.kinoteka.app.data.model.BulkImportProgress
@@ -73,12 +76,22 @@ import ua.kinoteka.app.util.AutoBackupInfo
 import ua.kinoteka.app.util.BackupManager
 import ua.kinoteka.app.util.BackupRestoreSummary
 import ua.kinoteka.app.util.BulkImportImportSettings
+import ua.kinoteka.app.util.BulkImportItemResolution
 import ua.kinoteka.app.util.BulkImportLookupCache
 import ua.kinoteka.app.util.BulkImportResolver
+import ua.kinoteka.app.util.BulkImportWriteExecutor
+import ua.kinoteka.app.util.BulkImportWriteRequest
+import ua.kinoteka.app.util.buildBulkImportSummary
+import ua.kinoteka.app.util.canonicalImportKey
 import ua.kinoteka.app.util.canonicalKeyForFilm
+import ua.kinoteka.app.util.canonicalSeriesKey
+import ua.kinoteka.app.util.isRateLimitedOrTimeout
+import ua.kinoteka.app.util.logDiagnostic
+import ua.kinoteka.app.util.toDiagnostic
 import ua.kinoteka.app.util.groupImportItemsBySeries
 import ua.kinoteka.app.util.mergeCustomLists
 import ua.kinoteka.app.util.prepareBulkImport
+import ua.kinoteka.app.util.ResolvedBulkImportTarget
 import ua.kinoteka.app.util.Formatters
 import ua.kinoteka.app.util.ImdbKeyNormalizer
 import ua.kinoteka.app.util.LogSource
@@ -1677,9 +1690,7 @@ class KinotekaRepository(
     private fun syncFilmToCloudDestinations(
         film: FilmEntity,
         previousLists: List<String> = emptyList()
-    ) {
-        // Trailing debounce per film: remember the latest state and flush it 2s after the
-        // last write so rapid bursts never drop the final state.
+    ): kotlinx.coroutines.Job {
         pendingCloudFilms[film.id] = film to previousLists
         cloudFlushJobs[film.id]?.cancel()
         val job = repoScope.launch {
@@ -1694,6 +1705,7 @@ class KinotekaRepository(
             }
         }
         cloudFlushJobs[film.id] = job
+        return job
     }
 
     private suspend fun pushCloudFilm(film: FilmEntity, previousLists: List<String>) {
@@ -1846,6 +1858,47 @@ class KinotekaRepository(
     suspend fun toggleWatched(film: FilmEntity): FilmEntity {
         val newWatched = !film.isWatched
         val myUid = firebaseManager.currentUid.orEmpty()
+        val isShared = !film.isPersonal
+        // Shared item: persist watched state on the shared doc for ALL participants,
+        // and sync a personal copy into the current user's library without overwriting reactions.
+        if (isShared) {
+            val sharedUpdated = film.copy(
+                isWatched = newWatched,
+                isRewatch = if (newWatched) film.isRewatch else false,
+                updatedAt = System.currentTimeMillis()
+            )
+            // Update shared collection item
+            val sharedDocIdByName = sharedDocIdByNameMap()
+            // push to all shared lists containing this film
+            val listNames = film.customLists.filter { sharedDocIdByName.containsKey(it) }
+            listNames.forEach { ln ->
+                val docId = sharedDocIdByName[ln] ?: return@forEach
+                firebaseManager.pushFilmToSharedList(docId, ln, sharedUpdated)
+            }
+            if (listNames.isEmpty()) {
+                // fallback: try by name
+            }
+            // Personal copy sync (preserve existing reactions)
+            val existingPersonal = personalFilmsCache[film.id]
+            val personalUpdated = (existingPersonal ?: film.copy(isPersonal = true)).copy(
+                isWatched = newWatched,
+                isRewatch = if (newWatched) (existingPersonal?.isRewatch ?: false) else false,
+                inWatchlist = false,
+                isPersonal = true,
+                addedBy = if (film.addedBy.isBlank()) effectiveAddedBy() else film.addedBy,
+                addedByUid = if (film.addedByUid.isBlank()) myUid else film.addedByUid,
+                addedAt = if (film.addedAt == 0L) System.currentTimeMillis() else film.addedAt,
+                updatedAt = System.currentTimeMillis(),
+                tasteRating = existingPersonal?.tasteRating,
+                isFavorite = existingPersonal?.isFavorite ?: false
+            )
+            syncMergeMutex.withLock {
+                personalFilmsCache = personalFilmsCache + (personalUpdated.id to personalUpdated)
+            }
+            filmDao.upsert(personalUpdated)
+            firebaseManager.pushPersonalFilm(personalUpdated)
+            return sharedUpdated
+        }
         val isOriginalOwner = film.isPersonal && (film.addedByUid.isBlank() || film.addedByUid == myUid)
         val updated = film.copy(
             isWatched = newWatched,
@@ -1870,6 +1923,16 @@ class KinotekaRepository(
     }
 
     suspend fun toggleFavorite(film: FilmEntity): FilmEntity {
+        // Strict per-user isolation: reactions on shared items never touch the shared doc.
+        if (!film.isPersonal) {
+            val existing = personalFilmsCache[film.id]
+            val base = existing ?: film.copy(isPersonal = true, isWatched = film.isWatched, tasteRating = null, isRewatch = false)
+            val updated = base.copy(isFavorite = !base.isFavorite, updatedAt = System.currentTimeMillis())
+            syncMergeMutex.withLock { personalFilmsCache = personalFilmsCache + (updated.id to updated) }
+            filmDao.upsert(updated)
+            firebaseManager.pushPersonalFilm(updated)
+            return updated
+        }
         val updated = film.copy(
             isFavorite = !film.isFavorite,
             updatedAt = System.currentTimeMillis()
@@ -1891,6 +1954,16 @@ class KinotekaRepository(
     }
 
     suspend fun setFilmTasteRating(film: FilmEntity, rating: Int?): FilmEntity {
+        // Strict per-user isolation for shared items.
+        if (!film.isPersonal) {
+            val existing = personalFilmsCache[film.id]
+            val base = existing ?: film.copy(isPersonal = true, isWatched = film.isWatched, isRewatch = false)
+            val updated = base.copy(tasteRating = rating, updatedAt = System.currentTimeMillis())
+            syncMergeMutex.withLock { personalFilmsCache = personalFilmsCache + (updated.id to updated) }
+            filmDao.upsert(updated)
+            firebaseManager.pushPersonalFilm(updated)
+            return updated
+        }
         tasteEvalCache.remove(film.id)
         val updated = film.copy(
             tasteRating = rating,
@@ -1995,6 +2068,16 @@ class KinotekaRepository(
 
     suspend fun toggleRewatch(film: FilmEntity): FilmEntity {
         if (!film.isWatched) return film
+        // Strict per-user isolation for shared items.
+        if (!film.isPersonal) {
+            val existing = personalFilmsCache[film.id]
+            val base = existing ?: film.copy(isPersonal = true, isWatched = film.isWatched, tasteRating = null, isFavorite = false)
+            val updated = base.copy(isRewatch = !base.isRewatch, updatedAt = System.currentTimeMillis())
+            syncMergeMutex.withLock { personalFilmsCache = personalFilmsCache + (updated.id to updated) }
+            filmDao.upsert(updated)
+            firebaseManager.pushPersonalFilm(updated)
+            return updated
+        }
         val updated = film.copy(
             isRewatch = !film.isRewatch,
             updatedAt = System.currentTimeMillis()
@@ -3253,297 +3336,483 @@ class KinotekaRepository(
         }
 
     suspend fun bulkImport(
-        items: List<BulkImportItem>,
-        extraTargetList: String? = null,
-        onProgress: (BulkImportProgress) -> Unit,
-        preferredCountryIso: String? = null,
-        sourceLabel: String = "Масовий імпорт"
-    ): BulkImportSummary {
-        val tmdbKey = effectiveTmdbKey()
-        val omdbKey = effectiveOmdbKey()
-        require(tmdbKey.isNotBlank()) {
-            "API-ключ пошуку не задано. Вкажіть його у Налаштуваннях -> API-ключі."
-        }
-
-        val settings = BulkImportImportSettings(preferredCountryIso = preferredCountryIso)
-        val plan = prepareBulkImport(items, settings)
-        val resolver = BulkImportResolver(
-            lookup = TmdbBulkImportLookup(tmdbApi),
-            cache = BulkImportLookupCache(),
-            apiKey = tmdbKey,
-            settings = settings
-        )
-
-        val existingFilms = filmDao.getAllFilmsOnce().filter { it.isPersonal }
-        val existingById = existingFilms.associateBy { it.id }.toMutableMap()
-        val existingByCanonical = existingFilms.groupBy { canonicalKeyForFilm(it) }
-            .mapValues { it.value.first() }
-            .toMutableMap()
-
-        var imported = 0
-        var skipped = 0
-        val notFound = mutableListOf<String>()
-        val createdKeys = mutableListOf<String>()
-        val createdSnapshots = linkedMapOf<String, Long>()
-        val attachedExistingKeys = linkedSetOf<String>()
-        val allTargetLists = linkedSetOf<String>()
-
-        fun label(item: BulkImportItem): String =
-            if (item.year != null) "${item.query} (${item.year})" else item.query
-
-        suspend fun ensureLists(lists: List<String>) {
-            lists.distinct().forEach { ensureCustomListExists(it) }
-        }
-
-        suspend fun bindLists(existing: FilmEntity, lists: List<String>) {
-            if (lists.isEmpty()) return
-            val merged = mergeCustomLists(existing.customLists, lists)
-            if (merged != existing.customLists) {
-                updateFilmLists(existing, merged)
-                if (existing.id !in createdKeys) {
-                    attachedExistingKeys.add(existing.id)
-                }
+            items: List<BulkImportItem>,
+            extraTargetList: String? = null,
+            onProgress: (BulkImportProgress) -> Unit,
+            preferredCountryIso: String? = null,
+            sourceLabel: String = "Масовий імпорт",
+            invalidRows: List<BulkImportRowDiagnostic> = emptyList()
+        ): BulkImportSummary {
+            val tmdbKey = effectiveTmdbKey()
+            val omdbKey = effectiveOmdbKey()
+            require(tmdbKey.isNotBlank()) {
+                "API-ключ пошуку не задано. Вкажіть його у Налаштуваннях -> API-ключі."
             }
-        }
 
-        // Pre-resolve canonical TV / animated series groups ONCE before iterating items,
-        // so multiple episode entries never trigger duplicate TMDB show searches per episode year.
-        val preresolvedByProvisionalKey = mutableMapOf<String, ua.kinoteka.app.util.ResolvedBulkImportTarget?>()
-        groupImportItemsBySeries(plan).forEach { group ->
-            runCatching {
-                resolver.resolveSeriesGroup(group).forEach { (preparedItem, resolvedTarget) ->
-                    preresolvedByProvisionalKey[preparedItem.provisionalKey] = resolvedTarget
-                }
-            }
-        }
-
-        plan.items.forEachIndexed { index, prepared ->
-            val item = prepared.item
-            onProgress(
-                BulkImportProgress(
-                    current = index + 1,
-                    total = plan.items.size,
-                    currentTitle = item.query,
-                    importedCount = imported,
-                    skippedCount = skipped,
-                    notFoundCount = notFound.size
-                )
+            val settings = BulkImportImportSettings(preferredCountryIso = preferredCountryIso)
+            val plan = prepareBulkImport(items, settings)
+            val resolver = BulkImportResolver(
+                lookup = TmdbBulkImportLookup(tmdbApi),
+                cache = BulkImportLookupCache(),
+                apiKey = tmdbKey,
+                settings = settings
             )
 
-            try {
-                val combinedLists = (item.lists + listOfNotNull(extraTargetList?.trim()?.takeIf { it.isNotEmpty() })).distinct()
-                allTargetLists.addAll(combinedLists)
-                ensureLists(combinedLists)
+            val existingFilms = filmDao.getAllFilmsOnce().filter { it.isPersonal }
+            val existingById = existingFilms.associateBy { it.id }.toMutableMap()
+            val existingByCanonical = existingFilms.groupBy { canonicalKeyForFilm(it) }
+                .mapValues { it.value.first() }
+                .toMutableMap()
 
-                val resolved = if (preresolvedByProvisionalKey.containsKey(prepared.provisionalKey)) {
-                    preresolvedByProvisionalKey[prepared.provisionalKey]
-                } else {
-                    resolver.resolveTarget(item)
+            val createdKeys = mutableListOf<String>()
+            val createdSnapshots = linkedMapOf<String, Long>()
+            val attachedExistingKeys = linkedSetOf<String>()
+            val allTargetLists = linkedSetOf<String>()
+            // Pre-write idempotency set: canonical keys written in this session batch
+            // (protects concurrent/retry writes from duplicate Room/Firestore inserts).
+            val sessionWrittenKeys = linkedSetOf<String>()
+
+            val outcomes = mutableListOf<BulkImportRowDiagnostic>()
+            val warnings = mutableListOf<BulkImportRowDiagnostic>()
+            var imported = 0
+            var skipped = 0
+            var notFound = 0
+            val cloudWriteJobs = mutableListOf<kotlinx.coroutines.Job>()
+
+            fun label(item: BulkImportItem): String =
+                if (item.year != null) "${item.query} (${item.year})" else item.query
+
+            fun record(diagnostic: BulkImportRowDiagnostic, warning: Boolean = false) {
+                if (warning) warnings.add(diagnostic) else outcomes.add(diagnostic)
+                when (diagnostic.status) {
+                    BulkImportStatus.IMPORTED -> imported++
+                    BulkImportStatus.ALREADY_EXISTS -> skipped++
+                    BulkImportStatus.NOT_FOUND -> notFound++
+                    else -> {}
                 }
-                if (resolved == null) {
-                    notFound.add(label(item))
-                    return@forEachIndexed
-                }
+            }
 
-                val existing = if (prepared.isEpisode) {
-                    existingByCanonical[resolved.canonicalKey] ?: existingById[resolved.canonicalKey]
-                } else {
-                    existingByCanonical[resolved.canonicalKey]
-                        ?: existingById[if (resolved.mediaType == "tv") "tv_${resolved.tmdbId}" else "movie_${resolved.tmdbId}"]
-                }
+            suspend fun ensureLists(lists: List<String>) {
+                lists.distinct().forEach { ensureCustomListExists(it) }
+            }
 
-                if (existing != null) {
-                    skipped++
-                    bindLists(existing, combinedLists)
-                    return@forEachIndexed
-                }
-
-                val now = System.currentTimeMillis()
-                val isWatched = item.status == "watched" || item.status == "rewatch"
-                val isRewatch = item.status == "rewatch"
-
-                if (prepared.isEpisode) {
-                    val series = resolved
-                    val seriesExisting = existingByCanonical[series.canonicalKey]
-                        ?: existingById["tv_${series.tmdbId}"]
-                    if (seriesExisting != null) {
-                        // серіал не додаємо в підбірки серії
-                    } else {
-                        val seriesEntity = FilmEntity(
-                            id = "tv_${series.tmdbId}",
-                            tmdbId = series.tmdbId,
-                            mediaType = "tv",
-                            category = MediaCategory.resolve("tv", series.details.genreIds).key,
-                            titleUk = series.details.titleUk,
-                            originalTitle = series.details.originalTitle,
-                            overview = series.details.overviewUk,
-                            overviewEn = series.details.overviewEn,
-                            posterUrl = series.details.posterUrl,
-                            year = series.details.year,
-                            imdbId = series.details.imdbId,
-                            imdbRating = null,
-                            tmdbRating = series.details.tmdbRating,
-                            genres = series.details.genres,
-                            genreIds = series.details.genreIds,
-                            countries = series.details.countries,
-                            runtimeMinutes = series.details.runtimeMinutes,
-                            seasonsCount = series.details.seasonsCount,
-                            trailerKey = series.details.trailerKey,
-                            isWatched = false,
-                            isRewatch = false,
-                            customLists = emptyList(),
-                            addedBy = effectiveAddedBy(),
-                            addedByUid = firebaseManager.currentUid.orEmpty(),
-                            addedAt = now,
-                            updatedAt = now,
-                            isPersonal = true,
-                            collectionId = series.details.collectionId,
-                            collectionName = series.details.collectionName,
-                            theatricalReleaseDate = series.details.theatricalReleaseDate,
-                            digitalReleaseDate = series.details.digitalReleaseDate,
-                            director = series.details.director,
-                            inWatchlist = false
-                        )
-                        filmDao.upsert(seriesEntity)
-                        syncFilmToCloudDestinations(seriesEntity)
-                        existingById[seriesEntity.id] = seriesEntity
-                        existingByCanonical[series.canonicalKey] = seriesEntity
-                        createdKeys.add(seriesEntity.id)
-                        createdSnapshots[seriesEntity.id] = seriesEntity.updatedAt
+            suspend fun bindLists(existing: FilmEntity, lists: List<String>) {
+                if (lists.isEmpty()) return
+                val merged = mergeCustomLists(existing.customLists, lists)
+                if (merged != existing.customLists) {
+                    updateFilmLists(existing, merged)
+                    if (existing.id !in createdKeys) {
+                        attachedExistingKeys.add(existing.id)
                     }
+                }
+            }
 
-                    val episode = resolved.episode
-                    if (episode == null) {
-                        notFound.add(label(item))
+            suspend fun buildSeriesEntity(series: ResolvedBulkImportTarget, now: Long): FilmEntity {
+                val seriesKey = canonicalSeriesKey(series.imdbId, series.tmdbId)
+                return FilmEntity(
+                    id = series.canonicalKey,
+                    tmdbId = series.tmdbId,
+                    mediaType = "tv",
+                    category = MediaCategory.resolve("tv", series.details.genreIds).key,
+                    titleUk = series.details.titleUk,
+                    originalTitle = series.details.originalTitle,
+                    overview = series.details.overviewUk,
+                    overviewEn = series.details.overviewEn,
+                    posterUrl = series.details.posterUrl,
+                    year = series.details.year,
+                    imdbId = series.details.imdbId,
+                    imdbRating = null,
+                    tmdbRating = series.details.tmdbRating,
+                    genres = series.details.genres,
+                    genreIds = series.details.genreIds,
+                    countries = series.details.countries,
+                    runtimeMinutes = series.details.runtimeMinutes,
+                    seasonsCount = series.details.seasonsCount,
+                    trailerKey = series.details.trailerKey,
+                    isWatched = false,
+                    isRewatch = false,
+                    customLists = emptyList(),
+                    addedBy = effectiveAddedBy(),
+                    addedByUid = firebaseManager.currentUid.orEmpty(),
+                    addedAt = now,
+                    updatedAt = now,
+                    isPersonal = true,
+                    collectionId = series.details.collectionId,
+                    collectionName = series.details.collectionName,
+                    theatricalReleaseDate = series.details.theatricalReleaseDate,
+                    digitalReleaseDate = series.details.digitalReleaseDate,
+                    director = series.details.director,
+                    inWatchlist = false,
+                    seasonNumber = 0,
+                    episodeNumber = 0,
+                    parentTmdbId = series.tmdbId,
+                    parentImdbId = series.details.imdbId,
+                    parentCanonicalKey = seriesKey,
+                    seriesStackKey = seriesKey
+                )
+            }
+
+suspend fun buildEpisodeEntity(
+            target: ResolvedBulkImportTarget,
+                item: BulkImportItem,
+                combinedLists: List<String>,
+                now: Long
+            ): FilmEntity {
+                val episode = target.episode
+                    ?: error("Епізод ${target.canonicalKey} не має метаданих TMDB")
+                val series = target
+                val seriesKey = canonicalSeriesKey(target.imdbId, target.tmdbId)
+                val parentTitle = series.details.titleUk
+                val episodeTitle = buildString {
+                    if (parentTitle.isNotBlank() && !episode.name.startsWith(parentTitle, ignoreCase = true)) {
+                        append(parentTitle).append(": ")
+                    }
+                    append(episode.name)
+                }
+                return FilmEntity(
+                    id = target.canonicalKey,
+                    tmdbId = series.tmdbId,
+                    mediaType = "tv",
+                    category = MediaCategory.resolve("tv", series.details.genreIds).key,
+                    titleUk = episodeTitle,
+                    originalTitle = episode.originalName.ifBlank { episode.name },
+                    overview = episode.overview,
+                    posterUrl = series.details.posterUrl,
+                    year = episode.airDate?.take(4)?.toIntOrNull() ?: series.details.year,
+                    imdbId = series.details.imdbId,
+                    imdbRating = null,
+                    tmdbRating = episode.voteAverage,
+                    genres = series.details.genres,
+                    genreIds = series.details.genreIds,
+                    countries = series.details.countries,
+                    runtimeMinutes = episode.runtimeMinutes ?: series.details.runtimeMinutes,
+                    seasonsCount = series.details.seasonsCount,
+                    trailerKey = series.details.trailerKey,
+                    isWatched = item.status == "watched" || item.status == "rewatch",
+                    isRewatch = item.status == "rewatch",
+                    customLists = combinedLists,
+                    addedBy = effectiveAddedBy(),
+                    addedByUid = firebaseManager.currentUid.orEmpty(),
+                    addedAt = now,
+                    updatedAt = now,
+                    isPersonal = true,
+                    collectionId = series.details.collectionId,
+                    collectionName = series.details.collectionName,
+                    seasonNumber = target.seasonNumber ?: 0,
+                    episodeNumber = target.episodeNumber ?: 0,
+                    inWatchlist = false,
+                    parentTmdbId = series.tmdbId,
+                    parentImdbId = series.details.imdbId,
+                    parentCanonicalKey = seriesKey,
+                    episodeTitle = episode.name,
+                    episodeAirYear = episode.airDate?.take(4)?.toIntOrNull(),
+                    seriesStackKey = seriesKey
+                )
+            }
+
+suspend fun buildFilmEntity(
+            target: ResolvedBulkImportTarget,
+                item: BulkImportItem,
+                combinedLists: List<String>,
+                now: Long,
+                omdbKey: String
+            ): FilmEntity = FilmEntity(
+                id = if (target.mediaType == "tv") "tv_${target.tmdbId}" else "movie_${target.tmdbId}",
+                tmdbId = target.tmdbId,
+                mediaType = target.mediaType,
+                category = MediaCategory.resolve(target.mediaType, target.details.genreIds).key,
+                titleUk = target.details.titleUk,
+                originalTitle = target.details.originalTitle,
+                overview = target.details.overviewUk,
+                overviewEn = target.details.overviewEn,
+                posterUrl = target.details.posterUrl,
+                year = target.details.year,
+                imdbId = target.details.imdbId,
+                imdbRating = omdbApi.fetchImdbRating(target.details.imdbId, omdbKey),
+                tmdbRating = target.details.tmdbRating,
+                genres = target.details.genres,
+                genreIds = target.details.genreIds,
+                countries = target.details.countries,
+                runtimeMinutes = target.details.runtimeMinutes,
+                seasonsCount = target.details.seasonsCount,
+                trailerKey = target.details.trailerKey,
+                isWatched = item.status == "watched" || item.status == "rewatch",
+                isRewatch = item.status == "rewatch",
+                customLists = combinedLists,
+                addedBy = effectiveAddedBy(),
+                addedByUid = firebaseManager.currentUid.orEmpty(),
+                addedAt = now,
+                updatedAt = now,
+                isPersonal = true,
+                collectionId = target.details.collectionId,
+                collectionName = target.details.collectionName,
+                theatricalReleaseDate = target.details.theatricalReleaseDate,
+                digitalReleaseDate = target.details.digitalReleaseDate,
+                director = target.details.director,
+                inWatchlist = false
+            )
+
+            suspend fun ensureSeriesCard(series: ResolvedBulkImportTarget) {
+                val seriesKey = canonicalSeriesKey(series.imdbId, series.tmdbId)
+                val seriesExisting = existingByCanonical[seriesKey]
+                    ?: existingById["tv_${series.tmdbId}"]
+                if (seriesExisting != null) return
+                if (!sessionWrittenKeys.add(seriesKey)) return
+                val now = System.currentTimeMillis()
+                val seriesEntity = buildSeriesEntity(series, now)
+                filmDao.upsert(seriesEntity)
+                val job = syncFilmToCloudDestinations(seriesEntity)
+                cloudWriteJobs.add(job)
+                existingById[seriesEntity.id] = seriesEntity
+                existingByCanonical[seriesKey] = seriesEntity
+                createdKeys.add(seriesEntity.id)
+                createdSnapshots[seriesEntity.id] = seriesEntity.updatedAt
+            }
+
+            // Pre-resolve canonical TV / series groups ONCE before iterating items,
+            // so multiple episode entries never trigger duplicate TMDB show searches per episode year.
+            // Ambiguity / missing seasons / missing episodes are kept per row here.
+            val preresolvedByProvisionalKey = mutableMapOf<String, BulkImportItemResolution>()
+            groupImportItemsBySeries(plan).forEach { group ->
+                runCatching {
+                    resolver.resolveSeriesGroupDetailed(group).forEach { resolution ->
+                        resolution.provisionalKey?.let { preresolvedByProvisionalKey[it] = resolution }
+                    }
+                }.onFailure { error ->
+                    AppLogger.warn(
+                        LogSource.TMDB,
+                        "BulkImport: попереднє розв'язування групи провалено (${error.message ?: error::class.simpleName}); відкриваю по рядках"
+                    )
+                }
+            }
+
+            // Parse-level and plan-level rows (invalid schema, duplicates) get diagnostics too.
+            invalidRows.forEach { row ->
+                record(
+                    row.copy(
+                        status = BulkImportStatus.INVALID,
+                        reasonCode = BulkImportReasonCode.INVALID_SCHEMA,
+                        stage = BulkImportReasonCode.INVALID_SCHEMA.stage,
+                        detail = row.detail.ifBlank { "Некорректна схема рядка" }
+                    )
+                )
+            }
+            plan.duplicates.forEach { prepared ->
+                val item = prepared.item
+                record(
+                    BulkImportRowDiagnostic(
+                        rowIndex = item.rowIndex,
+                        status = BulkImportStatus.DUPLICATE_IN_FILE,
+                        reasonCode = BulkImportReasonCode.DUPLICATE_IN_FILE,
+                        query = item.query,
+                        year = item.year,
+                        country = item.country,
+                        seasonNumber = item.season,
+                        episodeNumber = item.episode,
+                        episodeTitle = item.episodeTitle,
+                        airDate = item.airDate,
+                        stage = BulkImportReasonCode.DUPLICATE_IN_FILE.stage,
+                        detail = "Рядок дублює provisionalKey=${prepared.provisionalKey}",
+                        canonicalKey = prepared.provisionalKey,
+                        item = item
+                    )
+                )
+            }
+
+plan.items.forEachIndexed { index, prepared ->
+            val item = prepared.item.copy(rowIndex = prepared.item.rowIndex.takeIf { it >= 0 } ?: index)
+            onProgress(
+                    BulkImportProgress(
+                        current = index + 1,
+                        total = plan.items.size,
+                        currentTitle = item.query,
+                        importedCount = imported,
+                        skippedCount = skipped,
+                        notFoundCount = notFound
+                    )
+                )
+
+                try {
+                    val combinedLists = (item.lists + listOfNotNull(extraTargetList?.trim()?.takeIf { it.isNotEmpty() })).distinct()
+                    allTargetLists.addAll(combinedLists)
+                    ensureLists(combinedLists)
+
+                    val resolution = preresolvedByProvisionalKey[prepared.provisionalKey]
+                        ?: resolver.resolveTargetDetailed(item)
+val target = resolution.target
+                if (target == null) {
+                    record(resolution.toDiagnostic(item))
+                    return@forEachIndexed
+                }
+
+                    val existing = if (prepared.isEpisode) {
+                        existingByCanonical[target.canonicalKey] ?: existingById[target.canonicalKey]
+                    } else {
+                        val parentCandidate = existingByCanonical[target.canonicalKey]
+                            ?: existingById[if (target.mediaType == "tv") "tv_${target.tmdbId}" else "movie_${target.tmdbId}"]
+                        // Isolate parent-series card checks from episode (tv_{id}_S{s}E{e}) and
+                        // legacy tt... keys: only a real parent card (season 0, episode 0) counts.
+                        parentCandidate?.takeIf { it.seasonNumber == 0 && it.episodeNumber == 0 }
+                    }
+                    val keyInBatch = sessionWrittenKeys.contains(target.canonicalKey)
+
+                    if (existing != null) {
+                        if (existing.id !in createdKeys) bindLists(existing, combinedLists)
+                        record(
+                            BulkImportRowDiagnostic(
+                                rowIndex = item.rowIndex,
+                                status = BulkImportStatus.ALREADY_EXISTS,
+                                reasonCode = if (keyInBatch) BulkImportReasonCode.KEY_COLLISION_IN_BATCH else null,
+                                query = item.query,
+                                year = item.year,
+                                country = item.country,
+                                seasonNumber = item.season,
+                                episodeNumber = item.episode ?: target.episodeNumber,
+                                episodeTitle = item.episodeTitle ?: target.episode?.name,
+                                airDate = item.airDate ?: target.episode?.airDate,
+                                stage = "existing",
+                                detail = if (keyInBatch) {
+                                    "Ключ ${target.canonicalKey} уже записано в цій партії"
+                                } else {
+                                    "Фільм вже існує в бібліотеці: ${target.canonicalKey}"
+                                },
+                                resolvedTmdbId = target.tmdbId,
+                                seriesTmdbId = if (prepared.isEpisode) target.tmdbId else null,
+                                canonicalKey = target.canonicalKey,
+                                item = item
+                            )
+                        )
                         return@forEachIndexed
                     }
 
-                    val parentTitle = series.details.titleUk
-                    val episodeTitle = buildString {
-                        if (parentTitle.isNotBlank() && !episode.name.startsWith(parentTitle, ignoreCase = true)) {
-                            append(parentTitle).append(": ")
-                        }
-                        append(episode.name)
+                    if (keyInBatch) {
+                        record(
+                            BulkImportRowDiagnostic(
+                                rowIndex = item.rowIndex,
+                                status = BulkImportStatus.ALREADY_EXISTS,
+                                reasonCode = BulkImportReasonCode.KEY_COLLISION_IN_BATCH,
+                                query = item.query,
+                                year = item.year,
+                                country = item.country,
+                                seasonNumber = item.season,
+                                episodeNumber = item.episode ?: target.episodeNumber,
+                                episodeTitle = item.episodeTitle ?: target.episode?.name,
+                                airDate = item.airDate ?: target.episode?.airDate,
+                                stage = BulkImportReasonCode.KEY_COLLISION_IN_BATCH.stage,
+                                detail = "Ключ ${target.canonicalKey} вже записано в цій партії",
+                                resolvedTmdbId = target.tmdbId,
+                                seriesTmdbId = if (prepared.isEpisode) target.tmdbId else null,
+                                canonicalKey = target.canonicalKey,
+                                item = item
+                            )
+                        )
+                        return@forEachIndexed
                     }
 
-                    val episodeEntity = FilmEntity(
-                        id = resolved.canonicalKey,
-                        tmdbId = series.tmdbId,
-                        mediaType = "tv",
-                        category = MediaCategory.resolve("tv", series.details.genreIds).key,
-                        titleUk = episodeTitle,
-                        originalTitle = episode.originalName.ifBlank { episode.name },
-                        overview = episode.overview,
-                        posterUrl = series.details.posterUrl,
-                        year = episode.airDate?.take(4)?.toIntOrNull() ?: series.details.year,
-                        imdbId = series.details.imdbId,
-                        imdbRating = null,
-                        tmdbRating = episode.voteAverage,
-                        genres = series.details.genres,
-                        genreIds = series.details.genreIds,
-                        countries = series.details.countries,
-                        runtimeMinutes = episode.runtimeMinutes ?: series.details.runtimeMinutes,
-                        seasonsCount = series.details.seasonsCount,
-                        trailerKey = series.details.trailerKey,
-                        isWatched = isWatched,
-                        isRewatch = isRewatch,
-                        customLists = combinedLists,
-                        addedBy = effectiveAddedBy(),
-                        addedByUid = firebaseManager.currentUid.orEmpty(),
-                        addedAt = now,
-                        updatedAt = now,
-                        isPersonal = true,
-                        collectionId = series.details.collectionId,
-                        collectionName = series.details.collectionName,
-                        seasonNumber = resolved.seasonNumber ?: 0,
-                        episodeNumber = resolved.episodeNumber ?: 0,
-                        inWatchlist = false
+                    val now = System.currentTimeMillis()
+                    var preparedEntity: FilmEntity? = null
+                    val request = BulkImportWriteRequest(
+                        rowIndex = item.rowIndex,
+                        item = item,
+                        target = target,
+                        isEpisode = prepared.isEpisode,
+                        ensureParentCard = {
+                            if (prepared.isEpisode) ensureSeriesCard(target)
+                        },
+                        prepare = {
+                            preparedEntity = if (prepared.isEpisode) {
+                                buildEpisodeEntity(target, item, combinedLists, now)
+                            } else {
+                                buildFilmEntity(target, item, combinedLists, now, omdbKey)
+                            }
+                        },
+                        writeRow = {
+                            val entity = preparedEntity ?: error("Екземпляр запису не підготовлено")
+                            filmDao.upsert(entity)
+                            val job = syncFilmToCloudDestinations(entity)
+                            cloudWriteJobs.add(job)
+                            existingById[entity.id] = entity
+                            existingByCanonical[target.canonicalKey] = entity
+                            createdKeys.add(entity.id)
+                            createdSnapshots[entity.id] = entity.updatedAt
+                        }
                     )
-                    filmDao.upsert(episodeEntity)
-                    syncFilmToCloudDestinations(episodeEntity)
-                    existingById[episodeEntity.id] = episodeEntity
-                    existingByCanonical[resolved.canonicalKey] = episodeEntity
-                    createdKeys.add(episodeEntity.id)
-                    createdSnapshots[episodeEntity.id] = episodeEntity.updatedAt
-                    imported++
-                } else {
-                    val entity = FilmEntity(
-                        id = if (resolved.mediaType == "tv") "tv_${resolved.tmdbId}" else "movie_${resolved.tmdbId}",
-                        tmdbId = resolved.tmdbId,
-                        mediaType = resolved.mediaType,
-                        category = MediaCategory.resolve(resolved.mediaType, resolved.details.genreIds).key,
-                        titleUk = resolved.details.titleUk,
-                        originalTitle = resolved.details.originalTitle,
-                        overview = resolved.details.overviewUk,
-                        overviewEn = resolved.details.overviewEn,
-                        posterUrl = resolved.details.posterUrl,
-                        year = resolved.details.year,
-                        imdbId = resolved.details.imdbId,
-                        imdbRating = omdbApi.fetchImdbRating(resolved.details.imdbId, omdbKey),
-                        tmdbRating = resolved.details.tmdbRating,
-                        genres = resolved.details.genres,
-                        genreIds = resolved.details.genreIds,
-                        countries = resolved.details.countries,
-                        runtimeMinutes = resolved.details.runtimeMinutes,
-                        seasonsCount = resolved.details.seasonsCount,
-                        trailerKey = resolved.details.trailerKey,
-                        isWatched = isWatched,
-                        isRewatch = isRewatch,
-                        customLists = combinedLists,
-                        addedBy = effectiveAddedBy(),
-                        addedByUid = firebaseManager.currentUid.orEmpty(),
-                        addedAt = now,
-                        updatedAt = now,
-                        isPersonal = true,
-                        collectionId = resolved.details.collectionId,
-                        collectionName = resolved.details.collectionName,
-                        theatricalReleaseDate = resolved.details.theatricalReleaseDate,
-                        digitalReleaseDate = resolved.details.digitalReleaseDate,
-                        director = resolved.details.director,
-                        inWatchlist = false
+
+                    val result = BulkImportWriteExecutor.write(request)
+                    record(result.row)
+                    result.parentFailure?.let { record(it, warning = true) }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val diagnostic = BulkImportRowDiagnostic(
+                        rowIndex = item.rowIndex,
+                        status = BulkImportStatus.FAILED,
+                        reasonCode = if (isRateLimitedOrTimeout(e)) {
+                            BulkImportReasonCode.RATE_LIMITED_OR_TIMEOUT
+                        } else {
+                            BulkImportReasonCode.ROOM_WRITE_FAILED
+                        },
+                        query = item.query,
+                        year = item.year,
+                        country = item.country,
+                        seasonNumber = item.season,
+                        episodeNumber = item.episode,
+                        episodeTitle = item.episodeTitle,
+                        airDate = item.airDate,
+stage = "pipeline",
+                            detail = (e.message ?: e::class.simpleName) ?: "unknown",
+                            item = item
                     )
-                    filmDao.upsert(entity)
-                    syncFilmToCloudDestinations(entity)
-                    existingById[entity.id] = entity
-                    existingByCanonical[resolved.canonicalKey] = entity
-                    createdKeys.add(entity.id)
-                    createdSnapshots[entity.id] = entity.updatedAt
-                    imported++
+                    record(diagnostic)
+                    AppLogger.error(
+                        LogSource.TMDB,
+                        "Помилка імпорту \"${item.query}\": ${diagnostic.toLogMessage()}"
+                    )
                 }
-            } catch (e: Exception) {
-                AppLogger.error(LogSource.TMDB, "Помилка імпорту \"${item.query}\"", e)
-                notFound.add(label(item))
+
+                if (index < plan.items.lastIndex) {
+                    delay(175L)
+                }
             }
 
-            if (index < plan.items.lastIndex) {
-                delay(175L)
-            }
-        }
+            // Await all Room/Firestore batch writes before emitting summary and finalizing UI state.
+            cloudWriteJobs.forEach { it.join() }
 
-        if (createdKeys.isNotEmpty() || attachedExistingKeys.isNotEmpty()) {
-            preferencesRepository.recordImportHistory(
-                ImportHistoryEntry(
-                    id = UUID.randomUUID().toString(),
-                    timestamp = System.currentTimeMillis(),
-                    sourceLabel = sourceLabel,
-                    itemCount = imported,
-                    createdKeys = createdKeys.distinct(),
-                    targetLists = allTargetLists.toList(),
-                    createdSnapshots = createdSnapshots,
-                    attachedExistingKeys = attachedExistingKeys.toList()
-                )
+            val summary = buildBulkImportSummary(
+                total = items.size + invalidRows.size,
+                excludedItems = plan.excluded.map { label(it.item) },
+                outcomes = outcomes,
+                warnings = warnings
             )
-        }
 
-        return BulkImportSummary(
-            total = items.size,
-            importedCount = imported,
-            skippedCount = skipped,
-            notFoundItems = notFound,
-            excludedItems = plan.excluded.map { label(it.item) },
-            duplicateItems = plan.duplicates.map { label(it.item) }
-        )
-    }
+            (outcomes.filter { it.status != BulkImportStatus.IMPORTED } + warnings)
+                .forEach { it.logDiagnostic() }
+            AppLogger.info(
+                LogSource.TMDB,
+                "BulkImport: summary total=${summary.total} imported=${summary.importedCount} " +
+                    "skipped=${summary.skippedCount} notFound=${summary.notFoundItems.size} " +
+                    "ambiguous=${summary.ambiguousCount} invalid=${summary.invalidCount} " +
+                    "failed=${summary.failedCount} duplicates=${summary.duplicateItems.size} " +
+                    "excluded=${summary.excludedCount} reasons=${summary.reasonCounts.filterValues { it > 0 }}"
+            )
+
+            if (createdKeys.isNotEmpty() || attachedExistingKeys.isNotEmpty()) {
+                preferencesRepository.recordImportHistory(
+                    ImportHistoryEntry(
+                        id = UUID.randomUUID().toString(),
+                        timestamp = System.currentTimeMillis(),
+                        sourceLabel = sourceLabel,
+                        itemCount = summary.importedCount,
+                        createdKeys = createdKeys.distinct(),
+                        targetLists = allTargetLists.toList(),
+                        createdSnapshots = createdSnapshots,
+                        attachedExistingKeys = attachedExistingKeys.toList()
+                    )
+                )
+            }
+
+            return summary
+        }
 
     val importHistory: Flow<List<ImportHistoryEntry>> = preferencesRepository.importHistoryFlow
 

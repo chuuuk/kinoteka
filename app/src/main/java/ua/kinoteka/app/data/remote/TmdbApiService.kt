@@ -1738,6 +1738,7 @@ class TmdbApiService(private val client: OkHttpClient) {
                     overview = obj.optString("overview", "").trim(),
                     posterPath = poster,
                     year = year,
+                    firstAirDate = dateStr.takeIf { it.isNotBlank() },
                     voteAverage = vote,
                     genreIds = gIds,
                     popularity = popularity,

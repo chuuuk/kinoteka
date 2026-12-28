@@ -1204,12 +1204,11 @@ fun MainLibraryScreen(
                                                     onClick = {
                                                         focusManager.clearFocus()
                                                         keyboardController?.hide()
-                                                        if (!hasGeminiKey) {
-                                                            showGeminiKeyRequiredDialog = true
-                                                        } else {
-                                                            viewModel.resetRecommendationsState()
-                                                            showGeminiRecommendationsSheet = true
-                                                        }
+                                                         if (!hasGeminiKey) {
+                                                             showGeminiKeyRequiredDialog = true
+                                                         } else {
+                                                             showGeminiRecommendationsSheet = true
+                                                         }
                                                     },
                                                     modifier = Modifier.size(30.dp)
                                                 ) {

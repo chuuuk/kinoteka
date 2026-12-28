@@ -78,6 +78,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.launch
+import ua.kinoteka.app.data.model.BulkImportReasonCode
 import ua.kinoteka.app.data.model.ImportHistoryEntry
 import ua.kinoteka.app.ui.components.KinotekaSnackbarHost
 import ua.kinoteka.app.ui.util.rememberImeDismissal
@@ -102,6 +103,9 @@ fun BulkImportScreen(
     val importHistory by viewModel.importHistory.collectAsState()
     var rawJsonText by remember { mutableStateOf("") }
     var selectedFolder by remember { mutableStateOf<String?>(null) }
+    var showCreateListDialog by remember { mutableStateOf(false) }
+    var newListName by remember { mutableStateOf("") }
+    var createListError by remember { mutableStateOf<String?>(null) }
     var fileLoadError by remember { mutableStateOf<String?>(null) }
     var isHistoryExpanded by remember { mutableStateOf(false) }
     var pendingDeleteHistory by remember { mutableStateOf<ImportHistoryEntry?>(null) }
@@ -189,7 +193,7 @@ fun BulkImportScreen(
                     .fillMaxWidth()
                     .clip(formatCardShape)
                     .clickable {
-                        val promptText = "Я можу надіслати тобі фільми, серіали, мультфільми чи аніме в будь-якому форматі: текстовим списком, фото (скріншоти, полиці, списки) або відео. Розпізнай усе, прибери дублікати та об'єднай у єдиний JSON-масив для імпорту в застосунок «Кінотека» (відповідь дай лише у fenced json-блоці).\n\nПравила для кожного елемента:\n- query: назва (для серіалу або епізоду — назва базового серіалу, без зайвих спецвипусків/коментарів)\n- original_title: оригінальна назва (необов'язково, лише якщо відома точно)\n- year: рік виходу фільму або рік СТАРТУ серіалу (число, НЕ рік окремого епізоду)\n- type: \"movie\" або \"tv\"\n- country: ISO-код країни виробництва (необов'язково, наприклад \"US\", \"GB\", \"UA\" — обов'язково уточнюй для адаптацій і ремейків)\n- season: номер сезону (число, необов'язково; для епізодів або сезонів серіалу)\n- episode: номер серії (число, необов'язково; для конкретного епізоду)\n- status: watchlist, watched або rewatch\n- lists: масив назв списків (необов'язково; можна залишити порожнім [] або не додавати)\n\nПриклад формату:\n[{\"query\": \"Inception\", \"original_title\": \"Inception\", \"year\": 2010, \"type\": \"movie\", \"country\": \"US\", \"status\": \"watchlist\", \"lists\": []}, {\"query\": \"The Office\", \"original_title\": \"The Office\", \"year\": 2005, \"type\": \"tv\", \"country\": \"GB\", \"season\": 1, \"status\": \"watched\", \"lists\": []}, {\"query\": \"How I Met Your Mother\", \"original_title\": \"How I Met Your Mother\", \"year\": 2005, \"type\": \"tv\", \"country\": \"US\", \"season\": 2, \"episode\": 11, \"status\": \"rewatch\", \"lists\": [\"Назва списку\"]}]\n\nДалі я прикріплю фото/відео або вставлю свій список:"
+                        val promptText = "Я можу надіслати тобі фільми, серіали, мультфільми чи аніме в будь-якому форматі: текстовим списком, фото (скріншоти, полиці, списки) або відео. Розпізнай усе, прибери лише точні дублікати (однакові type + query + year + country + season + episode) та об'єднай у єдиний JSON-масив для імпорту в застосунок «Кінотека» (відповідь дай лише у fenced json-блоці).\n\nПравила для кожного елемента:\n- query: назва (для серіалу або епізоду — назва базового серіалу, без зайвих коментарів)\n- original_title: оригінальна назва (необов'язково, лише якщо відома точно)\n- year: рік виходу фільму або рік СТАРТУ серіалу (число, НЕ рік окремого епізоду)\n- type: \"movie\" або \"tv\"\n- country: ISO-код країни виробництва (обов'язково для адаптацій, ремейків і версій одного серіалу, наприклад \"US\", \"GB\", \"UA\")\n- season: номер сезону (число, необов'язково; для спецвипусків використовуй 0)\n- episode: номер серії (число, необов'язково; для конкретного епізоду або спецвипуску)\n- status: watchlist, watched або rewatch\n- lists: масив назв списків (необов'язково; можна залишити порожнім [] або не додавати)\n\nПриклад формату:\n[{\"query\": \"Inception\", \"original_title\": \"Inception\", \"year\": 2010, \"type\": \"movie\", \"country\": \"US\", \"status\": \"watchlist\", \"lists\": []}, {\"query\": \"The Office\", \"original_title\": \"The Office\", \"year\": 2001, \"type\": \"tv\", \"country\": \"GB\", \"season\": 1, \"status\": \"watched\", \"lists\": []}, {\"query\": \"How I Met Your Mother\", \"original_title\": \"How I Met Your Mother\", \"year\": 2005, \"type\": \"tv\", \"country\": \"US\", \"season\": 2, \"episode\": 11, \"status\": \"rewatch\", \"lists\": [\"Назва списку\"]}]\n\nПорожній приклад (якщо нічого не розпізнано):\n[]\n\nДалі я прикріплю фото/відео або вставлю свій список:"
                         runCatching {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                             cm?.setPrimaryClip(ClipData.newPlainText("Кінотека", promptText))
@@ -263,34 +267,38 @@ fun BulkImportScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            // Conditional «Додати в папку» selector: shown ONLY if at least one custom list exists
-            if (customLists.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Додати в папку",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+            // «Додати в підбірку» selector with create chip first
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Додати в підбірку",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    BulkFolderChip(
+                        label = "Створити підбірку",
+                        selected = false,
+                        enabled = !state.isRunning,
+                        onClick = { showCreateListDialog = true }
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
+                    BulkFolderChip(
+                        label = "Без підбірки",
+                        selected = selectedFolder == null,
+                        enabled = !state.isRunning,
+                        onClick = { selectedFolder = null }
+                    )
+                    customLists.forEach { list ->
                         BulkFolderChip(
-                            label = "Без папки",
-                            selected = selectedFolder == null,
+                            label = list.name,
+                            selected = selectedFolder == list.name,
                             enabled = !state.isRunning,
-                            onClick = { selectedFolder = null }
+                            onClick = { selectedFolder = list.name }
                         )
-                        customLists.forEach { list ->
-                            BulkFolderChip(
-                                label = list.name,
-                                selected = selectedFolder == list.name,
-                                enabled = !state.isRunning,
-                                onClick = { selectedFolder = list.name }
-                            )
-                        }
                     }
                 }
             }
@@ -404,6 +412,66 @@ fun BulkImportScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
+                            if (summary.ambiguousItems.isNotEmpty()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "Потрібна перевірка (${summary.ambiguousItems.size}):",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                summary.ambiguousItems.forEach { ambiguous ->
+                                    Text(
+                                        text = "• $ambiguous",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (summary.invalidItems.isNotEmpty()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "Некоректні рядки (${summary.invalidItems.size}):",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                                summary.invalidItems.forEach { invalid ->
+                                    Text(
+                                        text = "• $invalid",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (summary.failedItems.isNotEmpty()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "Помилки запису (${summary.failedItems.size}):",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                                summary.failedItems.forEach { failed ->
+                                    Text(
+                                        text = "• $failed",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (summary.reasonCounts.values.any { it > 0 }) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "Причини пропусків:",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                                summary.reasonCounts.filterValues { it > 0 }.forEach { (code, count) ->
+                                    val reason = BulkImportReasonCode.fromCode(code)
+                                    Text(
+                                        text = "• ${reason?.descriptionUk ?: code}: $count",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                             if (summary.notFoundItems.isNotEmpty()) {
                                 Spacer(Modifier.height(4.dp))
@@ -585,6 +653,74 @@ fun BulkImportScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingDeleteHistory = null }) {
+                    Text("Скасувати")
+                }
+            }
+        )
+    }
+
+    if (showCreateListDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showCreateListDialog = false
+                newListName = ""
+                createListError = null
+            },
+            shape = RoundedCornerShape(16.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text("Створити підбірку") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = newListName,
+                        onValueChange = {
+                            newListName = it
+                            createListError = null
+                        },
+                        label = { Text("Назва підбірки") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    createListError?.let { err ->
+                        Text(text = err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val trimmed = newListName.trim()
+                        if (trimmed.isEmpty()) {
+                            createListError = "Введіть назву підбірки"
+                            return@TextButton
+                        }
+                        viewModel.createCustomList(trimmed) { res ->
+                            res.fold(
+                                onSuccess = {
+                                    selectedFolder = trimmed
+                                    showCreateListDialog = false
+                                    newListName = ""
+                                    createListError = null
+                                },
+                                onFailure = { err ->
+                                    createListError = err.message ?: "Помилка створення"
+                                }
+                            )
+                        }
+                    }
+                ) {
+                    Text("Створити")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showCreateListDialog = false
+                        newListName = ""
+                        createListError = null
+                    }
+                ) {
                     Text("Скасувати")
                 }
             }

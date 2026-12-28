@@ -683,7 +683,9 @@ fun GeminiRecommendationsBottomSheet(
     onBatchAddToCollections: (List<String>) -> Unit = {},
     autoRunQuery: String? = null
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    // Фіксується один раз при відкритті: відновлена повноекранна шторка одразу йде на повну висоту.
+    val restoreExpanded = remember { state.wasExpanded }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = restoreExpanded)
     val sheetScope = rememberCoroutineScope()
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = state.scrollFirstVisibleItemIndex,
@@ -693,12 +695,6 @@ fun GeminiRecommendationsBottomSheet(
     var chips by remember { mutableStateOf(RecommendationChipProvider.generateChips()) }
     val filmsById = remember(personalFilms) { personalFilms.associateBy { it.id } }
     var showBatchMenu by remember { mutableStateOf(false) }
-
-    LaunchedEffect(state.wasExpanded) {
-        if (state.wasExpanded && sheetState.currentValue != SheetValue.Expanded) {
-            runCatching { sheetState.expand() }
-        }
-    }
 
     val libraryMatches = remember(state.fromLibrary, filmsById) {
         state.fromLibrary.mapNotNull { rec ->

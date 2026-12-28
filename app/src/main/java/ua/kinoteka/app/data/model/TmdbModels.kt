@@ -8,6 +8,7 @@ data class TmdbSearchResult(
     val overview: String,
     val posterPath: String?,
     val year: Int?,
+    val firstAirDate: String? = null,
     val voteAverage: Double?,
     val genreIds: List<Int>,
     val englishTitle: String = "",
@@ -222,7 +223,10 @@ data class BulkImportItem(
     val originalTitle: String? = null,
     val imdbId: String? = null,
     val includeExcluded: Boolean = false,
-    val seriesYear: Int? = null
+    val seriesYear: Int? = null,
+    val episodeTitle: String? = null,
+    val airDate: String? = null,
+    val rowIndex: Int = -1
 )
 
 data class BulkImportProgress(
@@ -240,10 +244,24 @@ data class BulkImportSummary(
     val skippedCount: Int,
     val notFoundItems: List<String>,
     val excludedItems: List<String> = emptyList(),
-    val duplicateItems: List<String> = emptyList()
+    val duplicateItems: List<String> = emptyList(),
+    val ambiguousItems: List<String> = emptyList(),
+    val invalidItems: List<String> = emptyList(),
+    val failedItems: List<String> = emptyList(),
+    val reasonCounts: Map<String, Int> = emptyMap(),
+    val statusCounts: Map<BulkImportStatus, Int> = emptyMap(),
+    val diagnostics: List<BulkImportRowDiagnostic> = emptyList()
 ) {
     val excludedCount: Int
         get() = excludedItems.size
+    val ambiguousCount: Int
+        get() = ambiguousItems.size
+    val invalidCount: Int
+        get() = invalidItems.size
+    val failedCount: Int
+        get() = failedItems.size
+    val statusSum: Int
+        get() = statusCounts.values.sum()
 }
 
 data class GeminiFillSummary(

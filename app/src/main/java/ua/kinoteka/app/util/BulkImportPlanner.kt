@@ -53,7 +53,7 @@ fun groupImportItemsBySeries(plan: BulkImportPlan): List<BulkImportSeriesGroup> 
     return grouped.map { (key, members) ->
         val lead = members.firstOrNull { !it.isEpisode } ?: members.first()
         val seriesStartYear = members.firstNotNullOfOrNull { it.item.seriesYear }
-            ?: members.firstOrNull { !it.isEpisode && it.item.year != null }?.item?.year
+            ?: members.firstNotNullOfOrNull { it.item.year }
         val originalTitle = members.firstNotNullOfOrNull { it.item.originalTitle?.takeIf(String::isNotBlank) }
         val imdbId = members.firstNotNullOfOrNull { ImdbKeyNormalizer.normalize(it.item.imdbId) }
         val country = members.firstNotNullOfOrNull { it.item.country?.trim()?.uppercase(Locale.US)?.takeIf { c -> c.length == 2 } }
@@ -125,7 +125,7 @@ fun prepareBulkImport(
 ): BulkImportPlan {
     val prepared = items.map { item ->
         val parentQuery = (item.show?.takeIf { it.isNotBlank() } ?: item.query).trim()
-        val isEpisode = item.season != null && item.episode != null
+        val isEpisode = item.season != null && (item.episode != null || item.episodeTitle != null || item.airDate != null)
         val imdbId = ImdbKeyNormalizer.normalize(item.imdbId)
         val normType = if (item.type.equals("tv", ignoreCase = true)) "tv" else "movie"
         val normTitle = normalizeImportText(item.originalTitle?.takeIf { it.isNotBlank() } ?: parentQuery)
@@ -139,16 +139,26 @@ fun prepareBulkImport(
             "$normType|$normTitle|$normCountry$startYearPart|${item.seriesYear ?: ""}"
         }
         val provisionalKey = buildString {
-            append(if (item.type == "tv") "tv" else "movie")
+            append(if (normType == "tv") "tv" else "movie")
             append(':')
             if (imdbId != null) append(imdbId) else append(normalizeImportText(parentQuery))
             if (isEpisode) {
-                append(':').append(item.season).append(':').append(item.episode)
+                append(':').append(item.season)
+                if (item.episode != null) {
+                    append(':').append(item.episode)
+                } else if (item.episodeTitle != null) {
+                    append(":t").append(normalizeImportText(item.episodeTitle))
+                } else {
+                    append(":a").append(item.airDate ?: "")
+                }
             } else {
                 append(':').append(item.year ?: 0)
             }
         }
-        val reason = if (settings.excludeExcludedByDefault) {
+        val reason = if (settings.excludeExcludedByDefault && !(item.season != null && item.season == 0)) {
+            // season == 0 specials are decoupled from spin-off/extras/documentary
+            // exclusion filters; they are only excluded by explicit content rules,
+            // never by season number alone.
             isExcludedImportTitle(item.query, item.title, item.includeExcluded)
         } else null
         PreparedBulkImportItem(
@@ -194,7 +204,8 @@ fun candidateScore(
     year: Int?,
     preferredCountryIso: String?,
     originalTitleHint: String? = null,
-    includeExcluded: Boolean = false
+    includeExcluded: Boolean = false,
+    firstAirDate: String? = null
 ): Double {
     val query = normalizeImportText(cleanQuery)
     val origHint = normalizeImportText(originalTitleHint)
@@ -219,11 +230,17 @@ fun candidateScore(
         else if (original.contains(origHint)) score += 25.0
     }
 
+    // Deterministic year scoring over first_air_date proximity (+ explicit year field),
+    // with safe fallback when metadata is missing.
+    val candidateYear = candidate.year
+    val firstAirYear = firstAirDate?.take(4)?.toIntOrNull() ?: candidateYear
     if (year != null) {
         when {
-            candidate.year == year -> score += 35.0
-            candidate.year != null && kotlin.math.abs(candidate.year - year) == 1 -> score += 5.0
-            candidate.year != null -> score -= 45.0
+            firstAirYear == year -> score += 40.0
+            candidateYear == year -> score += 35.0
+            firstAirYear != null && kotlin.math.abs(firstAirYear - year) == 1 -> score += 5.0
+            firstAirYear != null && candidateYear != null && kotlin.math.abs(candidateYear - year) == 1 -> score += 5.0
+            firstAirYear != null || candidateYear != null -> score -= 45.0
         }
     }
 
@@ -242,8 +259,10 @@ fun candidateScore(
         }
     }
 
-    // Penalize low-vote parodies, spin-offs, specials, and clones.
-    if (candidate.voteCount in 0..24) {
+    // Penalize empty/stub or low-vote parodies, spin-offs, specials, and clones.
+    if (candidate.voteCount == 0 && candidate.overview.isBlank()) {
+        score -= 50.0
+    } else if (candidate.voteCount in 0..24) {
         score -= 35.0
     }
     if (!includeExcluded) {
@@ -278,7 +297,8 @@ fun rankTmdbCandidates(
                 year = year,
                 preferredCountryIso = preferredCountryIso,
                 originalTitleHint = originalTitleHint,
-                includeExcluded = includeExcluded
+                includeExcluded = includeExcluded,
+                firstAirDate = candidate.firstAirDate
             )
         }
         .sortedWith(
@@ -297,6 +317,51 @@ fun canonicalMovieKey(imdbId: String?, tmdbId: Int): String =
 
 fun canonicalEpisodeKey(seriesTmdbId: Int, seasonNumber: Int, episodeNumber: Int): String =
     "tv_${seriesTmdbId}_S${seasonNumber}E${episodeNumber}"
+
+/**
+ * Canonical uniqueness key for any imported media entry.
+ *
+ * Format: `{mediaType}|{canonicalParentKey}|S{seasonNumber}E{episodeNumber}`
+ *
+ * - movies/series (non-episode): seasonNumber = 0, episodeNumber = 0
+ * - episodes: real season/episode (season == 0 allowed for specials)
+ *
+ * Enforced across session sets, batch planning, Room and Firestore pre-write checks.
+ */
+fun canonicalImportKey(
+    mediaType: String,
+    canonicalParentKey: String,
+    seasonNumber: Int,
+    episodeNumber: Int
+): String = "$mediaType|$canonicalParentKey|S${seasonNumber}E${episodeNumber}"
+
+/**
+ * Stable canonical parent series key. Prefers canonical IMDb id, falls back to
+ * TMDB composite, otherwise title+country+seriesYear fallback.
+ */
+fun canonicalParentKey(
+    mediaType: String,
+    imdbId: String?,
+    tmdbId: Int?,
+    title: String?,
+    country: String?,
+    seriesYear: Int?
+): String {
+    val normType = if (mediaType.equals("tv", ignoreCase = true)) "tv" else "movie"
+    val normImdb = ImdbKeyNormalizer.normalize(imdbId)
+    if (normImdb != null) return "$normType|imdb_$normImdb"
+    if (tmdbId != null && tmdbId > 0) return "$normType|tmdb_$tmdbId"
+    val normTitle = normalizeImportText(title)
+    val normCountry = normalizeCountryIso(country)
+    val yearPart = seriesYear?.let { "|y$it" } ?: ""
+    val countryPart = if (normCountry.isNotEmpty()) "|c$normCountry" else ""
+    return "$normType|t$normTitle$countryPart$yearPart"
+}
+
+fun normalizeCountryIso(country: String?): String =
+    country?.trim()?.uppercase(Locale.US)
+        ?.takeIf { c -> c.length == 2 && c.all(Char::isLetter) }
+        .orEmpty()
 
 fun canonicalKeyForFilm(film: FilmEntity): String =
     if (film.seasonNumber > 0 || film.episodeNumber > 0) {

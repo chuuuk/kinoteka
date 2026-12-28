@@ -257,6 +257,8 @@ private fun ShareReceiverBottomSheet(
     val previewDetailsCache = remember { mutableStateMapOf<String, FilmEntity>() }
 
     var isSaving by remember { mutableStateOf(false) }
+    var isCompleted by remember { mutableStateOf(false) }
+    var savedCount by remember { mutableIntStateOf(0) }
     var savingProgressCurrent by remember { mutableIntStateOf(0) }
     var savingProgressTotal by remember { mutableIntStateOf(0) }
 
@@ -404,9 +406,9 @@ private fun ShareReceiverBottomSheet(
                     Spacer(Modifier.width(12.dp))
                     Text(
                         text = if (payload is IncomingSharePayload.Image) {
-                            "Розпізнаємо скриншот та шукаємо в IMDb..."
+                            "Розпізнаю скриншот і шукаю в IMDb..."
                         } else {
-                            "Аналізуємо текст та шукаємо в IMDb..."
+                            "Розпізнаю текст і шукаю в IMDb..."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -705,101 +707,132 @@ private fun ShareReceiverBottomSheet(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 
-                // Bottom pinned multi-add action row
+                // Bottom pinned multi-add action row split into two vertical rows in a Column
                 val itemsToSave = remember(matches, selectedIds, existingIds) {
                     matches.filter { selectedIds.contains(it.compositeId) && !existingIds.contains(it.compositeId) }
                 }
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = if (isSaving) {
-                            "Додавання $savingProgressCurrent / $savingProgressTotal..."
-                        } else {
-                            "Обрано: ${itemsToSave.size}"
+                        text = when {
+                            isCompleted -> "Додано: $savedCount"
+                            isSaving -> "Додаю $savingProgressCurrent / $savingProgressTotal..."
+                            else -> "Обрано: ${itemsToSave.size}"
                         },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
                     )
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(
-                            enabled = !isSaving,
-                            onClick = onFinished
-                        ) {
-                            Text("Скасувати")
-                        }
-
-                        Button(
-                            enabled = itemsToSave.isNotEmpty() && !isSaving,
-                            onClick = {
-                                scope.launch {
-                                    isSaving = true
-                                    savingProgressTotal = itemsToSave.size
-                                    savingProgressCurrent = 0
-                                    val targetLists = listOfNotNull(selectedCustomList)
-                                    var addedCount = 0
-                                    var lastTitle = ""
-                                    var lastErr: String? = null
-
-                                    itemsToSave.forEachIndexed { idx, item ->
-                                        savingProgressCurrent = idx + 1
-                                        val saveRes = repository.addFilmFromTmdb(
-                                            tmdbId = item.tmdbId,
-                                            mediaType = item.mediaType,
-                                            isWatched = false,
-                                            isRewatch = false,
-                                            isFavorite = favoriteIds.contains(item.compositeId),
-                                            customLists = targetLists
-                                        )
-                                        saveRes.fold(
-                                            onSuccess = { added ->
-                                                addedCount++
-                                                lastTitle = added.titleUk
-                                            },
-                                            onFailure = { err ->
-                                                lastErr = err.message
-                                            }
-                                        )
-                                    }
-
-                                    isSaving = false
-                                    if (addedCount > 0) {
-                                        val toastText = if (addedCount == 1) {
-                                            "Додано в Кінотеку: $lastTitle"
-                                        } else {
-                                            "Додано в Кінотеку: $addedCount"
-                                        }
-                                        Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
-                                        onFinished()
-                                    } else {
-                                        errorMessage = lastErr ?: "Не вдалося зберегти вибрані елементи"
-                                    }
-                                }
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
-                        ) {
-                            if (isSaving) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text("Збереження...")
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(
+                                enabled = !isSaving && !isCompleted,
+                                onClick = onFinished
+                            ) {
                                 Text(
-                                    if (itemsToSave.size > 1) "Додати (${itemsToSave.size})" else "Додати"
+                                    text = "Скасувати",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                            }
+
+                            Button(
+                                enabled = (itemsToSave.isNotEmpty() && !isSaving && !isCompleted) || isCompleted,
+                                onClick = {
+                                    scope.launch {
+                                        isSaving = true
+                                        isCompleted = false
+                                        savingProgressTotal = itemsToSave.size
+                                        savingProgressCurrent = 0
+                                        val targetLists = listOfNotNull(selectedCustomList)
+                                        var addedCount = 0
+                                        var lastTitle = ""
+                                        var lastErr: String? = null
+
+                                        itemsToSave.forEachIndexed { idx, item ->
+                                            savingProgressCurrent = idx + 1
+                                            val saveRes = repository.addFilmFromTmdb(
+                                                tmdbId = item.tmdbId,
+                                                mediaType = item.mediaType,
+                                                isWatched = false,
+                                                isRewatch = false,
+                                                isFavorite = favoriteIds.contains(item.compositeId),
+                                                customLists = targetLists
+                                            )
+                                            saveRes.fold(
+                                                onSuccess = { added ->
+                                                    addedCount++
+                                                    lastTitle = added.titleUk
+                                                },
+                                                onFailure = { err ->
+                                                    lastErr = err.message
+                                                }
+                                            )
+                                        }
+
+                                        isSaving = false
+                                        if (addedCount > 0) {
+                                            isCompleted = true
+                                            savedCount = addedCount
+                                            val toastText = if (addedCount == 1) {
+                                                "Додано в Кінотеку: $lastTitle"
+                                            } else {
+                                                "Додано в Кінотеку: $addedCount"
+                                            }
+                                            Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
+                                            kotlinx.coroutines.delay(600)
+                                            onFinished()
+                                        } else {
+                                            errorMessage = lastErr ?: "Не вдалося зберегти вибрані елементи"
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                            ) {
+                                if (isSaving) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "Зберігаю...",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                } else if (isCompleted) {
+                                    Text(
+                                        text = "Збережено",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (itemsToSave.size > 1) "Додати (${itemsToSave.size})" else "Додати",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -1191,7 +1224,12 @@ private fun ShareSearchItemPreviewDialog(
                                     color = MaterialTheme.colorScheme.onPrimary
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Text("Додавання...")
+                                Text(
+                                    text = "Зберігаю...",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             } else {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
@@ -1199,7 +1237,12 @@ private fun ShareSearchItemPreviewDialog(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("Додати")
+                                Text(
+                                    text = "Додати",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
