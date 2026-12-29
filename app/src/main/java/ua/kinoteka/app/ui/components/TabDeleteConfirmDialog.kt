@@ -53,9 +53,9 @@ fun TabDeleteConfirmDialog(
         title = {
             Text(
                 text = if (tab.isBuiltIn) {
-                    "Видалити системну вкладку «${tab.title}»?"
+                    "Видалити системну підбірку «${tab.title}»?"
                 } else {
-                    "Видалити вкладку «${tab.title}»?"
+                    "Видалити підбірку «${tab.title}»?"
                 }
             )
         },
@@ -63,9 +63,9 @@ fun TabDeleteConfirmDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = if (tab.isBuiltIn) {
-                        "Це важлива стандартна вкладка, але її можна буде повернути скиданням налаштувань."
+                        "Це важлива стандартна підбірка, але її можна буде повернути скиданням налаштувань."
                     } else {
-                        "Буде видалено лише вкладку списку. Усі фільми та серіали залишаться у вашій бібліотеці."
+                        "Буде видалено лише підбірку списку. Усі фільми та серіали залишаться у вашій бібліотеці."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

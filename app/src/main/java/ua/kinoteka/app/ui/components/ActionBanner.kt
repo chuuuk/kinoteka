@@ -30,11 +30,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.SentimentNeutral
+import androidx.compose.material.icons.filled.ThumbDown
+import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.outlined.SentimentNeutral
+import androidx.compose.material.icons.outlined.ThumbDownOffAlt
+import androidx.compose.material.icons.outlined.ThumbUpOffAlt
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -216,6 +224,7 @@ fun KinotekaActionBannerHost(
     onOpenListsForAdded: (addedFilm: FilmEntity) -> Unit = {},
     onToggleFavoriteForAdded: (addedFilm: FilmEntity) -> Unit = {},
     onUndoDeleted: (deletedFilms: List<FilmEntity>) -> Unit = {},
+    onSetTasteRating: (filmId: String, rating: Int?) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     // Keep last non-null banner content during exit animation so it slides out smoothly
@@ -306,6 +315,10 @@ fun KinotekaActionBannerHost(
             ) {
                 when (active) {
                     is ActionBannerModel.Watched -> {
+                        val haptics = LocalHapticFeedback.current
+                        var currentTasteRating by remember(active.id) { mutableStateOf(active.updatedFilm.tasteRating) }
+                        val initialTasteRating = remember(active.id) { active.updatedFilm.tasteRating }
+
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -337,12 +350,106 @@ fun KinotekaActionBannerHost(
                                     )
                                 }
                             }
+
+                            val category = active.updatedFilm.mediaCategory
+                            val labelTerm = category.labelUkSingular.takeIf { it.isNotBlank() } ?: "елемент"
+                            val dynamicLabel = "Оцінити ${labelTerm.lowercase()}:"
+
+                            val capsuleShape = RoundedCornerShape(12.dp)
+                            Surface(
+                                shape = capsuleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                tonalElevation = 0.dp,
+                                shadowElevation = 0.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = dynamicLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        val isLiked = currentTasteRating == 1
+                                        IconButton(
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                val next = if (isLiked) null else 1
+                                                currentTasteRating = next
+                                                onSetTasteRating(active.updatedFilm.id, next)
+                                                dismissTimerVersion++
+                                            },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUpOffAlt,
+                                                contentDescription = "Сподобалось",
+                                                tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+
+                                        val isNeutral = currentTasteRating == 0
+                                        IconButton(
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                val next = if (isNeutral) null else 0
+                                                currentTasteRating = next
+                                                onSetTasteRating(active.updatedFilm.id, next)
+                                                dismissTimerVersion++
+                                            },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isNeutral) Icons.Filled.SentimentNeutral else Icons.Outlined.SentimentNeutral,
+                                                contentDescription = "Нейтрально",
+                                                tint = if (isNeutral) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+
+                                        val isDisliked = currentTasteRating == -1
+                                        IconButton(
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                val next = if (isDisliked) null else -1
+                                                currentTasteRating = next
+                                                onSetTasteRating(active.updatedFilm.id, next)
+                                                dismissTimerVersion++
+                                            },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isDisliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDownOffAlt,
+                                                contentDescription = "Не сподобалось",
+                                                tint = if (isDisliked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 OutlinedButton(
                                     onClick = {
+                                        if (currentTasteRating != initialTasteRating) {
+                                            onSetTasteRating(active.updatedFilm.id, initialTasteRating)
+                                        }
                                         onDismiss()
                                         onUndoWatched(active.previousFilm)
                                     },

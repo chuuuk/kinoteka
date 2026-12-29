@@ -1,7 +1,7 @@
 {
-    "versionCode": 80,
-    "versionName": "1.5.7",
-    "apkUrl": "https://github.com/chuuuk/kinoteka/releases/download/v1.5.7/kinoteka-1.5.7.apk",
-    "sha256": "83B606A0E0E883546441D2960CC2E9F9175449A316F2C646680266428DC8183A",
-    "changelog": "v1.5.7 (code 80): масовий імпорт (виправлення сезон 0 / серії / BOM, ієрархія Series->Season->Episode, каскадний пошук TMDB та уникнення ремейків), UI-групування стека серіалів для спецвипусків сезону 0, реакції спільних списків та оновлений ШІ-промпт."
+    "versionCode": 81,
+    "versionName": "1.5.8",
+    "apkUrl": "https://github.com/chuuuk/kinoteka/releases/download/v1.5.8/kinoteka-1.5.8.apk",
+    "sha256": "BCCB29415F1ACEFBF9767F993BFCCA5E1868306411C9B5E8D56FC23969FFAF79",
+    "changelog": "v1.5.8 (code 81): капсула оцінки у плашці перегляду з відкатом, сповіщення цифрового релізу (серіал/епізод), термінологія підбірок, перейменовані кнопки джерел («Firebase проєкт» / «Повний конфіг»), фікс обрізання у топбарі вибору та відступів футера."
 }

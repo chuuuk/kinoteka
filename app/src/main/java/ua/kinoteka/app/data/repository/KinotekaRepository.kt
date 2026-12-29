@@ -1175,7 +1175,7 @@ class KinotekaRepository(
         }
 
     /**
-     * Admin-only technical config import (Settings -> «Джерела» -> «Імпорт конфігу»):
+     * Admin-only technical config import (Settings -> «Джерела» -> «Повний конфіг»):
      * Connects Firebase and, if signed in as Admin, optionally imports TMDB/OMDb service keys
      * without clobbering existing AI routing config.
      */

@@ -567,18 +567,18 @@ fun ReorderableTabRow(
                                             )
                                         }
 
-                                        // Group 2 — «Вкладка» (uniform monochrome grey onSurfaceVariant icons)
-                                        TabContextMenuSectionHeader(title = "Вкладка")
-                                        TabContextMenuRow(
-                                            label = "Налаштувати",
-                                            subtitle = "Назва, значок, склад",
-                                            icon = Icons.Rounded.Tune,
-                                            tint = neutralIconTint,
-                                            onClick = {
-                                                menuOpenTabId = null
-                                                onConfigureTab(tab)
-                                            }
-                                        )
+                                         // Group 2 — «Підбірка» (uniform monochrome grey onSurfaceVariant icons)
+                                         TabContextMenuSectionHeader(title = "Підбірка")
+                                         TabContextMenuRow(
+                                             label = "Налаштувати",
+                                             subtitle = "Назва, вміст",
+                                             icon = Icons.Rounded.Tune,
+                                             tint = neutralIconTint,
+                                             onClick = {
+                                                 menuOpenTabId = null
+                                                 onConfigureTab(tab)
+                                             }
+                                         )
                                         if (tab.isMain) {
                                             TabContextMenuRow(
                                                 label = "Головна",
@@ -618,16 +618,16 @@ fun ReorderableTabRow(
                                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
                                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                             )
-                                            TabContextMenuRow(
-                                                label = "Видалити вкладку",
-                                                icon = Icons.Rounded.DeleteOutline,
-                                                tint = MaterialTheme.colorScheme.error,
-                                                textColor = MaterialTheme.colorScheme.error,
-                                                onClick = {
-                                                    menuOpenTabId = null
-                                                    onDeleteTab(tab)
-                                                }
-                                            )
+                                             TabContextMenuRow(
+                                                 label = "Видалити підбірку",
+                                                 icon = Icons.Rounded.DeleteOutline,
+                                                 tint = MaterialTheme.colorScheme.error,
+                                                 textColor = MaterialTheme.colorScheme.error,
+                                                 onClick = {
+                                                     menuOpenTabId = null
+                                                     onDeleteTab(tab)
+                                                 }
+                                             )
                                         }
                                     }
                                 }

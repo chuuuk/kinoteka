@@ -675,7 +675,7 @@ fun SettingsScreen(
                 .fillMaxWidth()
                 .widthIn(max = 720.dp)
                 .verticalScroll(settingsScrollState)
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 84.dp + bottomInset),
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // 1. Single-tap «Акаунт» card (visible only when signed in; no expand chevron)
@@ -910,8 +910,9 @@ fun SettingsScreen(
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(
-                                text = "Свій Firebase",
-                                maxLines = 1,
+                                text = "Firebase",
+                                maxLines = 2,
+                                softWrap = true,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -922,8 +923,9 @@ fun SettingsScreen(
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(
-                                text = "Імпорт конфігу",
-                                maxLines = 1,
+                                text = "Повний конфіг",
+                                maxLines = 2,
+                                softWrap = true,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -1835,7 +1837,8 @@ fun SettingsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 24.dp),
+                    .navigationBarsPadding()
+                    .padding(top = 2.dp, bottom = 4.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {

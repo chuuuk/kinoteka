@@ -89,6 +89,7 @@ import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Refresh
@@ -843,141 +844,165 @@ fun MainLibraryScreen(
                                         )
                                     }
                                 },
-                                title = {
-                                    AnimatedContent(
-                                        targetState = selectedCount,
-                                        transitionSpec = {
-                                            fadeIn(tween(160)) togetherWith fadeOut(tween(120))
-                                        },
-                                        label = "editSelectedCount"
-                                    ) { cnt ->
-                                        Text(
-                                            text = "Вибрано: $cnt",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1
-                                        )
-                                    }
-                                },
-                                windowInsets = WindowInsets(0, 0, 0, 0),
-                                colors = TopAppBarDefaults.topAppBarColors(
-                                    containerColor = Color.Transparent,
-                                    scrolledContainerColor = Color.Transparent
-                                ),
-                                actions = {
-                                    if (selectedCount == 0) {
-                                        if (activeTab != null) {
-                                            TextButton(
-                                                onClick = { renameTargetTab = activeTab },
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Edit,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Spacer(Modifier.width(4.dp))
-                                                Text(
-                                                    text = "Перейменувати",
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    maxLines = 1,
-                                                    softWrap = false
-                                                )
-                                            }
-                                        }
-                                        TextButton(
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                selectedFilmIds = if (allSelected) emptySet() else currentTabFilmIds
-                                            },
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-                                        ) {
-                                            Text(
-                                                text = "Вибрати всі",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                    } else {
-                                        if (activeTab != null) {
-                                            IconButton(onClick = { renameTargetTab = activeTab }) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Edit,
-                                                    contentDescription = "Перейменувати",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                        IconButton(
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                val targetWatched = !allSelectedWatched
-                                                viewModel.setFilmsWatchedBatch(selectedFilms, targetWatched)
-                                                activeBanner = ActionBannerModel.Info(
-                                                    if (targetWatched) "Позначено переглянутими: ${selectedFilms.size}"
-                                                    else "Позначено непереглянутими: ${selectedFilms.size}"
-                                                )
-                                                exitEditMode()
-                                            }
-                                        ) {
-                                            Icon(
-                                                imageVector = if (allSelectedWatched) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                                contentDescription = if (allSelectedWatched) "Позначити непереглянутими" else "Позначити переглянутими",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        if (customLists.isNotEmpty()) {
-                                            IconButton(onClick = { showBatchMoveDialog = true }) {
-                                                Icon(
-                                                    imageVector = Icons.AutoMirrored.Rounded.DriveFileMove,
-                                                    contentDescription = "Додати у список",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                        IconButton(
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                selectedFilmIds = if (allSelected) emptySet() else currentTabFilmIds
-                                            }
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.SelectAll,
-                                                contentDescription = if (allSelected) "Зняти виділення" else "Вибрати всі",
-                                                tint = if (allSelected) MaterialTheme.colorScheme.primary
-                                                else MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = {
-                                                if (selectedFilms.isNotEmpty()) {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    val savedIndex = if (!usesGridLayout) {
-                                                        activeListState.firstVisibleItemIndex
-                                                    } else {
-                                                        activeGridState.firstVisibleItemIndex
-                                                    }
-                                                    val savedOffset = if (!usesGridLayout) {
-                                                        activeListState.firstVisibleItemScrollOffset
-                                                    } else {
-                                                        activeGridState.firstVisibleItemScrollOffset
-                                                    }
-                                                    lastDeletedScrollAnchor = savedIndex to savedOffset
-                                                    viewModel.deleteFilms(selectedFilms)
-                                                    exitEditMode()
-                                                    activeBanner = ActionBannerModel.Deleted(selectedFilms)
-                                                }
-                                            }
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.DeleteOutline,
-                                                contentDescription = "Видалити",
-                                                tint = MaterialTheme.colorScheme.error
-                                            )
-                                        }
-                                    }
-                                }
+                                 title = {
+                                     AnimatedContent(
+                                         targetState = selectedCount,
+                                         transitionSpec = {
+                                             fadeIn(tween(160)) togetherWith fadeOut(tween(120))
+                                         },
+                                         label = "editSelectedCount"
+                                     ) { cnt ->
+                                         Text(
+                                             text = "Вибрано: $cnt",
+                                             style = MaterialTheme.typography.titleMedium,
+                                             fontWeight = FontWeight.SemiBold,
+                                             maxLines = 1,
+                                             softWrap = false,
+                                             overflow = TextOverflow.Ellipsis
+                                         )
+                                     }
+                                 },
+                                 windowInsets = WindowInsets(0, 0, 0, 0),
+                                 colors = TopAppBarDefaults.topAppBarColors(
+                                     containerColor = Color.Transparent,
+                                     scrolledContainerColor = Color.Transparent
+                                 ),
+                                  actions = {
+                                      var showEditOverflowMenu by remember { mutableStateOf(false) }
+                                      Row(
+                                          horizontalArrangement = Arrangement.spacedBy((-4).dp),
+                                          verticalAlignment = Alignment.CenterVertically
+                                      ) {
+                                          if (selectedCount == 0) {
+                                              if (activeTab != null) {
+                                                  IconButton(onClick = { renameTargetTab = activeTab }) {
+                                                      Icon(
+                                                          imageVector = Icons.Rounded.Edit,
+                                                          contentDescription = "Перейменувати",
+                                                          tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                      )
+                                                  }
+                                              }
+                                              IconButton(
+                                                  onClick = {
+                                                      haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                      selectedFilmIds = if (allSelected) emptySet() else currentTabFilmIds
+                                                  }
+                                              ) {
+                                                  Icon(
+                                                      imageVector = Icons.Rounded.SelectAll,
+                                                      contentDescription = if (allSelected) "Зняти виділення" else "Вибрати всі",
+                                                      tint = if (allSelected) MaterialTheme.colorScheme.primary
+                                                      else MaterialTheme.colorScheme.onSurfaceVariant
+                                                  )
+                                              }
+                                          } else {
+                                              IconButton(
+                                                  onClick = {
+                                                      haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                      val targetWatched = !allSelectedWatched
+                                                      viewModel.setFilmsWatchedBatch(selectedFilms, targetWatched)
+                                                      activeBanner = ActionBannerModel.Info(
+                                                          if (targetWatched) "Позначено переглянутими: ${selectedFilms.size}"
+                                                          else "Позначено непереглянутими: ${selectedFilms.size}"
+                                                      )
+                                                      exitEditMode()
+                                                  }
+                                              ) {
+                                                  Icon(
+                                                      imageVector = if (allSelectedWatched) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                      contentDescription = if (allSelectedWatched) "Позначити непереглянутими" else "Позначити переглянутими",
+                                                      tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                  )
+                                              }
+                                              IconButton(
+                                                  onClick = {
+                                                      if (selectedFilms.isNotEmpty()) {
+                                                          haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                          val savedIndex = if (!usesGridLayout) {
+                                                              activeListState.firstVisibleItemIndex
+                                                          } else {
+                                                              activeGridState.firstVisibleItemIndex
+                                                          }
+                                                          val savedOffset = if (!usesGridLayout) {
+                                                              activeListState.firstVisibleItemScrollOffset
+                                                          } else {
+                                                              activeGridState.firstVisibleItemScrollOffset
+                                                          }
+                                                          lastDeletedScrollAnchor = savedIndex to savedOffset
+                                                          viewModel.deleteFilms(selectedFilms)
+                                                          exitEditMode()
+                                                          activeBanner = ActionBannerModel.Deleted(selectedFilms)
+                                                      }
+                                                  }
+                                              ) {
+                                                  Icon(
+                                                      imageVector = Icons.Rounded.DeleteOutline,
+                                                      contentDescription = "Видалити",
+                                                      tint = MaterialTheme.colorScheme.error
+                                                  )
+                                              }
+                                              Box {
+                                                  IconButton(onClick = { showEditOverflowMenu = true }) {
+                                                      Icon(
+                                                          imageVector = Icons.Rounded.MoreVert,
+                                                          contentDescription = "Більше дій",
+                                                          tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                      )
+                                                  }
+                                                  DropdownMenu(
+                                                      expanded = showEditOverflowMenu,
+                                                      onDismissRequest = { showEditOverflowMenu = false }
+                                                  ) {
+                                                      if (activeTab != null) {
+                                                          DropdownMenuItem(
+                                                              text = { Text("Перейменувати") },
+                                                              leadingIcon = {
+                                                                  Icon(
+                                                                      imageVector = Icons.Rounded.Edit,
+                                                                      contentDescription = null
+                                                                  )
+                                                              },
+                                                              onClick = {
+                                                                  showEditOverflowMenu = false
+                                                                  renameTargetTab = activeTab
+                                                              }
+                                                          )
+                                                      }
+                                                      if (customLists.isNotEmpty()) {
+                                                          DropdownMenuItem(
+                                                              text = { Text("Додати у список") },
+                                                              leadingIcon = {
+                                                                  Icon(
+                                                                      imageVector = Icons.AutoMirrored.Rounded.DriveFileMove,
+                                                                      contentDescription = null
+                                                                  )
+                                                              },
+                                                              onClick = {
+                                                                  showEditOverflowMenu = false
+                                                                  showBatchMoveDialog = true
+                                                              }
+                                                          )
+                                                      }
+                                                      DropdownMenuItem(
+                                                          text = { Text(if (allSelected) "Зняти виділення" else "Вибрати всі") },
+                                                          leadingIcon = {
+                                                              Icon(
+                                                                  imageVector = Icons.Rounded.SelectAll,
+                                                                  contentDescription = null
+                                                              )
+                                                          },
+                                                          onClick = {
+                                                              showEditOverflowMenu = false
+                                                              haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                              selectedFilmIds = if (allSelected) emptySet() else currentTabFilmIds
+                                                          }
+                                                      )
+                                                  }
+                                              }
+                                          }
+                                      }
+                                  }
                             )
                         } else {
                             TopAppBar(
@@ -2587,6 +2612,7 @@ fun MainLibraryScreen(
         onUndoAdded = { added -> viewModel.deleteFilm(added) },
         onOpenListsForAdded = { added -> listsSheetFilmId = added.id },
         onToggleFavoriteForAdded = { added -> viewModel.toggleFavorite(added.id) },
+        onSetTasteRating = { filmId, rating -> viewModel.setFilmTasteRating(filmId, rating) },
         onUndoDeleted = { deletedFilms ->
             val anchor = lastDeletedScrollAnchor
             viewModel.restoreFilms(deletedFilms)
@@ -4206,7 +4232,7 @@ private fun TabSettingsDialog(
                     modifier = Modifier.size(20.dp)
                 )
                 Text(
-                    text = "Налаштувати вкладку",
+                    text = "Налаштувати підбірку",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -4223,7 +4249,7 @@ private fun TabSettingsDialog(
                         }
                     },
                     enabled = !isSaving,
-                    label = { Text("Назва вкладки") },
+                    label = { Text("Назва підбірки") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -4265,7 +4291,7 @@ private fun TabSettingsDialog(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Редагувати склад",
+                                text = "Редагувати наповнення",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface

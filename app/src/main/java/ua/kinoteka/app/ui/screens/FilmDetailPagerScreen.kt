@@ -625,6 +625,7 @@ fun FilmDetailPagerScreen(
         onUndoAdded = { added -> viewModel.deleteFilm(added) },
         onOpenListsForAdded = { added -> listsSheetFilmId = added.id },
         onToggleFavoriteForAdded = { added -> viewModel.toggleFavorite(added.id) },
+        onSetTasteRating = { filmId, rating -> viewModel.setFilmTasteRating(filmId, rating) },
         modifier = Modifier.align(Alignment.BottomCenter)
     )
     }

@@ -420,11 +420,22 @@ object NotificationHelper {
                 "Прем'єра в кіно",
                 "Фільм «$filmTitle» вийшов у прокат"
             )
-            TestNotificationType.DIGITAL_RELEASE -> Triple(
-                CHANNEL_ID_RELEASE_DIGITAL,
-                "Цифровий реліз",
-                "Фільм «$filmTitle» вже доступний у цифровому релізі"
-            )
+            TestNotificationType.DIGITAL_RELEASE -> {
+                val mediaTerm = if (sampleFilm != null) {
+                    if (sampleFilm.mediaType.equals("tv", ignoreCase = true)) {
+                        if (sampleFilm.seasonNumber > 0 || sampleFilm.episodeNumber > 0) "Епізод" else "Серіал"
+                    } else {
+                        "Фільм"
+                    }
+                } else {
+                    "Фільм"
+                }
+                Triple(
+                    CHANNEL_ID_RELEASE_DIGITAL,
+                    "Цифровий реліз",
+                    "$mediaTerm «$filmTitle» вже доступний у цифровому релізі"
+                )
+            }
             TestNotificationType.EPISODE_FAVORITE -> Triple(
                 CHANNEL_ID_RELEASE_EPISODE,
                 "Нова серія • Бажане",

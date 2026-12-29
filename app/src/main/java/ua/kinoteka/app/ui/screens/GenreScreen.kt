@@ -312,6 +312,7 @@ fun GenreScreen(
             }
         },
         onUndoDeleted = { deletedFilms -> viewModel.restoreFilms(deletedFilms) },
+        onSetTasteRating = { filmId, rating -> viewModel.setFilmTasteRating(filmId, rating) },
         modifier = Modifier.align(Alignment.BottomCenter)
     )
     }
