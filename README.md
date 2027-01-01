@@ -4,7 +4,7 @@
 
 **Android-застосунок для особистого та спільного обліку фільмів, серіалів і мультфільмів із хмарною синхронізацією, пошуком українських онлайн-кінотеатрів, ШІ-імпортом та вбудованими OTA-оновленнями**
 
-[![Версія](https://img.shields.io/badge/%D0%92%D0%B5%D1%80%D1%81%D1%96%D1%8F-v1.5.8-1B64D8?style=for-the-badge)](https://github.com/chuuuk/kinoteka/releases/latest)
+[![Версія](https://img.shields.io/badge/%D0%92%D0%B5%D1%80%D1%81%D1%96%D1%8F-v1.5.9-1B64D8?style=for-the-badge)](https://github.com/chuuuk/kinoteka/releases/latest)
 [![GitHub Release](https://img.shields.io/github/v/release/chuuuk/kinoteka?style=for-the-badge&label=GitHub%20Releases&color=1E1B3A)](https://github.com/chuuuk/kinoteka/releases/latest)
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026%2B)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](#-встановлення-apk)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](#-технологічний-стек-та-архітектура)
@@ -59,12 +59,12 @@
 
 ---
 
-## 🚀 v1.5.8 (versionCode 81) — Release summary
+## 🚀 v1.5.9 (versionCode 82) — Release summary
 
-- **Капсула оцінки у плашці перегляду:** спільна капсула оцінки смаків з динамічною міткою, 3 іконками без внутрішніх рамок, станом активного тинту та відкатом рейтингу при натисканні «Скасувати».
-- **Сповіщення та термінологія:** оновлені тексти сповіщень цифрового релізу («Серіал» / «Епізод») та уніфікована термінологія підбірок («Підбірка», «Назва, вміст», «Редагувати наповнення», без значків).
-- **Джерела та UI-фікси:** перейменовано кнопки джерел на «Firebase» і «Повний конфіг», виправлено обрізання тексту «Вибрано: N» у топбарі масового вибору та відступ футера в налаштуваннях.
-- **Release:** реліз `v1.5.8` (versionCode 81); APK підписаний (`CN=Kinoteka`) та розповсюджується через GitHub Releases і OTA-маніфест Firebase Hosting `version.json`.
+- **Повторне використання ID спільної бібліотеки:** канонічне збереження без дублікатів у модалці «Додати в Кінотеку», бейдж «Спільне», акцентна підсвітка наявних списків.
+- **Згортальний блок «Про фільм / серіал»:** інформаційний блок з налаштуваннями, сортуванням, лінивим завантаженням TMDB (`append_to_response`), нагородами OMDb та українською локалізацією вікових рейтингів.
+- **UI та інтеграції:** кнопка LiveTv для сумісного Android TV у шторці «Де подивитись», оновлена фільмографія / студії з липкою шапкою та атрибуція TMDB / JustWatch / OMDb.
+- **Release:** реліз `v1.5.9` (versionCode 82); APK підписаний (`CN=Kinoteka`) та розповсюджується через GitHub Releases і OTA-маніфест Firebase Hosting `version.json`.
 
 ---
 

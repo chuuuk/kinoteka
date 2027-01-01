@@ -710,10 +710,10 @@ fun FilmShelfCard(
 }
 
 /**
- * Strict explicit shared-list detector:
- * returns true ONLY when the film belongs to an explicit `shared_lists` entry
- * that includes at least one distinct external member (never treats `film.addedBy` alone
- * as proof that a personal film is shared).
+ * Strict explicit shared-list & cross-account canonical-ID detector:
+ * returns true when the film belongs to an explicit `shared_lists` entry
+ * that includes at least one distinct external member, OR when a mutually visible
+ * account / shared library references the same canonical `id`.
  */
 fun isFilmShared(
     film: FilmEntity,
@@ -721,9 +721,17 @@ fun isFilmShared(
     currentUid: String = "",
     currentDisplayName: String = "",
     currentEmail: String = "",
-    inSharedTab: Boolean = false
+    inSharedTab: Boolean = false,
+    sharedFilmIds: Set<String> = emptySet(),
+    peerFilmIds: Set<String> = emptySet()
 ): Boolean {
     if (inSharedTab || !film.isPersonal) return true
+    if (ua.kinoteka.app.util.SharedLibraryReuseHelper.isCanonicalSharedAcrossAccounts(
+            film = film,
+            sharedFilmIds = sharedFilmIds,
+            peerFilmIds = peerFilmIds
+        )
+    ) return true
     if (sharedListNames.isNotEmpty() && film.customLists.any { listName ->
             sharedListNames.any { it.trim().equals(listName.trim(), ignoreCase = true) }
         }

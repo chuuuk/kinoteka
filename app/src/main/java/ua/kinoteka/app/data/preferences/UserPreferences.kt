@@ -32,6 +32,7 @@ data class UserPreferences(
     val pairedTvDeviceId: String = "",
     val showRegularSeasons: Boolean = true,
     val showThemedEpisodes: Boolean = false,
+    val showTitleInfo: Boolean = true,
     val showSimilarFilms: Boolean = true,
     val seriesBlockOrder: List<SeriesAccordionBlock> = SeriesAccordionBlock.defaultOrder,
     val watchedSpecialEpisodes: Set<String> = emptySet(),
@@ -59,6 +60,7 @@ data class UserPreferences(
             isTvSyncEnabled ||
             pairedTvDeviceId.isNotBlank() ||
             !showRegularSeasons ||
+            !showTitleInfo ||
             !showSimilarFilms ||
             seriesBlockOrder != SeriesAccordionBlock.defaultOrder ||
             mainTabId != BuiltInTabs.WATCHLIST_ID ||

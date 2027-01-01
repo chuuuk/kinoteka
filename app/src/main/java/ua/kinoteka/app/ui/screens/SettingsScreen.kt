@@ -1487,6 +1487,31 @@ fun SettingsScreen(
                     modifier = Modifier.padding(vertical = 2.dp)
                 )
 
+                // «Про фільм / серіал» toggle (collapsible title info card with cast, creators, details)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Про фільм / серіал",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Творці, актори, тривалість, віковий рейтинг і платформа на картках",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = savedPrefs.showTitleInfo,
+                        onCheckedChange = { viewModel.setShowTitleInfo(it) }
+                    )
+                }
+
                 // «Схожі» toggle (lazy TMDB + AI recommendations spoiler on movie & TV cards)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1528,7 +1553,7 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Порядок блоків на картці серіалу",
+                                text = "Порядок блоків",
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -2463,6 +2488,12 @@ private fun AppDescriptionBottomSheet(
             Text(
                 text = "Шукайте стрічки в IMDb прямо з головного екрана, діліться скриншотами чи посиланнями для швидкого розпізнавання, а також користуйтеся ШІ-помічником для рекомендацій, наповнення та автосортування списків.",
                 style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Text(
+                text = "This product uses the TMDB API but is not endorsed or certified by TMDB. Дані про наявність на платформах надаються JustWatch через TMDB; додаткові рейтинги та нагороди — OMDb.",
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 

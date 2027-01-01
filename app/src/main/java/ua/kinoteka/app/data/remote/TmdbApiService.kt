@@ -20,6 +20,10 @@ import ua.kinoteka.app.data.model.TmdbDetailedItem
 import ua.kinoteka.app.data.model.TmdbDiscoverQuery
 import ua.kinoteka.app.data.model.TmdbEpisodeInfo
 import ua.kinoteka.app.data.model.TmdbSearchResult
+import ua.kinoteka.app.data.model.TitleInfoCompany
+import ua.kinoteka.app.data.model.TitleInfoConstants
+import ua.kinoteka.app.data.model.TitleInfoDetails
+import ua.kinoteka.app.data.model.TitleInfoPerson
 import ua.kinoteka.app.util.AppLogger
 import ua.kinoteka.app.util.Formatters
 import ua.kinoteka.app.util.ImdbKeyNormalizer
@@ -1816,5 +1820,386 @@ class TmdbApiService(private val client: OkHttpClient) {
             }
         }
         return null
+    }
+
+    private suspend fun executeGetWithBackoff(
+        path: String,
+        params: Map<String, String>,
+        apiKey: String
+    ): JSONObject {
+        var lastError: Throwable? = null
+        val delaysMs = listOf(800L, 1800L)
+        for (attempt in 0..delaysMs.size) {
+            try {
+                return executeGet(path, params, apiKey)
+            } catch (e: TmdbHttpException) {
+                lastError = e
+                if (e.statusCode == 429 && attempt < delaysMs.size) {
+                    kotlinx.coroutines.delay(delaysMs[attempt])
+                    continue
+                }
+                throw e
+            }
+        }
+        throw lastError ?: IllegalStateException("Помилка TMDB")
+    }
+
+    /**
+     * Fetches collapsible "Про фільм / серіал" details using a single `append_to_response` request.
+     */
+    suspend fun fetchTitleInfoDetails(
+        tmdbId: Int,
+        mediaType: String,
+        apiKey: String
+    ): TitleInfoDetails = withContext(Dispatchers.IO) {
+        val isTv = mediaType.equals("tv", ignoreCase = true)
+        val path = if (isTv) "/tv/$tmdbId" else "/movie/$tmdbId"
+        val append = if (isTv) {
+            "aggregate_credits,content_ratings,external_ids,watch/providers"
+        } else {
+            "credits,release_dates,external_ids,watch/providers"
+        }
+        val obj = executeGetWithBackoff(
+            path = path,
+            params = mapOf(
+                "language" to "uk-UA",
+                "append_to_response" to append
+            ),
+            apiKey = apiKey
+        )
+
+        val genreIds = mutableListOf<Int>()
+        obj.optJSONArray("genres")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val gid = arr.optJSONObject(i)?.optInt("id", 0) ?: 0
+                if (gid > 0) genreIds += gid
+            }
+        }
+        val originalLanguage = obj.optString("original_language", "").trim()
+        val status = obj.optString("status").trim().takeIf { it.isNotEmpty() }
+        val firstAirDate = obj.optString("first_air_date").trim().takeIf { it.isNotEmpty() }
+        val releaseDate = obj.optString("release_date").trim().takeIf { it.isNotEmpty() }
+        val runtimeMinutes = if (!isTv) obj.optInt("runtime", 0).takeIf { it > 0 } else null
+
+        val episodeRunTimeMinutes = if (isTv) {
+            val runArr = obj.optJSONArray("episode_run_time")
+            var mins = if (runArr != null && runArr.length() > 0) runArr.optInt(0, 0) else 0
+            if (mins <= 0) {
+                mins = obj.optJSONObject("last_episode_to_air")?.optInt("runtime", 0) ?: 0
+            }
+            if (mins <= 0) {
+                mins = obj.optJSONObject("next_episode_to_air")?.optInt("runtime", 0) ?: 0
+            }
+            mins.takeIf { it > 0 }
+        } else null
+
+        val airedSeasonsCount = if (isTv) {
+            val seasonsArr = obj.optJSONArray("seasons")
+            val todayIso = java.time.LocalDate.now().toString()
+            if (seasonsArr != null) {
+                var count = 0
+                for (i in 0 until seasonsArr.length()) {
+                    val s = seasonsArr.optJSONObject(i) ?: continue
+                    val num = s.optInt("season_number", 0)
+                    val epCount = s.optInt("episode_count", 0)
+                    val air = s.optString("air_date").trim()
+                    if (num > 0 && epCount > 0 && (air.isEmpty() || air <= todayIso)) {
+                        count++
+                    }
+                }
+                count.takeIf { it > 0 } ?: obj.optInt("number_of_seasons", 0).takeIf { it > 0 }
+            } else {
+                obj.optInt("number_of_seasons", 0).takeIf { it > 0 }
+            }
+        } else null
+
+        val creators = mutableListOf<TitleInfoPerson>()
+        if (isTv) {
+            obj.optJSONArray("created_by")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val p = arr.optJSONObject(i) ?: continue
+                    val id = p.optInt("id", 0)
+                    val name = p.optString("name").trim()
+                    if (id > 0 && name.isNotEmpty() && creators.none { it.id == id }) {
+                        creators += TitleInfoPerson(
+                            id = id,
+                            name = name,
+                            profilePath = p.optString("profile_path").takeIf { it.isNotBlank() && it != "null" },
+                            order = i
+                        )
+                    }
+                }
+            }
+        }
+
+        val directors = mutableListOf<TitleInfoPerson>()
+        val creditsObj = if (isTv) obj.optJSONObject("aggregate_credits") else obj.optJSONObject("credits")
+        creditsObj?.optJSONArray("crew")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val p = arr.optJSONObject(i) ?: continue
+                val id = p.optInt("id", 0)
+                val name = p.optString("name").trim()
+                if (id <= 0 || name.isEmpty()) continue
+                val isDirector = if (isTv) {
+                    val jobs = p.optJSONArray("jobs")
+                    var found = false
+                    if (jobs != null) {
+                        for (j in 0 until jobs.length()) {
+                            val job = jobs.optJSONObject(j)?.optString("job").orEmpty()
+                            if (job.equals("Director", ignoreCase = true) || job.equals("Series Director", ignoreCase = true)) {
+                                found = true
+                                break
+                            }
+                        }
+                    }
+                    found
+                } else {
+                    p.optString("job").equals("Director", ignoreCase = true)
+                }
+                if (isDirector && directors.none { it.id == id }) {
+                    directors += TitleInfoPerson(
+                        id = id,
+                        name = name,
+                        profilePath = p.optString("profile_path").takeIf { it.isNotBlank() && it != "null" },
+                        order = directors.size
+                    )
+                }
+            }
+        }
+
+        val cast = mutableListOf<TitleInfoPerson>()
+        creditsObj?.optJSONArray("cast")?.let { arr ->
+            for (i in 0 until minOf(arr.length(), 25)) {
+                val p = arr.optJSONObject(i) ?: continue
+                val id = p.optInt("id", 0)
+                val name = p.optString("name").trim()
+                if (id <= 0 || name.isEmpty()) continue
+                val role = if (isTv) {
+                    p.optJSONArray("roles")?.optJSONObject(0)?.optString("character").orEmpty()
+                } else {
+                    p.optString("character").orEmpty()
+                }
+                val epCount = if (isTv) p.optInt("total_episode_count", 0) else 0
+                if (cast.none { it.id == id }) {
+                    cast += TitleInfoPerson(
+                        id = id,
+                        name = name,
+                        role = role,
+                        profilePath = p.optString("profile_path").takeIf { it.isNotBlank() && it != "null" },
+                        order = p.optInt("order", i),
+                        episodeCount = epCount
+                    )
+                }
+            }
+        }
+
+        val networks = mutableListOf<TitleInfoCompany>()
+        if (isTv) {
+            obj.optJSONArray("networks")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val c = arr.optJSONObject(i) ?: continue
+                    val id = c.optInt("id", 0)
+                    val name = c.optString("name").trim()
+                    if (id > 0 && name.isNotEmpty() && networks.none { it.id == id }) {
+                        networks += TitleInfoCompany(
+                            id = id,
+                            name = name,
+                            logoPath = c.optString("logo_path").takeIf { it.isNotBlank() && it != "null" },
+                            isNetwork = true
+                        )
+                    }
+                }
+            }
+        }
+
+        val studios = mutableListOf<TitleInfoCompany>()
+        obj.optJSONArray("production_companies")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val c = arr.optJSONObject(i) ?: continue
+                val id = c.optInt("id", 0)
+                val name = c.optString("name").trim()
+                if (id > 0 && name.isNotEmpty() && studios.none { it.id == id }) {
+                    studios += TitleInfoCompany(
+                        id = id,
+                        name = name,
+                        logoPath = c.optString("logo_path").takeIf { it.isNotBlank() && it != "null" },
+                        isNetwork = false
+                    )
+                }
+            }
+        }
+
+        val ageRating = if (isTv) {
+            TitleInfoDetails.resolveTvAgeRating(obj.optJSONObject("content_ratings")?.optJSONArray("results"))
+        } else {
+            TitleInfoDetails.resolveMovieAgeRating(obj.optJSONObject("release_dates")?.optJSONArray("results"))
+        }
+
+        val imdbId = obj.optJSONObject("external_ids")?.optString("imdb_id")
+            ?.takeIf { it.isNotBlank() && it != "null" }
+            ?: obj.optString("imdb_id").takeIf { it.isNotBlank() && it != "null" }
+
+        val watchProvidersFlatrate = mutableListOf<String>()
+        val wpResults = obj.optJSONObject("watch/providers")?.optJSONObject("results")
+        val wpRegion = wpResults?.optJSONObject("UA") ?: wpResults?.optJSONObject("US")
+        wpRegion?.optJSONArray("flatrate")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val pName = arr.optJSONObject(i)?.optString("provider_name")?.trim().orEmpty()
+                if (pName.isNotEmpty() && !watchProvidersFlatrate.contains(pName)) {
+                    watchProvidersFlatrate += pName
+                }
+            }
+        }
+
+        val isEnded = if (isTv) {
+            val st = status?.lowercase().orEmpty()
+            st == "ended" || st == "canceled" || st == "cancelled"
+        } else {
+            true
+        }
+        val ttlMs = if (isEnded && watchProvidersFlatrate.isEmpty()) {
+            TitleInfoConstants.TTL_ENDED_OR_MOVIE_MS
+        } else {
+            TitleInfoConstants.TTL_ONGOING_MS
+        }
+
+        TitleInfoDetails(
+            tmdbId = tmdbId,
+            mediaType = if (isTv) "tv" else "movie",
+            originalLanguage = originalLanguage,
+            genreIds = genreIds,
+            status = status,
+            firstAirDate = firstAirDate,
+            releaseDate = releaseDate,
+            runtimeMinutes = runtimeMinutes,
+            episodeRunTimeMinutes = episodeRunTimeMinutes,
+            airedSeasonsCount = airedSeasonsCount,
+            directors = directors,
+            creators = creators,
+            cast = cast,
+            networks = networks,
+            studios = studios,
+            ageRating = ageRating,
+            imdbId = imdbId,
+            watchProvidersFlatrate = watchProvidersFlatrate,
+            fetchedAtMs = System.currentTimeMillis(),
+            ttlMs = ttlMs,
+            isEnded = isEnded
+        )
+    }
+
+    /**
+     * Fetches a person's filmography via `/person/{id}/combined_credits`, deduplicating,
+     * filtering out self/talk-show appearances, and prioritizing major roles over one-off episodes.
+     */
+    suspend fun fetchPersonCredits(
+        personId: Int,
+        apiKey: String
+    ): List<TmdbSearchResult> = withContext(Dispatchers.IO) {
+        val obj = executeGetWithBackoff(
+            path = "/person/$personId/combined_credits",
+            params = mapOf("language" to "uk-UA"),
+            apiKey = apiKey
+        )
+        data class RankedCredit(val item: TmdbSearchResult, val score: Double)
+        val byId = linkedMapOf<String, RankedCredit>()
+        val talkShowGenres = setOf(10767, 10763, 10764) // Talk, News, Reality
+        val selfRegex = Regex("""\b(self|himself|herself|themselves|host|narrator|guest)\b""", RegexOption.IGNORE_CASE)
+
+        fun consider(entry: JSONObject, isCast: Boolean) {
+            val id = entry.optInt("id", 0)
+            if (id <= 0) return
+            val mType = entry.optString("media_type").lowercase()
+            if (mType != "movie" && mType != "tv") return
+            val character = entry.optString("character").trim()
+            val gIds = mutableListOf<Int>()
+            entry.optJSONArray("genre_ids")?.let { g ->
+                for (k in 0 until g.length()) gIds += g.optInt(k)
+            }
+            if (isCast && (selfRegex.containsMatchIn(character) || (gIds.any { it in talkShowGenres } && entry.optInt("episode_count", 1) <= 2))) {
+                return
+            }
+            val title = extractTitle(entry, mType)
+            if (title.isBlank()) return
+            val origTitle = extractOriginalTitle(entry, mType)
+            val epCount = if (mType == "tv") entry.optInt("episode_count", 0) else 0
+            val order = entry.optInt("order", 99)
+            val popularity = entry.optDouble("popularity", 0.0)
+            val voteCount = entry.optInt("vote_count", 0)
+            val isMajorCrew = !isCast && entry.optString("job").let {
+                it.equals("Director", ignoreCase = true) ||
+                    it.equals("Creator", ignoreCase = true) ||
+                    it.equals("Screenplay", ignoreCase = true) ||
+                    it.equals("Writer", ignoreCase = true)
+            }
+            val score = (if (isMajorCrew) 500.0 else 0.0) +
+                (if (isCast && order < 5) 200.0 else if (isCast && order < 12) 80.0 else 0.0) +
+                minOf(epCount, 30) * 6.0 +
+                ln((voteCount + 1).toDouble()) * 25.0 +
+                popularity * 0.5
+
+            val dateStr = if (mType == "tv") entry.optString("first_air_date") else entry.optString("release_date")
+            val parsedItem = TmdbSearchResult(
+                tmdbId = id,
+                mediaType = mType,
+                title = title,
+                originalTitle = origTitle,
+                overview = entry.optString("overview").trim(),
+                posterPath = entry.optString("poster_path").takeIf { it.isNotBlank() && it != "null" },
+                year = dateStr.take(4).toIntOrNull(),
+                firstAirDate = dateStr.takeIf { it.isNotBlank() },
+                voteAverage = entry.optDouble("vote_average", 0.0).takeIf { it > 0.0 },
+                genreIds = gIds,
+                popularity = popularity,
+                voteCount = voteCount,
+                originalLanguage = entry.optString("original_language", "")
+            )
+            val key = parsedItem.compositeId
+            val existing = byId[key]
+            if (existing == null || score > existing.score) {
+                byId[key] = RankedCredit(parsedItem, score)
+            }
+        }
+
+        obj.optJSONArray("cast")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { consider(it, isCast = true) }
+        }
+        obj.optJSONArray("crew")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { consider(it, isCast = false) }
+        }
+
+        byId.values.sortedByDescending { it.score }.map { it.item }.take(40)
+    }
+
+    suspend fun discoverByNetwork(
+        networkId: Int,
+        apiKey: String
+    ): List<TmdbSearchResult> = withContext(Dispatchers.IO) {
+        val obj = executeGetWithBackoff(
+            path = "/discover/tv",
+            params = mapOf(
+                "language" to "uk-UA",
+                "with_networks" to networkId.toString(),
+                "sort_by" to "popularity.desc"
+            ),
+            apiKey = apiKey
+        )
+        parseSearchResults(obj.optJSONArray("results"), forcedMediaType = "tv")
+    }
+
+    suspend fun discoverByStudio(
+        companyId: Int,
+        apiKey: String
+    ): List<TmdbSearchResult> = withContext(Dispatchers.IO) {
+        val obj = executeGetWithBackoff(
+            path = "/discover/movie",
+            params = mapOf(
+                "language" to "uk-UA",
+                "with_companies" to companyId.toString(),
+                "sort_by" to "popularity.desc"
+            ),
+            apiKey = apiKey
+        )
+        parseSearchResults(obj.optJSONArray("results"), forcedMediaType = "movie")
     }
 }

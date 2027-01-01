@@ -43,4 +43,30 @@ class OmdbApiService(private val client: OkHttpClient) {
             null
         }
     }
+
+    data class OmdbEnrichment(
+        val imdbRating: Double? = null,
+        val awards: String? = null
+    )
+
+    suspend fun fetchEnrichment(imdbId: String?, apiKey: String): OmdbEnrichment? = withContext(Dispatchers.IO) {
+        if (imdbId.isNullOrBlank() || apiKey.isBlank()) return@withContext null
+        try {
+            val url = "https://www.omdbapi.com/".toHttpUrl().newBuilder()
+                .addQueryParameter("i", imdbId)
+                .addQueryParameter("apikey", apiKey.trim())
+                .build()
+            val request = Request.Builder().url(url).build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@withContext null
+                val json = JSONObject(response.body?.string().orEmpty())
+                if (json.optString("Response") != "True") return@withContext null
+                val rating = json.optString("imdbRating", "").toDoubleOrNull()?.takeIf { it > 0.0 }
+                val awards = json.optString("Awards", "").trim().takeIf { it.isNotBlank() && !it.equals("N/A", ignoreCase = true) }
+                OmdbEnrichment(imdbRating = rating, awards = awards)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
 }

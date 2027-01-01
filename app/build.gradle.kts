@@ -46,8 +46,8 @@ android {
         applicationId = "ua.kinoteka.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 81
-        versionName = "1.5.8"
+        versionCode = 82
+        versionName = "1.5.9"
 
         buildConfigField("String", "DEFAULT_TMDB_API_KEY", "\"${localProp("TMDB_API_KEY")}\"")
         buildConfigField("String", "DEFAULT_OMDB_API_KEY", "\"${localProp("OMDB_API_KEY")}\"")

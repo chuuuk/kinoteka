@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -241,10 +242,21 @@ private fun ShareReceiverBottomSheet(
 
     val customLists by repository.customLists.collectAsState(initial = emptyList())
     val allFilms by repository.allFilms.collectAsState(initial = emptyList())
+    val sharedListFilmIds by repository.sharedListFilmIds.collectAsState(initial = emptySet())
+    val peerFilmsSnapshot by repository.peerFilmsSnapshot.collectAsState(initial = emptyMap())
+    val peerFilmIds = remember(peerFilmsSnapshot) {
+        buildSet {
+            peerFilmsSnapshot.values.forEach { records ->
+                records.forEach { rec ->
+                    if (rec.filmId.isNotBlank()) add(rec.filmId)
+                    if (rec.tmdbId > 0) add(rec.tmdbId.toString())
+                }
+            }
+        }
+    }
     val existingById = remember(allFilms) {
         allFilms.filter { it.isPersonal }.associateBy { it.id }
     }
-    val existingIds = remember(existingById) { existingById.keys }
 
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -252,7 +264,25 @@ private fun ShareReceiverBottomSheet(
     var matches by remember { mutableStateOf<List<TmdbSearchResult>>(emptyList()) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var favoriteIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var selectedCustomList by remember { mutableStateOf<String?>(null) }
+    var selectedTargetTab by remember { mutableStateOf(ua.kinoteka.app.util.ShareTargetTab.WATCHLIST) }
+    val selectedCustomList = remember(selectedTargetTab) {
+        selectedTargetTab.takeIf {
+            it != ua.kinoteka.app.util.ShareTargetTab.WATCHLIST &&
+                it != ua.kinoteka.app.util.ShareTargetTab.WATCHED
+        }
+    }
+    val resolutionsById = remember(matches, selectedTargetTab, existingById, sharedListFilmIds, peerFilmIds) {
+        matches.associate { item ->
+            item.compositeId to ua.kinoteka.app.util.SharedLibraryReuseHelper.evaluateShareItem(
+                mediaType = item.mediaType,
+                tmdbId = item.tmdbId,
+                targetTab = selectedTargetTab,
+                personalFilmsById = existingById,
+                sharedFilmIds = sharedListFilmIds,
+                peerFilmIds = peerFilmIds
+            )
+        }
+    }
     var previewItem by remember { mutableStateOf<TmdbSearchResult?>(null) }
     val previewDetailsCache = remember { mutableStateMapOf<String, FilmEntity>() }
 
@@ -331,8 +361,17 @@ private fun ShareReceiverBottomSheet(
                         if (list.isEmpty()) {
                             errorMessage = "Не знайдено збігів у IMDb для «${ext.title}». Спробуйте інший скріншот або знайдіть назву вручну."
                         } else {
-                            // Pre-select the top non-existing match for 1-tap add
-                            val bestNew = list.firstOrNull { !existingIds.contains(it.compositeId) }
+                            // Pre-select the top selectable match for 1-tap add (including shared items not yet in target)
+                            val bestNew = list.firstOrNull { item ->
+                                ua.kinoteka.app.util.SharedLibraryReuseHelper.evaluateShareItem(
+                                    mediaType = item.mediaType,
+                                    tmdbId = item.tmdbId,
+                                    targetTab = selectedTargetTab,
+                                    personalFilmsById = existingById,
+                                    sharedFilmIds = sharedListFilmIds,
+                                    peerFilmIds = peerFilmIds
+                                ).canSelect
+                            }
                             selectedIds = if (bestNew != null) setOf(bestNew.compositeId) else emptySet()
                         }
                     },
@@ -356,12 +395,30 @@ private fun ShareReceiverBottomSheet(
                                 "Не знайдено збігів у IMDb для розпізнаних назв"
                             }
                         } else if (extList.size == 1) {
-                            val bestNew = list.firstOrNull { !existingIds.contains(it.compositeId) }
+                            val bestNew = list.firstOrNull { item ->
+                                ua.kinoteka.app.util.SharedLibraryReuseHelper.evaluateShareItem(
+                                    mediaType = item.mediaType,
+                                    tmdbId = item.tmdbId,
+                                    targetTab = selectedTargetTab,
+                                    personalFilmsById = existingById,
+                                    sharedFilmIds = sharedListFilmIds,
+                                    peerFilmIds = peerFilmIds
+                                ).canSelect
+                            }
                             selectedIds = if (bestNew != null) setOf(bestNew.compositeId) else emptySet()
                         } else {
-                            // Multi-movie list/post: pre-select all newly discovered movies
+                            // Multi-movie list/post: pre-select all selectable movies
                             selectedIds = list
-                                .filter { !existingIds.contains(it.compositeId) }
+                                .filter { item ->
+                                    ua.kinoteka.app.util.SharedLibraryReuseHelper.evaluateShareItem(
+                                        mediaType = item.mediaType,
+                                        tmdbId = item.tmdbId,
+                                        targetTab = selectedTargetTab,
+                                        personalFilmsById = existingById,
+                                        sharedFilmIds = sharedListFilmIds,
+                                        peerFilmIds = peerFilmIds
+                                    ).canSelect
+                                }
                                 .map { it.compositeId }
                                 .toSet()
                         }
@@ -466,7 +523,16 @@ private fun ShareReceiverBottomSheet(
                                                     errorMessage = "Не знайдено збігів без року для «$manualSearchQuery». Спробуйте знайти вручну."
                                                 } else {
                                                     matches = list
-                                                    val bestNew = list.firstOrNull { !existingIds.contains(it.compositeId) }
+                                                    val bestNew = list.firstOrNull { item ->
+                                                        ua.kinoteka.app.util.SharedLibraryReuseHelper.evaluateShareItem(
+                                                            mediaType = item.mediaType,
+                                                            tmdbId = item.tmdbId,
+                                                            targetTab = selectedTargetTab,
+                                                            personalFilmsById = existingById,
+                                                            sharedFilmIds = sharedListFilmIds,
+                                                            peerFilmIds = peerFilmIds
+                                                        ).canSelect
+                                                    }
                                                     selectedIds = if (bestNew != null) setOf(bestNew.compositeId) else emptySet()
                                                 }
                                             },
@@ -546,26 +612,50 @@ private fun ShareReceiverBottomSheet(
                     )
                 }
 
-                // Target folder selector: Подивитись or a custom/shared list
-                if (customLists.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        TargetListChip(
-                            label = "Подивитись",
-                            selected = selectedCustomList == null,
-                            onClick = { if (!isSaving) selectedCustomList = null }
-                        )
-                        customLists.forEach { list ->
-                            TargetListChip(
-                                label = list.name,
-                                selected = selectedCustomList == list.name,
-                                onClick = { if (!isSaving) selectedCustomList = list.name }
+                // Highlight tabs/lists where the active/selected (or matched) item is already present
+                val existingTabsHighlight = remember(matches, selectedIds, existingById) {
+                    val focusItems = matches.filter { selectedIds.contains(it.compositeId) }
+                        .ifEmpty { if (matches.size == 1) matches else emptyList() }
+                    buildSet {
+                        focusItems.forEach { item ->
+                            addAll(
+                                ua.kinoteka.app.util.SharedLibraryReuseHelper.existingTargetTabsForFilm(
+                                    existingById[item.compositeId]
+                                )
                             )
                         }
+                    }
+                }
+                val existingTabsHighlightLower = remember(existingTabsHighlight) {
+                    existingTabsHighlight.map { it.lowercase() }.toSet()
+                }
+
+                // Target folder selector: Подивитись, Переглянуті, or a custom/shared list
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TargetListChip(
+                        label = "Подивитись",
+                        selected = selectedTargetTab == ua.kinoteka.app.util.ShareTargetTab.WATCHLIST,
+                        alreadyInList = ua.kinoteka.app.util.ShareTargetTab.WATCHLIST.lowercase() in existingTabsHighlightLower,
+                        onClick = { if (!isSaving) selectedTargetTab = ua.kinoteka.app.util.ShareTargetTab.WATCHLIST }
+                    )
+                    TargetListChip(
+                        label = "Переглянуті",
+                        selected = selectedTargetTab == ua.kinoteka.app.util.ShareTargetTab.WATCHED,
+                        alreadyInList = ua.kinoteka.app.util.ShareTargetTab.WATCHED.lowercase() in existingTabsHighlightLower,
+                        onClick = { if (!isSaving) selectedTargetTab = ua.kinoteka.app.util.ShareTargetTab.WATCHED }
+                    )
+                    customLists.forEach { list ->
+                        TargetListChip(
+                            label = list.name,
+                            selected = selectedTargetTab == list.name,
+                            alreadyInList = list.name.trim().lowercase() in existingTabsHighlightLower,
+                            onClick = { if (!isSaving) selectedTargetTab = list.name }
+                        )
                     }
                 }
 
@@ -578,7 +668,10 @@ private fun ShareReceiverBottomSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     matches.forEach { item ->
-                        val alreadySaved = existingIds.contains(item.compositeId)
+                        val resolution = resolutionsById[item.compositeId]
+                        val isLocked = resolution?.canSelect == false
+                        val isSharedItem = resolution?.isShared == true
+                        val statusHint = resolution?.statusText
                         val isChecked = selectedIds.contains(item.compositeId)
                         val cardShape = RoundedCornerShape(12.dp)
 
@@ -590,14 +683,14 @@ private fun ShareReceiverBottomSheet(
                                     previewItem = item
                                 },
                             shape = cardShape,
-                            color = if (isChecked && !alreadySaved) {
+                            color = if (isChecked && !isLocked) {
                                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainer
                             },
                             border = BorderStroke(
                                 1.dp,
-                                if (isChecked && !alreadySaved) {
+                                if (isChecked && !isLocked) {
                                     MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
                                 } else {
                                     MaterialTheme.colorScheme.outlineVariant
@@ -610,7 +703,7 @@ private fun ShareReceiverBottomSheet(
                                     .padding(horizontal = 8.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (alreadySaved) {
+                                if (isLocked) {
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
                                         contentDescription = "Вже в бібліотеці",
@@ -668,12 +761,34 @@ private fun ShareReceiverBottomSheet(
                                             ImdbRatingInline(ratingText = r, labelSuffix = "")
                                         }
                                     }
-                                    if (alreadySaved) {
-                                        Text(
-                                            text = "Вже у бібліотеці",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
+                                    if (isSharedItem || !statusHint.isNullOrBlank()) {
+                                        Spacer(Modifier.height(3.dp))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            if (isSharedItem) {
+                                                ua.kinoteka.app.ui.components.SharedBadge()
+                                            }
+                                            if (!statusHint.isNullOrBlank()) {
+                                                val displayHint = if (isSharedItem) {
+                                                    statusHint.removePrefix("Спільне · ").trim()
+                                                } else {
+                                                    statusHint
+                                                }
+                                                if (displayHint.isNotBlank()) {
+                                                    Text(
+                                                        text = displayHint,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (isLocked) {
+                                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                        } else {
+                                                            MaterialTheme.colorScheme.primary
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                                 val existingFilm = existingById[item.compositeId]
@@ -708,8 +823,11 @@ private fun ShareReceiverBottomSheet(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 
                 // Bottom pinned multi-add action row split into two vertical rows in a Column
-                val itemsToSave = remember(matches, selectedIds, existingIds) {
-                    matches.filter { selectedIds.contains(it.compositeId) && !existingIds.contains(it.compositeId) }
+                val itemsToSave = remember(matches, selectedIds, resolutionsById) {
+                    matches.filter {
+                        selectedIds.contains(it.compositeId) &&
+                            resolutionsById[it.compositeId]?.canSelect == true
+                    }
                 }
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -753,6 +871,8 @@ private fun ShareReceiverBottomSheet(
                                         isCompleted = false
                                         savingProgressTotal = itemsToSave.size
                                         savingProgressCurrent = 0
+                                        val isWatchedTarget = selectedTargetTab == ua.kinoteka.app.util.ShareTargetTab.WATCHED
+                                        val isWatchlistTarget = selectedTargetTab == ua.kinoteka.app.util.ShareTargetTab.WATCHLIST
                                         val targetLists = listOfNotNull(selectedCustomList)
                                         var addedCount = 0
                                         var lastTitle = ""
@@ -763,10 +883,11 @@ private fun ShareReceiverBottomSheet(
                                             val saveRes = repository.addFilmFromTmdb(
                                                 tmdbId = item.tmdbId,
                                                 mediaType = item.mediaType,
-                                                isWatched = false,
+                                                isWatched = isWatchedTarget,
                                                 isRewatch = false,
                                                 isFavorite = favoriteIds.contains(item.compositeId),
-                                                customLists = targetLists
+                                                customLists = targetLists,
+                                                inWatchlist = isWatchlistTarget
                                             )
                                             saveRes.fold(
                                                 onSuccess = { added ->
@@ -842,7 +963,8 @@ private fun ShareReceiverBottomSheet(
     }
 
     previewItem?.let { activePreview ->
-        val alreadySaved = existingIds.contains(activePreview.compositeId)
+        val previewResolution = resolutionsById[activePreview.compositeId]
+        val alreadyLocked = previewResolution?.canSelect == false
         val existingFilm = existingById[activePreview.compositeId]
         val cachedDetails = existingFilm ?: previewDetailsCache[activePreview.compositeId]
         val isPreviewFavorite = existingFilm?.isFavorite ?: favoriteIds.contains(activePreview.compositeId)
@@ -850,7 +972,7 @@ private fun ShareReceiverBottomSheet(
         ShareSearchItemPreviewDialog(
             item = activePreview,
             cachedDetails = cachedDetails,
-            alreadySaved = alreadySaved,
+            alreadySaved = alreadyLocked,
             isFavorite = isPreviewFavorite,
             customListNames = customLists.map { it.name },
             initialSelectedList = selectedCustomList,
@@ -875,15 +997,19 @@ private fun ShareReceiverBottomSheet(
                 }
             },
             onAddToList = { chosenList ->
-                selectedCustomList = chosenList
+                val isWatchedTarget = selectedTargetTab == ua.kinoteka.app.util.ShareTargetTab.WATCHED
+                if (chosenList != null) {
+                    selectedTargetTab = chosenList
+                }
                 val targetLists = listOfNotNull(chosenList)
                 val saveRes = repository.addFilmFromTmdb(
                     tmdbId = activePreview.tmdbId,
                     mediaType = activePreview.mediaType,
-                    isWatched = false,
+                    isWatched = isWatchedTarget,
                     isRewatch = false,
                     isFavorite = favoriteIds.contains(activePreview.compositeId),
-                    customLists = targetLists
+                    customLists = targetLists,
+                    inWatchlist = !isWatchedTarget && targetLists.isEmpty()
                 )
                 saveRes.fold(
                     onSuccess = { added ->
@@ -1256,28 +1382,52 @@ private fun ShareSearchItemPreviewDialog(
 private fun TargetListChip(
     label: String,
     selected: Boolean,
+    alreadyInList: Boolean = false,
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(8.dp)
+    val bgColor = when {
+        selected -> MaterialTheme.colorScheme.primaryContainer
+        alreadyInList -> MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val borderColor = when {
+        selected -> MaterialTheme.colorScheme.primary
+        alreadyInList -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+    val borderWidth = if (selected) 1.5.dp else 1.dp
+    val contentColor = when {
+        selected -> MaterialTheme.colorScheme.onPrimaryContainer
+        alreadyInList -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurface
+    }
     Surface(
         shape = shape,
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(
-            1.dp,
-            if (selected) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.outlineVariant
-        ),
+        color = bgColor,
+        border = BorderStroke(borderWidth, borderColor),
         modifier = Modifier
             .clip(shape)
             .clickable(onClick = onClick)
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-            else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (alreadyInList) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "Вже в цьому списку",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = contentColor
+            )
+        }
     }
 }

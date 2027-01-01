@@ -2691,6 +2691,12 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
         }
     }
 
+    fun setShowTitleInfo(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.preferencesRepository.setShowTitleInfo(enabled)
+        }
+    }
+
     fun setShowSimilarFilms(enabled: Boolean) {
         viewModelScope.launch {
             repository.preferencesRepository.setShowSimilarFilms(enabled)
@@ -2801,6 +2807,24 @@ class MainViewModel(private val repository: KinotekaRepository) : ViewModel() {
             onComplete(res)
         }
     }
+
+    suspend fun getTitleInfoDetails(
+        tmdbId: Int,
+        mediaType: String,
+        forceRefresh: Boolean = false
+    ): Result<ua.kinoteka.app.data.model.TitleInfoDetails> =
+        repository.getTitleInfoDetails(tmdbId, mediaType, forceRefresh)
+
+    suspend fun browseTitles(
+        request: ua.kinoteka.app.data.model.TitleBrowseRequest
+    ): Result<List<TmdbSearchResult>> =
+        repository.browseTitles(request)
+
+    suspend fun addFilmFromTmdb(
+        tmdbId: Int,
+        mediaType: String
+    ): Result<Unit> =
+        repository.addFilmFromTmdb(tmdbId = tmdbId, mediaType = mediaType).map { }
 
     class Factory(private val repository: KinotekaRepository) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")

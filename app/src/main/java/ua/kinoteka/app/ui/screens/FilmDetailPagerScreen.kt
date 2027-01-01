@@ -574,6 +574,7 @@ fun FilmDetailPagerScreen(
                 showWhereToWatchButton = prefs.showWhereToWatchButton || isTvPaired,
                 showRegularSeasons = prefs.showRegularSeasons,
                 showThemedEpisodes = prefs.showThemedEpisodes,
+                showTitleInfo = prefs.showTitleInfo,
                 showSimilarFilms = prefs.showSimilarFilms,
                 seriesBlockOrder = prefs.seriesBlockOrder,
                 watchedSpecialEpisodes = prefs.watchedSpecialEpisodes,
@@ -736,6 +737,7 @@ private fun FilmDetailPage(
     showWhereToWatchButton: Boolean,
     showRegularSeasons: Boolean,
     showThemedEpisodes: Boolean,
+    showTitleInfo: Boolean,
     showSimilarFilms: Boolean,
     seriesBlockOrder: List<SeriesAccordionBlock>,
     watchedSpecialEpisodes: Set<String>,
@@ -795,6 +797,13 @@ private fun FilmDetailPage(
     var similarItems by remember(film.id) { mutableStateOf<List<SimilarFilmItem>>(emptyList()) }
     var similarLoaded by remember(film.id) { mutableStateOf(false) }
     var isLoadingSimilar by remember(film.id) { mutableStateOf(false) }
+
+    // Collapsible "Про фільм / серіал" info block (collapsed by default; lazy load on first expand)
+    var titleInfoExpanded by remember(film.id) { mutableStateOf(false) }
+    var titleInfoDetails by remember(film.id) { mutableStateOf<ua.kinoteka.app.data.model.TitleInfoDetails?>(null) }
+    var isLoadingTitleInfo by remember(film.id) { mutableStateOf(false) }
+    var titleInfoError by remember(film.id) { mutableStateOf<String?>(null) }
+    var activeBrowseRequest by remember(film.id) { mutableStateOf<ua.kinoteka.app.data.model.TitleBrowseRequest?>(null) }
 
     val density = LocalDensity.current
 
@@ -1696,6 +1705,65 @@ private fun FilmDetailPage(
         }
     }
 
+    val titleInfoCardBlock: @Composable () -> Unit = {
+        if (showTitleInfo) {
+            Spacer(Modifier.height(12.dp))
+            ua.kinoteka.app.ui.components.TitleInfoAccordion(
+            mediaType = film.mediaType,
+            genreIds = film.genreIds,
+            originalLanguage = titleInfoDetails?.originalLanguage,
+            details = titleInfoDetails,
+            isLoading = isLoadingTitleInfo,
+            errorMessage = titleInfoError,
+            expanded = titleInfoExpanded,
+            onToggleExpand = {
+                val next = !titleInfoExpanded
+                titleInfoExpanded = next
+                if (next && titleInfoDetails == null && !isLoadingTitleInfo) {
+                    scope.launch {
+                        isLoadingTitleInfo = true
+                        titleInfoError = null
+                        val res = viewModel.getTitleInfoDetails(
+                            tmdbId = film.tmdbId,
+                            mediaType = film.mediaType
+                        )
+                        isLoadingTitleInfo = false
+                        res.fold(
+                            onSuccess = { loaded -> titleInfoDetails = loaded },
+                            onFailure = { err ->
+                                titleInfoError = err.message ?: "Не вдалося завантажити деталі"
+                            }
+                        )
+                    }
+                }
+            },
+            onRetry = {
+                if (!isLoadingTitleInfo) {
+                    scope.launch {
+                        isLoadingTitleInfo = true
+                        titleInfoError = null
+                        val res = viewModel.getTitleInfoDetails(
+                            tmdbId = film.tmdbId,
+                            mediaType = film.mediaType,
+                            forceRefresh = true
+                        )
+                        isLoadingTitleInfo = false
+                        res.fold(
+                            onSuccess = { loaded -> titleInfoDetails = loaded },
+                            onFailure = { err ->
+                                titleInfoError = err.message ?: "Не вдалося завантажити деталі"
+                            }
+                        )
+                    }
+                }
+            },
+                onBrowseRequest = { req ->
+                    activeBrowseRequest = req
+                }
+            )
+        }
+    }
+
     val watchOrderCardBlock: @Composable () -> Unit = {
         // 4.5. Franchise Watch Order Spoiler: «Порядок перегляду» (collapsed by default; hidden for standalone titles)
         val collectionParts = collectionDetails?.parts.orEmpty()
@@ -2161,6 +2229,7 @@ private fun FilmDetailPage(
     val reorderableAccordionsBlock: @Composable () -> Unit = {
         seriesBlockOrder.distinct().forEach { block ->
             when (block) {
+                SeriesAccordionBlock.TITLE_INFO -> titleInfoCardBlock()
                 SeriesAccordionBlock.SEASONS -> seasonsAccordionBlock()
                 SeriesAccordionBlock.SIMILAR -> similarAccordionBlock()
                 SeriesAccordionBlock.SPECIAL_EPISODES -> { /* Themed episodes render inside `seasonsAccordionBlock` when enabled; no separate accordion. */ }
@@ -2405,6 +2474,49 @@ private fun FilmDetailPage(
             filmId = film.id,
             onEvaluateTaste = onEvaluateTaste,
             onDismiss = { showTasteDialog = false }
+        )
+    }
+
+    activeBrowseRequest?.let { browseReq ->
+        val browseAllFilms by viewModel.allFilms.collectAsState()
+        val browseSharedIds by viewModel.sharedListFilmIds.collectAsState()
+        val browsePeerIndex by viewModel.peerLibraryIndex.collectAsState()
+        val browsePersonalById = remember(browseAllFilms) {
+            browseAllFilms.filter { it.isPersonal }.associateBy { it.id }
+        }
+        val browsePeerIds = remember(browsePeerIndex) {
+            buildSet {
+                browsePeerIndex.byTmdbId.keys.forEach { add(it.toString()) }
+            }
+        }
+        ua.kinoteka.app.ui.components.TitleBrowseBottomSheet(
+            request = browseReq,
+            personalFilmsById = browsePersonalById,
+            sharedFilmIds = browseSharedIds,
+            peerFilmIds = browsePeerIds,
+            onLoad = { req -> viewModel.browseTitles(req) },
+            onQuickAdd = { item ->
+                viewModel.addFilmFromTmdb(item.tmdbId, item.mediaType)
+            },
+            onToggleFavorite = { targetFilm ->
+                viewModel.toggleFavorite(targetFilm)
+            },
+            onOpenTitle = { tmdbId, mediaType ->
+                onOpenCollectionPart(
+                    TmdbSearchResult(
+                        tmdbId = tmdbId,
+                        mediaType = mediaType,
+                        title = "",
+                        originalTitle = "",
+                        overview = "",
+                        posterPath = null,
+                        year = null,
+                        voteAverage = null,
+                        genreIds = emptyList()
+                    )
+                )
+            },
+            onDismiss = { activeBrowseRequest = null }
         )
     }
 

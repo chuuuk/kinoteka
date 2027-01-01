@@ -1,7 +1,7 @@
 {
-    "versionCode": 81,
-    "versionName": "1.5.8",
-    "apkUrl": "https://github.com/chuuuk/kinoteka/releases/download/v1.5.8/kinoteka-1.5.8.apk",
-    "sha256": "BCCB29415F1ACEFBF9767F993BFCCA5E1868306411C9B5E8D56FC23969FFAF79",
-    "changelog": "v1.5.8 (code 81): капсула оцінки у плашці перегляду з відкатом, сповіщення цифрового релізу (серіал/епізод), термінологія підбірок, перейменовані кнопки джерел («Firebase проєкт» / «Повний конфіг»), фікс обрізання у топбарі вибору та відступів футера."
+    "versionCode": 82,
+    "versionName": "1.5.9",
+    "apkUrl": "https://github.com/chuuuk/kinoteka/releases/download/v1.5.9/kinoteka-1.5.9.apk",
+    "sha256": "925893BA4468DDFA96A6B913F1F34A68A7BF3BBCB44CCA7D72EE5B876C18251F",
+    "changelog": "v1.5.9 (code 82): канонічне повторне використання ID спільної бібліотеки без дублікатів, згортальний блок інфо про фільм/серіал з налаштуваннями й лінивим завантаженням TMDB/OMDb, кнопка LiveTv для сумісного ТБ."
 }

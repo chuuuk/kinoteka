@@ -56,6 +56,7 @@ class PreferencesRepository(private val context: Context) {
         val PAIRED_TV_DEVICE_ID = stringPreferencesKey("paired_tv_device_id")
         val SHOW_REGULAR_SEASONS = booleanPreferencesKey("show_regular_seasons")
         val SHOW_THEMED_EPISODES = booleanPreferencesKey("show_themed_episodes")
+        val SHOW_TITLE_INFO = booleanPreferencesKey("show_title_info")
         val SHOW_SIMILAR_FILMS = booleanPreferencesKey("show_similar_films")
         val SERIES_BLOCK_ORDER = stringPreferencesKey("series_block_order_json")
         val WATCHED_SPECIAL_EPISODES = stringSetPreferencesKey("watched_special_episodes")
@@ -166,6 +167,7 @@ class PreferencesRepository(private val context: Context) {
             pairedTvDeviceId = prefs[Keys.PAIRED_TV_DEVICE_ID] ?: "",
             showRegularSeasons = prefs[Keys.SHOW_REGULAR_SEASONS] ?: true,
             showThemedEpisodes = prefs[Keys.SHOW_THEMED_EPISODES] ?: false,
+            showTitleInfo = prefs[Keys.SHOW_TITLE_INFO] ?: true,
             showSimilarFilms = prefs[Keys.SHOW_SIMILAR_FILMS] ?: true,
             seriesBlockOrder = seriesBlockOrder,
             watchedSpecialEpisodes = prefs[Keys.WATCHED_SPECIAL_EPISODES] ?: emptySet(),
@@ -245,6 +247,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setShowThemedEpisodes(enabled: Boolean) {
         context.dataStore.edit { it[Keys.SHOW_THEMED_EPISODES] = enabled }
+    }
+
+    suspend fun setShowTitleInfo(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_TITLE_INFO] = enabled }
     }
 
     suspend fun setShowSimilarFilms(enabled: Boolean) {

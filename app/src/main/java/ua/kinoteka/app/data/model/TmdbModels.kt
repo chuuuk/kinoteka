@@ -516,12 +516,14 @@ object ThemedEpisodeSerializer {
  * Reorderable accordion blocks shown on TV series detail cards.
  */
 enum class SeriesAccordionBlock(val key: String, val labelUk: String) {
+    TITLE_INFO("title_info", "Про фільм / серіал"),
     SEASONS("seasons", "Сезони та серії"),
     SPECIAL_EPISODES("special_episodes", "Святкові й тематичні"),
     SIMILAR("similar", "Схожі");
 
     companion object {
         val defaultOrder: List<SeriesAccordionBlock> = listOf(
+            TITLE_INFO,
             SEASONS,
             SIMILAR
         )
@@ -535,7 +537,9 @@ enum class SeriesAccordionBlock(val key: String, val labelUk: String) {
         fun normalizeOrder(rawKeys: List<String>): List<SeriesAccordionBlock> {
             val resolved = rawKeys.mapNotNull(::fromKey).distinct().toMutableList()
             defaultOrder.forEach { block ->
-                if (!resolved.contains(block)) resolved.add(block)
+                if (!resolved.contains(block)) {
+                    if (block == TITLE_INFO) resolved.add(0, block) else resolved.add(block)
+                }
             }
             return resolved
         }

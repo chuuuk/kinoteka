@@ -151,6 +151,10 @@ class KinotekaRepository(
     private val specialEpisodesInFlight = ConcurrentHashMap<Int, kotlinx.coroutines.Deferred<List<SpecialEpisodeItem>>>()
     private val enrichedSpecialsCache = ConcurrentHashMap<String, List<SpecialEpisodeItem>>()
     private val similarFilmsCache = ConcurrentHashMap<String, List<SimilarFilmItem>>()
+    private val titleInfoCache = ConcurrentHashMap<String, ua.kinoteka.app.data.model.TitleInfoDetails>()
+    private val titleInfoCacheDir by lazy {
+        File(appContext.cacheDir, "title_info_cache").apply { if (!exists()) mkdirs() }
+    }
     @Volatile
     private var releaseEvalJob: kotlinx.coroutines.Job? = null
 
@@ -762,6 +766,73 @@ class KinotekaRepository(
         val apiKey = effectiveTmdbKey()
         if (apiKey.isBlank()) return emptyList()
         return tmdbApi.fetchTvRegularSeasons(tmdbId, apiKey, numSeasons)
+    }
+
+    /**
+     * Fetches collapsible "Про фільм / серіал" details lazily with in-memory + disk TTL caching
+     * (24h ongoing/watch providers, 14d ended/movies, capped <= 6 months). Optional OMDb enrichment
+     * never breaks the block on failure.
+     */
+    suspend fun getTitleInfoDetails(
+        tmdbId: Int,
+        mediaType: String,
+        forceRefresh: Boolean = false
+    ): Result<ua.kinoteka.app.data.model.TitleInfoDetails> = runCatching {
+        val normType = if (mediaType.equals("tv", ignoreCase = true)) "tv" else "movie"
+        val cacheKey = "${normType}_$tmdbId"
+        val diskFile = File(titleInfoCacheDir, "$cacheKey.json")
+
+        val cached = titleInfoCache[cacheKey] ?: runCatching {
+            if (diskFile.exists()) {
+                ua.kinoteka.app.data.model.TitleInfoDetails.fromJsonString(diskFile.readText())
+                    ?.also { titleInfoCache[cacheKey] = it }
+            } else null
+        }.getOrNull()
+
+        if (!forceRefresh && cached != null && !cached.isExpired) {
+            return@runCatching cached
+        }
+
+        val tmdbKey = effectiveTmdbKey()
+        if (tmdbKey.isBlank()) {
+            return@runCatching cached ?: error("TMDB API-ключ не задано")
+        }
+
+        try {
+            val base = tmdbApi.fetchTitleInfoDetails(tmdbId, normType, tmdbKey)
+            val omdbKey = effectiveOmdbKey()
+            val omdb = if (!base.imdbId.isNullOrBlank() && omdbKey.isNotBlank()) {
+                runCatching { omdbApi.fetchEnrichment(base.imdbId, omdbKey) }.getOrNull()
+            } else null
+            val enriched = if (omdb != null) {
+                base.copy(
+                    imdbRating = omdb.imdbRating ?: base.imdbRating,
+                    awards = omdb.awards ?: base.awards
+                )
+            } else base
+
+            titleInfoCache[cacheKey] = enriched
+            runCatching { diskFile.writeText(enriched.toJsonString()) }
+            enriched
+        } catch (e: Exception) {
+            // Fall back to stale cache if available on transient/429 failure
+            cached ?: throw e
+        }
+    }
+
+    suspend fun browseTitles(
+        request: ua.kinoteka.app.data.model.TitleBrowseRequest
+    ): Result<List<TmdbSearchResult>> = runCatching {
+        val tmdbKey = effectiveTmdbKey()
+        require(tmdbKey.isNotBlank()) { "TMDB API-ключ не задано" }
+        when (request.mode) {
+            ua.kinoteka.app.data.model.TitleBrowseMode.PERSON ->
+                tmdbApi.fetchPersonCredits(request.id, tmdbKey)
+            ua.kinoteka.app.data.model.TitleBrowseMode.NETWORK ->
+                tmdbApi.discoverByNetwork(request.id, tmdbKey)
+            ua.kinoteka.app.data.model.TitleBrowseMode.STUDIO ->
+                tmdbApi.discoverByStudio(request.id, tmdbKey)
+        }
     }
 
     /**
@@ -1795,6 +1866,67 @@ class KinotekaRepository(
         customLists: List<String> = emptyList(),
         inWatchlist: Boolean = customLists.isEmpty()
     ): Result<FilmEntity> = runCatching {
+        val canonicalId = ua.kinoteka.app.util.SharedLibraryReuseHelper.resolveCanonicalId(
+            mediaType = mediaType,
+            tmdbId = tmdbId
+        )
+        val cleanedLists = customLists.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        cleanedLists.forEach { ensureCustomListExists(it) }
+        val now = System.currentTimeMillis()
+        val markWatched = isWatched || isRewatch
+
+        // 1. Reuse existing personal entry by canonical ID (update user-scoped link/state only)
+        val existingPersonal = personalFilmsCache[canonicalId]
+            ?: filmDao.getById(canonicalId)?.takeIf { it.isPersonal }
+        if (existingPersonal != null) {
+            val updated = existingPersonal.copy(
+                isWatched = existingPersonal.isWatched || markWatched,
+                isRewatch = existingPersonal.isRewatch || isRewatch,
+                isFavorite = existingPersonal.isFavorite || isFavorite,
+                customLists = (existingPersonal.customLists + cleanedLists).distinct(),
+                inWatchlist = if (markWatched) false else (existingPersonal.inWatchlist || inWatchlist),
+                updatedAt = now
+            )
+            syncMergeMutex.withLock {
+                personalFilmsCache = personalFilmsCache + (updated.id to updated)
+            }
+            filmDao.upsert(updated)
+            syncFilmToCloudDestinations(updated)
+            if (!updated.isWatched) {
+                repoScope.launch { evaluateReleasesNow() }
+            }
+            return@runCatching updated
+        }
+
+        // 2. Reuse metadata from shared library cache when exact canonical ID already exists
+        val existingShared = syncMergeMutex.withLock {
+            sharedListFilmsCache.values.firstNotNullOfOrNull { it[canonicalId] }
+        } ?: filmDao.getById(canonicalId)?.takeIf { !it.isPersonal }
+        if (existingShared != null) {
+            val linked = existingShared.copy(
+                id = canonicalId,
+                isWatched = markWatched,
+                isRewatch = isRewatch,
+                isFavorite = isFavorite,
+                customLists = cleanedLists,
+                inWatchlist = if (markWatched) false else inWatchlist,
+                addedBy = effectiveAddedBy(),
+                addedByUid = firebaseManager.currentUid.orEmpty(),
+                addedAt = now,
+                updatedAt = now,
+                isPersonal = true
+            )
+            syncMergeMutex.withLock {
+                personalFilmsCache = personalFilmsCache + (linked.id to linked)
+            }
+            filmDao.upsert(linked)
+            syncFilmToCloudDestinations(linked)
+            if (!linked.isWatched) {
+                repoScope.launch { evaluateReleasesNow() }
+            }
+            return@runCatching linked
+        }
+
         val tmdbKey = effectiveTmdbKey()
         val omdbKey = effectiveOmdbKey()
         val details = tmdbApi.fetchDetails(tmdbId, mediaType, tmdbKey)
@@ -1802,10 +1934,6 @@ class KinotekaRepository(
         val (ukOverview, enOverview) = resolveUkrainianOverview(details)
         val (cleanTitleUk, cleanCollectionName) = resolveCleanUkrainianTitle(details)
 
-        val cleanedLists = customLists.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        cleanedLists.forEach { ensureCustomListExists(it) }
-
-        val now = System.currentTimeMillis()
         val category = MediaCategory.resolve(details.mediaType, details.genreIds).key
         val entity = FilmEntity(
             id = "${details.mediaType}_${details.tmdbId}",
@@ -1827,11 +1955,11 @@ class KinotekaRepository(
             runtimeMinutes = details.runtimeMinutes,
             seasonsCount = details.seasonsCount,
             trailerKey = details.trailerKey,
-            isWatched = isWatched || isRewatch,
+            isWatched = markWatched,
             isRewatch = isRewatch,
             isFavorite = isFavorite,
             customLists = cleanedLists,
-            inWatchlist = inWatchlist,
+            inWatchlist = if (markWatched) false else inWatchlist,
             addedBy = effectiveAddedBy(),
             addedByUid = firebaseManager.currentUid.orEmpty(),
             addedAt = now,
